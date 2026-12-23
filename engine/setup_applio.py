@@ -26,23 +26,26 @@ if not (APPLIO / "core.py").is_file():
             z.extractall(base)
         (base / APPLIO.name).rename(APPLIO)
 
-# CPU-only training uses one reader to avoid multiplying RAM for small datasets.
-# Keep the upstream CUDA and Metal data-prefetch settings.
+# Host-side readers share memory with Metal. The accelerator and the trainer
+# can use the unified memory that would otherwise hold two extra Python workers.
 trainer = APPLIO / "rvc/train/train.py"
 source = trainer.read_text(encoding="utf-8")
-needle = 'num_workers=2 if device.type == "mps" else 4,'
-if needle in source:
-    adjusted = source.replace(
-        needle,
-        'num_workers=0 if device.type == "cpu" else (2 if device.type == "mps" else 4),',
-    )
+adjusted = source
+for old in (
+    'num_workers=2 if device.type == "mps" else 4,',
+    'num_workers=0 if device.type == "cpu" else (2 if device.type == "mps" else 4),',
+):
+    adjusted = adjusted.replace(old, 'num_workers=4 if device.type == "cuda" else 0,')
+for old in ("persistent_workers=True,", 'persistent_workers=device.type != "cpu",'):
+    adjusted = adjusted.replace(old, 'persistent_workers=device.type == "cuda",')
+for old in (
+    'prefetch_factor=2 if device.type == "mps" else 8,',
+    'prefetch_factor=None if device.type == "cpu" else (2 if device.type == "mps" else 8),',
+):
     adjusted = adjusted.replace(
-        "persistent_workers=True,", 'persistent_workers=device.type != "cpu",'
+        old, 'prefetch_factor=8 if device.type == "cuda" else None,'
     )
-    adjusted = adjusted.replace(
-        'prefetch_factor=2 if device.type == "mps" else 8,',
-        'prefetch_factor=None if device.type == "cpu" else (2 if device.type == "mps" else 8),',
-    )
+if adjusted != source:
     with tempfile.NamedTemporaryFile(
         "w", dir=trainer.parent, delete=False, encoding="utf-8"
     ) as out:
@@ -65,14 +68,18 @@ if needle in source and "if n_gpus == 1:  # Voice Map" not in source:
         out.write(source.replace(needle, replacement, 1))
     Path(out.name).replace(trainer)
 
-# CPU export should not hold a full utterance of validation activations beside
-# the Adam states. Mel and loss summaries are still recorded each epoch.
+# CPU and unified-memory trainers keep their optimizer and model in memory.
+# Skip the additional TensorBoard audio pass there; mel and loss are still logged.
 source = trainer.read_text(encoding="utf-8")
+source = source.replace(
+    'if device.type != "cpu" and epoch % save_every_epoch == 0:',
+    "if epoch % save_every_epoch == 0:",
+)
 needle = (
     "        if epoch % save_every_epoch == 0:\n            with torch.amp.autocast("
 )
 if needle in source:
-    new = '        if device.type != "cpu" and epoch % save_every_epoch == 0:\n            with torch.amp.autocast('
+    new = '        if device.type == "cuda" and epoch % save_every_epoch == 0:\n            with torch.amp.autocast('
     with tempfile.NamedTemporaryFile(
         "w", dir=trainer.parent, delete=False, encoding="utf-8"
     ) as out:

@@ -57,7 +57,6 @@ if [ ! -f "$envdir/.ready" ]; then
         audio) "${pipcmd[@]}" -r "$here/audio.txt";;
         pixit) "${pipcmd[@]}" -r "$here/audio.txt" -r "$here/pixit.txt";;
         rvc)
-            "$envdir/bin/python" "$here/setup_applio.py"
             "${pipcmd[@]}" -r "$here/rvc.txt"
             ;;
     esac
@@ -65,6 +64,9 @@ if [ ! -f "$envdir/.ready" ]; then
 fi
 if [ "$flavor" = pixit ]; then export TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1; fi
 export PATH="$envdir/bin:$PATH"
+if [ "$flavor" = rvc ]; then
+    "$envdir/bin/python" "$here/setup_applio.py" </dev/null
+fi
 if [ "$flavor" != base ]; then
     # Provisioners receive no request body and do not open audio recordings.
     "$envdir/bin/python" "$here/assets.py" "$action" </dev/null

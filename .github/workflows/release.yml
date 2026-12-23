@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: voice-map-build-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   packages:
     strategy:
