@@ -28,7 +28,14 @@ jobs:
       - run: rustup toolchain install 1.91.1 --profile minimal --target ${{ matrix.target }}
       - run: cargo +1.91.1 test --locked
       - run: cargo +1.91.1 build --locked --release --target ${{ matrix.target }}
+      - name: Restore the platform-specific native music helper
+        id: music-cache
+        uses: actions/cache@v4
+        with:
+          path: target/native-music
+          key: studio-music-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('packaging/build-music.sh') }}
       - name: Build native music synthesizer
+        if: steps.music-cache.outputs.cache-hit != 'true'
         run: bash packaging/build-music.sh "${{ matrix.music }}"
       - run: bash packaging/${{ matrix.script }}
       - name: Smoke test native application
@@ -60,7 +67,7 @@ jobs:
         run: python3 tests/engine_smoke.py "target/${{ matrix.target }}/release/voice-map"
       - name: Validate local production workflows with real models
         env:
-          VM_TEST_MUSIC: ${{ runner.os == 'Linux' && '1' || '0' }}
+          VM_TEST_MUSIC: '1'
         run: python3 tests/production_smoke.py "target/${{ matrix.target }}/release/voice-map" engine target/native-music/ace-synth
       - uses: actions/upload-artifact@v4
         with:

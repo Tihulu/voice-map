@@ -86,7 +86,11 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     split2 = job("split", source=str(src), count=4)
     assert split2 == split
-    ds = job("collect", samples=[split["tracks"][1]])
+    silent = Path(tmp) / "silence.wav"
+    with wave.open(str(silent), "wb") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+        w.writeframes(bytes(32000))
+    ds = job("collect", samples=[str(silent), split["tracks"][1]])
     assert ds["clips"] > 0
     mix = job(
         "mix", channels=[{"path": p, "model": "", "pitch": 0} for p in split["tracks"]]

@@ -147,6 +147,21 @@ async function run() {
     "document.querySelector('[data-page=studio]').click(); const m=document.getElementById('mode');m.value='pixit';m.dispatchEvent(new Event('change'))",
   );
   assert(await evaluate("!document.getElementById('privateModel').hidden"));
+  await evaluate(
+    "channels=[{path:document.getElementById('samples').value,model:'',pitch:0}];report={anchors:[[0,0.5]],review:[{start:0.5,end:1,people:[1]}]};drawChannels()",
+  );
+  assert.equal(
+    await evaluate("document.getElementById('reviewRange').options.length"),
+    2,
+  );
+  await evaluate(
+    "document.querySelector('#review details').open=true;document.getElementById('reviewRange').value='1';[...document.querySelectorAll('#review button')].find(b=>b.textContent==='Play passage').click()",
+  );
+  assert(
+    await evaluate(
+      "document.querySelector('#review audio').src.endsWith('#t=0.5,1')",
+    ),
+  );
   await evaluate("document.querySelector('nav [data-goal=music]').click()");
   assert(await evaluate("document.getElementById('p_prompt') !== null"));
   await evaluate(

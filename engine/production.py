@@ -70,10 +70,11 @@ def convert(src, dest, rate, channels, filters=None):
 
 def context_windows(f, seconds=24, padding=1):
     rate = f.samplerate
-    for start in range(0, len(f), rate * seconds):
-        end = min(len(f), start + rate * seconds)
-        l = max(0, start - rate * padding)
-        r = min(len(f), end + rate * padding)
+    step, margin = round(rate * seconds), round(rate * padding)
+    for start in range(0, len(f), step):
+        end = min(len(f), start + step)
+        l = max(0, start - margin)
+        r = min(len(f), end + margin)
         f.seek(l)
         x = f.read(r - l, dtype="float32", always_2d=True)
         status(f"{start / rate:.0f}–{end / rate:.0f} s of {len(f) / rate:.0f} s")
@@ -97,7 +98,9 @@ def isolate(src, tmp):
             stack.enter_context(sf.SoundFile(p, "w", 44100, 2, subtype="PCM_24"))
             for p in outputs
         ]
-        for x, l, r in context_windows(f, 6, 1):
+        # 5.5 seconds including context stays below the model's 254,976-sample
+        # single-inference limit. A second internal batch doubles peak memory.
+        for x, l, r in context_windows(f, 4, 0.75):
             if not np.any(x):
                 for w in writers:
                     w.write(x[l:r])
@@ -340,7 +343,23 @@ def music(tmp, args, src):
             req.update(repainting_start=a, repainting_end=b)
     request.write_text(json.dumps(req, ensure_ascii=False))
     status("ACE-Step 1.5 · native GGML · selecting available GPU or CPU")
-    subprocess.run(command, check=True, cwd=tmp)
+    with subprocess.Popen(
+        command, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    ) as proc:
+        backend = None
+        for line in proc.stdout:
+            print(line.rstrip(), flush=True)
+            found = re.search(r"backend:\s*(\S+)", line, re.I)
+            if line.startswith("[Load]") and found:
+                backend = found[1].upper()
+        code = proc.wait()
+    if code and backend != "CPU":
+        status(
+            "The automatic music backend stopped. Retrying this take on CPU with the same seed."
+        )
+        subprocess.run([*command, "--device", "CPU"], check=True, cwd=tmp)
+    elif code:
+        raise RuntimeError(f"The CPU music engine stopped with exit code {code}.")
     generated = tmp / "take0.wav"
     info = sf.info(generated)
     if not info.frames or info.samplerate != 48000:

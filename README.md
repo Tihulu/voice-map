@@ -29,7 +29,7 @@ Linux installs a **Voice Map** application entry and the `voice-map` command. Th
 ### Four people in a two- or three-hour conversation
 
 1. Open **Conversation**. Choose the recording, set **Speakers** to four, and select **Speaker turns** for ordinary turn-taking.
-2. Select **Separate speakers**. Listen to the tracks and the flagged time ranges. If voices are similar or someone speaks infrequently, enter a clean 1.5–15 second solo reference per person and run again. Reference order determines track order.
+2. Select **Separate speakers**. Listen to the tracks. Open **Reference voices and sections to review**, select a passage and use **Play passage** to jump to that speaker at the right time. If voices are similar or someone speaks infrequently, enter a clean 1.5–15 second solo reference per person and run again. Reference order determines track order.
 3. Open **Model library** to import or find RVC inference weights. In **Voice routing**, choose a different target for each speaker, or keep selected voices unchanged. Use **Render tracks and mix**. Drop the exported WAVs into your DAW at time zero.
 
 Speaker-turn routing can include both voices during overlap. The optional **PixIT** mode separates simultaneous sources acoustically. Its local model handles up to three simultaneous voices in a window, and bleed is possible. Its first download requires accepting the two Hugging Face model conditions and entering a read token. Links appear in the studio. The token is not saved in project state.

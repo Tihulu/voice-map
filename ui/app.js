@@ -263,32 +263,70 @@ function drawChannels() {
   if (report?.anchors?.length) {
     const d = el("details");
     d.append(el("summary", "Reference voices and sections to review"));
-    report.anchors.forEach((a, i) =>
+    const ranges = el("select"),
+      player = el("div", undefined, "reviewPlayer");
+    ranges.id = "reviewRange";
+    const label = el("label", "Passage to audition");
+    label.htmlFor = ranges.id;
+    const sections = [];
+    function clock(seconds) {
+      const t = Math.floor(seconds);
+      return [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60]
+        .map((v, i) => (i ? String(v).padStart(2, "0") : String(v)))
+        .join(":");
+    }
+    function add(group, speaker, start, end) {
+      if (!channels[speaker - 1]) return;
+      const title =
+        "Speaker " + speaker + " · " + clock(start) + "–" + clock(end);
+      group.append(new Option(title, String(sections.length)));
+      sections.push({ path: channels[speaker - 1].path, start, end });
+    }
+    const refs = el("optgroup");
+    refs.label = "Reference passages";
+    report.anchors.forEach(([a, b], i) => add(refs, i + 1, a, b));
+    ranges.append(refs);
+    if (report.review?.length) {
       d.append(
         el(
           "p",
-          "Speaker " +
-            (i + 1) +
-            " · " +
-            a.map((t) => t.toFixed(1)).join("–") +
-            " s",
+          report.review.length +
+            (report.review.length === 1
+              ? " time range needs"
+              : " time ranges need") +
+            " a listening check.",
+          "warn",
         ),
+      );
+      const flagged = el("optgroup");
+      flagged.label = "Ranges to review";
+      for (const x of report.review)
+        for (const speaker of x.people) add(flagged, speaker, x.start, x.end);
+      ranges.append(flagged);
+    }
+    const controls = el("div", undefined, "path");
+    controls.append(
+      ranges,
+      btn(
+        "Play passage",
+        () => {
+          const clip = sections[Number(ranges.value)];
+          if (!clip) return;
+          const a = audio(clip.path);
+          a.preload = "metadata";
+          a.src += "#t=" + clip.start + "," + clip.end;
+          a.addEventListener("timeupdate", () => {
+            if (a.currentTime >= clip.end && !a.paused) a.pause();
+          });
+          player.replaceChildren(a);
+          a.play().catch(() =>
+            note("Use the audio player to listen to this passage."),
+          );
+        },
+        "compact",
       ),
     );
-    if (report.review?.length) {
-      for (const x of report.review)
-        d.append(
-          el(
-            "p",
-            x.start.toFixed(1) +
-              "–" +
-              x.end.toFixed(1) +
-              " s · Check speakers " +
-              x.people.join(", "),
-            "warn",
-          ),
-        );
-    }
+    d.append(label, controls, player);
     if (folder)
       d.append(
         btn(

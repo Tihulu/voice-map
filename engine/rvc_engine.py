@@ -73,13 +73,29 @@ def collect(args, announce=True):
                 status(f"Training recordings · {i}/{len(inputs)} · {p.name}")
                 pcm = decode(p, project / ".voice-map" / (h + "-40k.wav"), RATE)
                 part = Path(tmp) / f"source{i}"
-                subprocess.run([BINARY, "--collect", str(pcm), str(part)], check=True)
+                capture = subprocess.run(
+                    [BINARY, "--collect", str(pcm), str(part)],
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                if capture.returncode:
+                    if "does not contain enough speech" in capture.stderr:
+                        status(
+                            f"No audible voice clips in {p.name}; skipping this recording."
+                        )
+                        continue
+                    raise RuntimeError(
+                        capture.stderr.strip()
+                        or "Could not read the training recording."
+                    )
                 for clip in sorted(part.glob("*.wav")):
                     clip.rename(staging / f"{i:03}-{clip.name}")
             staging.rename(out)
     clips = sorted(out.glob("*.wav"))
     if not clips:
-        raise ValueError("No suitable speech clips were found for training.")
+        raise ValueError(
+            "No audible voice clips were found. Use a passage with clearly audible solo speech or singing."
+        )
     duration = sum(sf.info(str(p)).duration for p in clips)
     if announce:
         result(
@@ -200,6 +216,7 @@ def train(args):
     result(
         models=[model],
         weight=str(MODELS / model["id"] / "voice.pth"),
+        index=str(MODELS / model["id"] / "voice.index") if model["index"] else None,
         folder=str(MODELS / model["id"]),
         dataset=str(dataset),
     )

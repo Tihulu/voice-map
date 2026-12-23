@@ -32,16 +32,17 @@ def run(args):
         proc.stdin.write(json.dumps(dict(params, project=project)))
         proc.stdin.close()
         data = None
+        issue = ""
         for line in proc.stdout:
             if line.startswith("VM_RESULT "):
                 data = json.loads(line[10:])
             else:
                 print(line.rstrip(), flush=True)
+                if line.startswith("VM Operation failed · "):
+                    issue = line.removeprefix("VM Operation failed · ").strip()
         if proc.wait() != 0 or data is None:
             raise RuntimeError(
-                "The "
-                + action
-                + " stage failed. See the preceding message in the activity log."
+                issue or f"The {action} stage failed. See the activity log."
             )
         return data
 
@@ -101,6 +102,8 @@ def run(args):
                     batch=args.get("batch", 4),
                 )
                 files.append(data["weight"])
+                if data.get("index"):
+                    files.append(data["index"])
             else:
                 voice = convert_voice(vocal, args["target"])
                 audio("remix", source=backing, layer=voice, gain=args.get("gain", 0))

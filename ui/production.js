@@ -467,7 +467,7 @@ function productionDone(result) {
   productionResults[result.goal] = { ...result, savedAt: Date.now() };
   drawRecent();
   drawProductionOutputs();
-  note("Export complete. Your files are in the project folder.");
+  note("Export complete. Use Show in folder to open each file’s location.");
   $("jobs").hidden = true;
 }
 async function showCompute() {
