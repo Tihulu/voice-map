@@ -32,7 +32,7 @@ RATE = 40000
 
 def prepare(train=False):
     if not (APPLIO / "core.py").is_file():
-        raise ValueError("RVC kurulumu eksik.")
+        raise ValueError("The RVC engine is incomplete.")
     os.chdir(APPLIO)
     sys.path.insert(0, str(APPLIO))
     os.environ["APPLIO_CONFIG_DIR"] = str(DATA / "rvc-settings")
@@ -49,15 +49,15 @@ def prepare(train=False):
         "import torch; print(torch.cuda.get_device_name(0) if torch.cuda.is_available() "
         "else ('Apple Metal / MPS' if torch.backends.mps.is_available() else 'CPU'))"
     )
-    dev = subprocess.check_output([sys.executable, "-c", probe], text=True).strip()
-    status("RVC işlem aygıtı · " + dev)
+    dev = "CPU" if os.environ.get("VM_RVC_DEVICE") == "cpu" else subprocess.check_output([sys.executable, "-c", probe], text=True).strip()
+    status("RVC compute device · " + dev)
     return dev
 
 
 def collect(args, announce=True):
     inputs = paths(args["samples"])
     if not inputs:
-        raise ValueError("En az bir konuşma kaydı seçin.")
+        raise ValueError("Choose at least one recording.")
     project = workspace(args)
     hashes = [digest(p) for p in inputs]
     out = project / ("dataset-" + key([3, hashes]))
@@ -66,7 +66,7 @@ def collect(args, announce=True):
             staging = Path(tmp) / "clips"
             staging.mkdir()
             for i, (p, h) in enumerate(zip(inputs, hashes), 1):
-                status(f"Konuşma örnekleri · {i}/{len(inputs)} · {p.name}")
+                status(f"Training recordings · {i}/{len(inputs)} · {p.name}")
                 pcm = decode(p, project / ".voice-map" / (h + "-40k.wav"), RATE)
                 part = Path(tmp) / f"source{i}"
                 subprocess.run([BINARY, "--collect", str(pcm), str(part)], check=True)
@@ -75,7 +75,7 @@ def collect(args, announce=True):
             staging.rename(out)
     clips = sorted(out.glob("*.wav"))
     if not clips:
-        raise ValueError("Eğitim için konuşma kesiti bulunamadı.")
+        raise ValueError("No suitable speech clips were found for training.")
     duration = sum(sf.info(str(p)).duration for p in clips)
     if announce:
         result(
@@ -93,11 +93,11 @@ def train(args):
     dataset, hashes = collect(args, False)
     name = str(args.get("name", "")).strip()
     if not name or len(name) > 100:
-        raise ValueError("Modele 1–100 karakterlik bir isim verin.")
+        raise ValueError("Give the model a name of 1–100 characters.")
     epochs = int(args.get("epochs", 100))
     batch = int(args.get("batch", 4))
     if not 1 <= epochs <= 1000 or not 1 <= batch <= 16:
-        raise ValueError("Epoch 1–1000, batch 1–16 olabilir.")
+        raise ValueError("Epochs must be 1–1000 and batch size 1–16.")
     project = workspace(args)
     device = prepare(True)
     work = project / ".voice-map" / "training"
@@ -122,7 +122,7 @@ def train(args):
         subprocess.run([sys.executable, "core.py", *opts], cwd=APPLIO, check=True)
         if not check():
             raise RuntimeError(
-                f"{marker} çıktı üretmedi. İşlem günlüğündeki ilk hatayı inceleyin."
+                f"{marker} did not produce output. See the first error in Activity."
             )
         flag.touch()
 
@@ -191,7 +191,7 @@ def train(args):
         (x for x in exp.glob("*.index") if not x.name.startswith("trained_")), None
     )
     model = add_model(
-        exports()[-1], index, name, origin="Voice Map · yerel RVC eğitimi"
+        exports()[-1], index, name, origin="Voice Map · locally trained RVC"
     )
     result(
         models=[model],
@@ -261,7 +261,7 @@ def convert_part(reader, start, end, model, pitch, engine, tmp):
         new = soxr.resample(new, rate, RATE)
     expected = at(len(padded), sr)
     if abs(len(new) - expected) > int(0.35 * RATE) or not np.isfinite(new).all():
-        raise ValueError("Dönüşen parçanın süresi veya seviyesi beklenmedik.")
+        raise ValueError("The converted block has an invalid length or level.")
     new = np.pad(new, (0, max(0, expected + 2 - len(new))))
     new = mask(padded, sr, new)
     restored = np.zeros(at(len(audio), sr) + 2, dtype=np.float32)
@@ -289,7 +289,7 @@ def write_track(src, model, pitch, engine, cache, dest):
                 os.replace(pending, part)
             peak = max(peak, float(np.max(np.abs(np.load(part, mmap_mode="r")))))
             status(
-                f"{src.name} · {end / f.samplerate / 60:.1f} / {total / f.samplerate / 60:.1f} dk"
+                f"{src.name} · {end / f.samplerate / 60:.1f} / {total / f.samplerate / 60:.1f}min"
             )
         pending = tmp / "track.wav"
         with sf.SoundFile(
@@ -317,7 +317,7 @@ def render(args):
     project = workspace(args)
     rows = args["channels"]
     if not 1 <= len(rows) <= 16:
-        raise ValueError("1–16 hizalı kanal seçin.")
+        raise ValueError("Choose 1–16 aligned tracks.")
     sources = paths([r["path"] for r in rows])
     hashes = [digest(p) for p in sources]
     mapping = []
@@ -328,9 +328,9 @@ def render(args):
             not re.fullmatch("[0-9a-f]{16}", ident)
             or not (MODELS / ident / "voice.pth").is_file()
         ):
-            raise ValueError("Seçilen ses modeli kütüphanede bulunamadı.")
+            raise ValueError("The selected voice was not found in your library.")
         if abs(pitch) > 24:
-            raise ValueError("Perde aralığı ±24 yarım sestir.")
+            raise ValueError("Pitch must be within 24 semitones of the original.")
         mapping.append((ident, pitch))
     infos = [sf.info(str(p)) for p in sources]
     if (
@@ -338,9 +338,9 @@ def render(args):
         or len({at(i.frames, i.samplerate) for i in infos}) != 1
     ):
         raise ValueError(
-            "Kanallar eşit süreli WAV olmalı. Başlangıç ve sondaki sessizliği koruyun."
+            "Tracks must be aligned WAVs of equal duration. Keep their leading and trailing silence."
         )
-    root = project / ("render-" + key([3, APPLIO_REV, hashes, mapping]))
+    root = project / ("render-" + key([4, APPLIO_REV, hashes, mapping]))
     root.mkdir(exist_ok=True)
     engine = None
     tracks = []
@@ -348,12 +348,12 @@ def render(args):
         for i, (src, h, (identifier, pitch)) in enumerate(
             zip(sources, hashes, mapping), 1
         ):
-            dest = root / f"yeni_{i}.wav"
+            dest = root / f"voice_{i}.wav"
             tracks.append(dest)
             if dest.exists():
                 continue
             status(
-                f"Kanal {i}/{len(rows)} · " + ("RVC" if identifier else "Orijinal ses")
+                f"Track {i}/{len(rows)} · " + ("RVC" if identifier else "Original voice")
             )
             if not identifier:
                 decode(src, dest, RATE)
@@ -375,7 +375,18 @@ def render(args):
                         def cleanup_model(self):
                             pass
 
-                    engine = ResidentConverter()
+                    from rvc.configs.config import inference_config
+                    configuration = inference_config()
+                    if sys.platform == "darwin":
+                        import faiss
+                        faiss.omp_set_num_threads(1)
+                    if os.environ.get("VM_RVC_DEVICE") == "cpu":
+                        import torch
+                        torch.set_num_threads(min(3, os.cpu_count() or 2))
+                        configuration.device = "cpu"
+                        configuration.gpu_name = None
+                        configuration.x_pad, configuration.x_query, configuration.x_center, configuration.x_max = configuration.device_config()
+                    engine = ResidentConverter(config=configuration)
                 write_track(src, MODELS / identifier, pitch, engine, local, baked)
             temp = root / (dest.name + ".partial")
             try:
@@ -391,7 +402,7 @@ def render(args):
             from rvc.infer.infer import VoiceConverter
 
             VoiceConverter.cleanup_model(engine)
-    out = root / "karisim.wav"
+    out = root / "mix.wav"
     if not out.exists():
         with tempfile.TemporaryDirectory(dir=root) as tmp:
             pending = Path(tmp) / "mix.wav"

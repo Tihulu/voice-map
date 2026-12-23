@@ -8,6 +8,8 @@ jobs:
   native:
     runs-on: macos-15
     timeout-minutes: 30
+    env:
+      VM_PROFILE_STACK: '1'
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.91.1 --profile minimal --target aarch64-apple-darwin && cargo +1.91.1 build --locked --release --target aarch64-apple-darwin
