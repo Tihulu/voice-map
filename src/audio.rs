@@ -16,7 +16,7 @@ fn pcm_spec(rate: u32) -> WavSpec {
 // Two streaming passes apply a single gain to the mix, keeping channel balances intact.
 pub fn mix(out: &Path, tracks: &[PathBuf]) -> Result<()> {
     if tracks.is_empty() {
-        return Err("En az bir kanal gerekli.".into());
+        return Err("At least one track is required.".into());
     }
     let mut files = tracks
         .iter()
@@ -30,7 +30,7 @@ pub fn mix(out: &Path, tracks: &[PathBuf]) -> Result<()> {
             .iter()
             .any(|r| r.spec() != spec || r.duration() != duration)
     {
-        return Err("Karışım için aynı uzunlukta, aynı hızda mono PCM16 kanallar gerekli.".into());
+        return Err("Mixing requires mono PCM16 tracks of equal length and sample rate.".into());
     }
     let mut peak: i32 = 0;
     for pass in 0..2 {
@@ -73,7 +73,7 @@ pub fn collect(input: &Path, dest: &Path) -> Result<()> {
     let mut r = WavReader::open(input)?;
     let spec = r.spec();
     if spec != pcm_spec(spec.sample_rate) {
-        return Err("Örnek toplama için mono PCM16 gerekli.".into());
+        return Err("Sample collection requires mono PCM16.".into());
     }
     fs::create_dir_all(dest)?;
     let frame = (spec.sample_rate as usize / 50).max(1);
@@ -131,8 +131,8 @@ pub fn collect(input: &Path, dest: &Path) -> Result<()> {
         }
     }
     if index == 0 {
-        return Err("Bu kayıtta eğitim için yeterli konuşma bulunamadı.".into());
+        return Err("This recording does not contain enough speech to train a voice.".into());
     }
-    println!("{index} konuşma kesiti hazır.");
+    println!("{index} training clips ready.");
     Ok(())
 }

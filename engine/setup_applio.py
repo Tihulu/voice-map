@@ -22,7 +22,7 @@ if not (APPLIO / "core.py").is_file():
                     or ".." in path.parts
                     or path.parts[0] != APPLIO.name
                 ):
-                    raise ValueError("Geçersiz kaynak arşivi.")
+                    raise ValueError("Invalid source archive.")
             z.extractall(base)
         (base / APPLIO.name).rename(APPLIO)
 

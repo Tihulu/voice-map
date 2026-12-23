@@ -279,10 +279,9 @@ a {
   align-items: center;
 }
 .track {
-  grid-template-columns: minmax(126px, 1.5fr) minmax(
-      150px,
-      1.1fr
-    ) 74px auto auto;
+  grid-template-columns:
+    minmax(126px, 1.5fr) minmax(150px, 1.1fr)
+    74px auto auto;
 }
 .track strong {
   border-left: 3px solid var(--accent);
@@ -453,5 +452,314 @@ footer button {
   textarea,
   select {
     font-size: 16px;
+  }
+}
+/* Workspace navigation stays visible while each task reveals its own controls. */
+:root {
+  --bg: #10141a;
+  --panel: #1a2028;
+  --line: #343c46;
+  --muted: #a1adb9;
+  --ink: #f3f5f7;
+  --mint: #a7e7d4;
+  color-scheme: dark;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family:
+    ui-sans-serif,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+}
+header {
+  height: 69px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 32px;
+  border-bottom: 1px solid var(--line);
+  background: #151a20;
+}
+.brand {
+  color: #f4f6f7;
+  text-decoration: none;
+  font-size: 21px;
+  letter-spacing: -0.7px;
+}
+.headActions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.shell {
+  display: grid;
+  grid-template-columns: 215px minmax(0, 1fr);
+  max-width: 1550px;
+  margin: 0 auto;
+  min-height: calc(100vh - 69px);
+}
+nav.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 27px 14px;
+  border-right: 1px solid var(--line);
+  background: #13181e;
+}
+nav.rail button {
+  border: 0;
+  text-align: left;
+  background: transparent;
+  color: #c4cbd3;
+  padding: 10px 15px;
+  border-radius: 7px;
+  line-height: 1.35;
+  white-space: normal;
+}
+nav.rail button.selected,
+nav.rail button:hover {
+  background: #253832;
+  color: #b5eddb;
+}
+.railLabel {
+  color: #8999a8;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  margin: 19px 15px 3px;
+  text-transform: uppercase;
+}
+nav.rail button.railHardware {
+  margin-top: 22px;
+  border-top: 1px solid #333c44;
+  border-radius: 0;
+  padding-top: 17px;
+}
+main {
+  width: auto;
+  min-width: 0;
+  max-width: 1150px;
+  margin: 0;
+  padding: 40px clamp(22px, 4vw, 70px) 25px;
+  box-sizing: border-box;
+}
+.pagehead {
+  margin: 0 0 24px;
+}
+h1 {
+  font-size: clamp(35px, 4vw, 53px);
+  line-height: 1.05;
+  letter-spacing: -0.055em;
+  font-weight: 650;
+}
+h2 {
+  font-size: 21px;
+  letter-spacing: -0.023em;
+}
+.goals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+button.goal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  min-height: 143px;
+  white-space: normal;
+  text-align: left;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 24px;
+  border-radius: 12px;
+}
+button.goal::before {
+  content: "";
+  position: absolute;
+  left: 24px;
+  top: 17px;
+  width: 24px;
+  height: 3px;
+  background: #a5dccc;
+  border-radius: 4px;
+}
+button.goal:nth-child(3n + 2)::before {
+  background: #d7ad81;
+}
+button.goal:nth-child(3n)::before {
+  background: #a6b8eb;
+}
+button.goal strong {
+  font-size: 20px;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  color: #fafbfc;
+  margin: 8px 0;
+}
+button.goal span {
+  color: #acb8c2;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 400;
+}
+button.goal:hover {
+  border-color: #769a8d;
+  background: #202c2b;
+}
+article,
+aside {
+  background: var(--panel);
+  border-color: var(--line);
+}
+.formRow {
+  margin: 0 0 16px;
+}
+.formRow:last-child {
+  margin-bottom: 0;
+}
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 13px;
+}
+.formGrid .formRow {
+  min-width: 0;
+}
+.checkLine {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+  font-weight: 550;
+}
+.checkLine input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+}
+.prodActions {
+  padding: 0 0 16px;
+}
+.assetLine {
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+}
+.assetLine:last-child {
+  border: 0;
+}
+.assetLine strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.assetLine audio {
+  margin: 8px 0;
+  width: 100%;
+}
+.assetLine button {
+  margin: 5px 8px 0 0;
+}
+.deviceRow {
+  border-top: 1px solid var(--line);
+  padding: 13px 0;
+}
+.deviceRow strong {
+  display: block;
+  margin-bottom: 4px;
+}
+.deviceRow span {
+  color: var(--muted);
+}
+#jobs {
+  position: fixed;
+  z-index: 5;
+  right: 20px;
+  bottom: 15px;
+  max-width: min(660px, 92vw);
+  width: 100%;
+  box-sizing: border-box;
+  box-shadow: 0 10px 45px #000b;
+}
+#jobs pre {
+  max-height: 36vh;
+}
+@media (max-width: 850px) {
+  .shell {
+    grid-template-columns: 155px minmax(0, 1fr);
+  }
+  nav.rail {
+    padding: 18px 8px;
+  }
+  main {
+    padding: 27px 18px;
+  }
+  .goals {
+    gap: 9px;
+  }
+  button.goal {
+    padding: 18px;
+    min-height: 149px;
+  }
+}
+@media (max-width: 630px) {
+  header {
+    height: auto;
+    min-height: 59px;
+    padding: 10px 15px;
+  }
+  .headActions {
+    gap: 6px;
+  }
+  .shell {
+    display: block;
+  }
+  nav.rail {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 7px 8px;
+  }
+  nav.rail button {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 8px 9px;
+  }
+  .railLabel {
+    display: none;
+  }
+  nav.rail button.railHardware {
+    margin: 0;
+    border: 0;
+    padding-top: 8px;
+  }
+  .goals {
+    grid-template-columns: 1fr;
+  }
+  button.goal {
+    min-height: 100px;
+    padding: 17px 18px 15px;
+  }
+  button.goal::before {
+    display: none;
+  }
+  button.goal strong {
+    margin: 0 0 5px;
+  }
+  main {
+    padding: 23px 15px;
+  }
+  #jobs {
+    right: 4vw;
   }
 }

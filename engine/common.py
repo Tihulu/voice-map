@@ -61,7 +61,7 @@ def fetch(url, dest, expected=None, limit=None):
             cmd.extend(["--max-filesize", str(limit)])
         subprocess.run([*cmd, "--output", str(pending), url], check=True)
         if expected and digest(pending) != expected:
-            raise ValueError("İndirilen dosyanın özeti eşleşmedi. Tekrar deneyin.")
+            raise ValueError("The downloaded file failed its checksum. Please retry.")
         os.replace(pending, dest)
     return dest
 

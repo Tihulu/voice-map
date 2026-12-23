@@ -50,14 +50,14 @@ def repo_name(value):
         )
         or ".." in value
     ):
-        raise ValueError("Geçersiz Hugging Face deposu.")
+        raise ValueError("Invalid Hugging Face repository.")
     return value
 
 
 def search(args):
     q = args.get("query", "").strip() or "RVC"
     if len(q) > 180:
-        raise ValueError("Daha kısa bir arama yazın.")
+        raise ValueError("Enter a shorter search term.")
     hits = hub_json(
         "/api/models?"
         + urlencode(
@@ -85,7 +85,7 @@ def search(args):
             {
                 "repo": rid,
                 "downloads": hit.get("downloads", 0),
-                "license": lic or "Model kartına bak",
+                "license": lic or "See model card",
                 "url": HUB + "/" + rid,
             }
         )
@@ -123,7 +123,7 @@ def check_checkpoint(path):
                     if PurePosixPath(m.filename).name == "data.pkl"
                 ]
                 if len(metadata) != 1 or metadata[0].file_size > 32 * 1024**2:
-                    raise ValueError("RVC model başlığı bulunamadı.")
+                    raise ValueError("RVC model header not found.")
                 scan(archive.read(metadata[0]))
         else:
             import io
@@ -136,27 +136,27 @@ def check_checkpoint(path):
                     break
     except (ValueError, EOFError, IndexError, UnicodeError) as error:
         raise ValueError(
-            "Bu dosya okunabilir bir RVC çıkarım ağırlığı değil."
+            "This file does not contain a readable RVC inference weight."
         ) from error
     if not required.issubset(found):
         raise ValueError(
-            "Bu dosyada RVC konuşmacı ağırlığı veya model ayarları bulunamadı."
+            "The file has no RVC speaker weights or inference configuration."
         )
 
 
 def add_model(weight, index=None, name=None, origin=None):
     if weight.suffix.lower() != ".pth" or weight.name.lower().startswith(("g_", "d_")):
         raise ValueError(
-            "Dışa aktarılmış bir RVC .pth modeli seçin. G_/D_ eğitim kontrol noktaları yüklenemez."
+            "Choose an exported RVC inference weight. Generator and discriminator training checkpoints cannot be imported."
         )
     if not weight.stat().st_size or weight.stat().st_size > LIMIT:
-        raise ValueError("Model dosyasının boyutu desteklenmiyor.")
+        raise ValueError("Unsupported model file size.")
     if index and (
         index.suffix.lower() != ".index"
         or not index.is_file()
         or index.stat().st_size > LIMIT
     ):
-        raise ValueError("Eşlik eden dosya geçerli bir .index olmalı.")
+        raise ValueError("Choose a valid companion .index file.")
     check_checkpoint(weight)
     model_id = key([digest(weight), digest(index) if index else None])
     folder = MODELS / model_id
@@ -175,7 +175,7 @@ def add_model(weight, index=None, name=None, origin=None):
                     "name": (name or weight.stem)[:100],
                     "type": "RVC",
                     "index": bool(index),
-                    "origin": origin or "Yerel dosya",
+                    "origin": origin or "Local file",
                 },
             )
             new.rename(folder)
@@ -193,7 +193,7 @@ def install(args):
     rev = args["revision"]
     selected = args["file"]
     if not re.fullmatch("[0-9a-f]{40}", rev):
-        raise ValueError("Geçersiz model sürümü.")
+        raise ValueError("Invalid model revision.")
     available = {
         x["rfilename"]
         for x in hub_json("/api/models/" + rid + "/revision/" + rev).get("siblings", [])
@@ -206,13 +206,13 @@ def install(args):
         or PurePosixPath(selected).suffix.lower() not in (".pth", ".zip")
         or (len(chosen) > 1 and PurePosixPath(chosen[1]).suffix.lower() != ".index")
     ):
-        raise ValueError("Bu sürümdeki .pth veya .zip dosyasını seçin.")
+        raise ValueError("Choose a weight or archive from this model revision.")
     MODELS.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=MODELS) as tmp:
         base = Path(tmp)
         files = []
         for i, name in enumerate(chosen):
-            status("Model indiriliyor · " + name)
+            status("Downloading model · " + name)
             dest = base / str(i) / PurePosixPath(name).name
             files.append(
                 fetch(
@@ -231,7 +231,7 @@ def install(args):
                     and PurePosixPath(i.filename).suffix.lower() in (".pth", ".index")
                 ]
                 if sum(i.file_size for i in members) > LIMIT or len(members) > 80:
-                    raise ValueError("Arşiv çok büyük.")
+                    raise ValueError("The archive is too large.")
                 extracted = []
                 for i, item in enumerate(members):
                     dest = (
@@ -244,7 +244,7 @@ def install(args):
             weights = [x for x in extracted if x.suffix.lower() == ".pth"]
             indexes = [x for x in extracted if x.suffix.lower() == ".index"]
             if not weights:
-                raise ValueError("Arşivde RVC çıkarım modeli bulunamadı.")
+                raise ValueError("No RVC inference model was found in the archive.")
 
             def paired(w):
                 exact = [x for x in indexes if x.stem.casefold() == w.stem.casefold()]

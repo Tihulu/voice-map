@@ -45,7 +45,7 @@ def diarizer(n):
         min_duration_off=0.25,
     )
     if not cfg.validate():
-        raise ValueError("Konuşmacı modelleri yüklenemedi.")
+        raise ValueError("Could not load the speaker models.")
     model = sh.OfflineSpeakerDiarization(cfg)
 
     def analyze(audio):
@@ -64,7 +64,7 @@ def seconds(s):
         or any(not math.isfinite(x) or x < 0 for x in fields)
         or any(x >= 60 for x in fields[1:])
     ):
-        raise ValueError("Geçersiz zaman. Örnek: 01:23.5")
+        raise ValueError("Invalid time. Use a value such as 01:23.5.")
     t = 0
     for x in fields:
         t = 60 * t + x
@@ -78,11 +78,11 @@ def manual(raw, n, length):
             a, b = [round(seconds(s) * RATE) for s in line.strip().split("-")]
             if a < 0 or b > length or not 1.5 * RATE <= b - a <= 15 * RATE:
                 raise ValueError(
-                    "Her kişiden kayıt içinde 1,5–15 saniyelik tek kişilik bir kesit seçin."
+                    "Choose 1.5–15 seconds of solo speech from each person in the recording."
                 )
             ret.append((a, b))
     if len(ret) != n or any(x[1] > y[0] for x, y in zip(sorted(ret), sorted(ret)[1:])):
-        raise ValueError("Kişi sayısı kadar, çakışmayan zaman aralığı girin.")
+        raise ValueError("Enter one non-overlapping interval for each speaker.")
     return ret
 
 
@@ -129,7 +129,7 @@ def automatic(audio, n, analyze):
                     best[label] = (size, start, start + take)
     if len(best) != n:
         raise ValueError(
-            f"Otomatik örnek bulunan kişi sayısı {len(best)}/{n}. Kişi sayısını veya örnek zamanlarını kontrol edin."
+            f"Found reference speech for {len(best)}/{n} speakers. Check the speaker count or enter solo reference times."
         )
     return sorted((a, b) for _, a, b in best.values())
 
@@ -140,7 +140,7 @@ def make_prefix(audio, anchors):
     for a, b in anchors:
         clip = audio[a:b].astype(np.float32) / 32768
         if not np.any(clip):
-            raise ValueError("Kişi örneklerinden biri sessiz.")
+            raise ValueError("A speaker reference contains only silence.")
         out.extend((gap, clip))
         pos += RATE
         spans.append((pos / RATE, (pos + len(clip)) / RATE))
@@ -246,7 +246,7 @@ def pixit(token):
     )
     if model is None:
         raise ValueError(
-            "PixIT için iki Hugging Face modelinin şartlarını kabul edip okuma tokenini girin."
+            "Accept the two PixIT model conditions on Hugging Face and enter a read token."
         )
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model.to(torch.device(device))
@@ -271,15 +271,15 @@ def run(args):
     (source,) = paths([args["source"]])
     n = int(args["count"])
     if not 2 <= n <= 8:
-        raise ValueError("2–8 konuşmacı seçin.")
+        raise ValueError("Choose 2–8 speakers.")
     mode = args.get("mode", "turns")
     raw = args.get("anchors", "").strip()
     if mode not in ("turns", "pixit"):
-        raise ValueError("Tanımsız ayırma yöntemi.")
-    status("Kayıt okunuyor ve proje hazırlıyor…")
+        raise ValueError("Unknown separation mode.")
+    status("Reading the recording and preparing the project…")
     project = workspace(args)
     source_id = digest(source)
-    root = project / ("split-" + key([3, source_id, n, raw, mode]))
+    root = project / ("split-" + key([4, source_id, n, raw, mode]))
     root.mkdir(exist_ok=True)
     final = root / "tracks"
 
@@ -288,7 +288,7 @@ def run(args):
 
         report = json.loads((final / "speakers.json").read_text())
         result(
-            tracks=[str(final / f"kisi_{i + 1}.wav") for i in range(n)],
+            tracks=[str(final / f"speaker_{i + 1}.wav") for i in range(n)],
             folder=str(final),
             report=report,
         )
@@ -301,8 +301,8 @@ def run(args):
         mmap=True,
     )[1]
     if len(audio) < RATE * 2:
-        raise ValueError("Kayıt en az iki saniye olmalı.")
-    status("Konuşmacı örnekleri belirleniyor…")
+        raise ValueError("The recording must be at least two seconds long.")
+    status("Finding speaker references…")
     fast = diarizer(n) if (mode == "turns" or not raw) else None
     anchors = manual(raw, n, len(audio)) if raw else automatic(audio, n, fast)
     prefix, spans = make_prefix(audio, anchors)
@@ -316,7 +316,7 @@ def run(args):
         end = min(start + BLOCK, len(audio))
         cache = blockdir / f"{start}.npz"
         status(
-            f"Ayırma · {start / RATE / 60:.1f}–{end / RATE / 60:.1f} / {len(audio) / RATE / 60:.1f} dk"
+            f"Separating · {start / RATE / 60:.1f}–{end / RATE / 60:.1f} / {len(audio) / RATE / 60:.1f}min"
         )
         if not cache.exists():
             left, keep = max(0, start - 2 * RATE), min(len(audio), end + FADE)
@@ -339,7 +339,7 @@ def run(args):
                         or len(stems) < offset + size - RATE // 50
                     ):
                         raise RuntimeError(
-                            "PixIT beklenen kanal sayısını veya süreyi üretemedi."
+                            "PixIT returned an unexpected track count or duration."
                         )
                     active = np.nan_to_num(
                         stems[offset : offset + size], nan=0.0, posinf=0.0, neginf=0.0
@@ -384,7 +384,7 @@ def run(args):
         out = Path(tmp) / "tracks"
         out.mkdir()
         writers = [
-            stack.enter_context(wave.open(str(out / f"kisi_{i + 1}.wav"), "wb"))
+            stack.enter_context(wave.open(str(out / f"speaker_{i + 1}.wav"), "wb"))
             for i in range(n)
         ]
         for w in writers:

@@ -1,0 +1,454 @@
+"""Streaming local restoration, vocal separation, narration and music production."""
+
+from contextlib import ExitStack
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+import numpy as np
+import soundfile as sf
+from common import digest, ffmpeg, key, paths, result, status, workspace
+from studio_assets import ACE, DENOISE, ROOT, UVR, VOICES
+
+THREADS = min(4, os.cpu_count() or 2)
+TRACKS = (
+    "vocals",
+    "backing_vocals",
+    "drums",
+    "bass",
+    "guitar",
+    "keyboard",
+    "percussion",
+    "strings",
+    "synth",
+    "brass",
+    "woodwinds",
+    "fx",
+)
+
+
+def number(value, lower, upper, label):
+    n = float(value)
+    if not math.isfinite(n) or not lower <= n <= upper:
+        raise ValueError(f"{label} must be between {lower} and {upper}.")
+    return n
+
+
+def convert(src, dest, rate, channels, filters=None):
+    command = [
+        ffmpeg(),
+        "-nostdin",
+        "-v",
+        "error",
+        "-y",
+        "-i",
+        str(src),
+        "-map",
+        "0:a:0",
+        "-vn",
+    ]
+    if filters:
+        command += ["-af", filters]
+    subprocess.run(
+        [
+            *command,
+            "-ar",
+            str(rate),
+            "-ac",
+            str(channels),
+            "-c:a",
+            "pcm_s24le",
+            str(dest),
+        ],
+        check=True,
+    )
+
+
+def context_windows(f, seconds=24, padding=1):
+    rate = f.samplerate
+    for start in range(0, len(f), rate * seconds):
+        end = min(len(f), start + rate * seconds)
+        l = max(0, start - rate * padding)
+        r = min(len(f), end + rate * padding)
+        f.seek(l)
+        x = f.read(r - l, dtype="float32", always_2d=True)
+        status(f"{start / rate:.0f}–{end / rate:.0f} s of {len(f) / rate:.0f} s")
+        yield x, start - l, end - l
+
+
+def isolate(src, tmp):
+    import sherpa_onnx as sh
+
+    cfg = sh.OfflineSourceSeparationModelConfig(
+        uvr=sh.OfflineSourceSeparationUvrModelConfig(model=str(UVR)),
+        num_threads=THREADS,
+    )
+    model = sh.OfflineSourceSeparation(sh.OfflineSourceSeparationConfig(model=cfg))
+    status("UVR MDX-Net · CPU · stereo vocal / accompaniment separation")
+    pcm = tmp / "decoded.wav"
+    convert(src, pcm, 44100, 2)
+    outputs = [tmp / "vocals.wav", tmp / "accompaniment.wav"]
+    with sf.SoundFile(pcm) as f, ExitStack() as stack:
+        writers = [
+            stack.enter_context(sf.SoundFile(p, "w", 44100, 2, subtype="PCM_24"))
+            for p in outputs
+        ]
+        for x, l, r in context_windows(f, 6, 1):
+            if not np.any(x):
+                for w in writers:
+                    w.write(x[l:r])
+                continue
+            # The model accepts stereo float32 at 44.1 kHz. Pad short tails and
+            # trim the overlap to retain the exact sample positions of the source.
+            padded = np.pad(x, ((0, max(0, 44100 * 3 - len(x))), (0, 0)))
+            out = model.process(44100, np.ascontiguousarray(padded.T))
+            if out.sample_rate != 44100 or len(out.stems) != 2:
+                raise RuntimeError("Unexpected source separation output.")
+            for stem, w in zip(out.stems, writers):
+                y = np.asarray(stem.data, dtype=np.float32).T
+                if len(y) < r or not np.isfinite(y).all():
+                    raise RuntimeError("Incomplete vocal separation block.")
+                w.write(np.clip(y[l:r], -1, 1))
+    pcm.unlink()
+    return outputs
+
+
+def clean(src, tmp, args):
+    import sherpa_onnx as sh
+
+    cfg = sh.OfflineSpeechDenoiserModelConfig(
+        gtcrn=sh.OfflineSpeechDenoiserGtcrnModelConfig(model=str(DENOISE)),
+        num_threads=THREADS,
+    )
+    model = sh.OfflineSpeechDenoiser(sh.OfflineSpeechDenoiserConfig(model=cfg))
+    rate = model.sample_rate
+    strength = number(args.get("strength", 0.8), 0, 1, "Noise reduction")
+    pcm = tmp / "decoded.wav"
+    convert(src, pcm, rate, 1)
+    out = tmp / "clean-speech.wav"
+    status("GTCRN · CPU · neural speech noise reduction")
+    with sf.SoundFile(pcm) as f, sf.SoundFile(out, "w", rate, 1, subtype="PCM_24") as w:
+        for x, l, r in context_windows(f, 30, 1):
+            dry = x[:, 0]
+            processed = model.run(dry, rate)
+            y = np.asarray(processed.samples, dtype=np.float32)
+            if not np.isfinite(y).all():
+                raise RuntimeError("Invalid denoiser output.")
+            y = np.pad(y, (0, max(0, len(dry) - len(y))))[: len(dry)]
+            w.write((dry * (1 - strength) + y * strength)[l:r])
+    pcm.unlink()
+    return [out]
+
+
+def narrate(tmp, args):
+    import sherpa_onnx as sh
+
+    text = args.get("text", "").strip()
+    voice_id = args.get("language", "en")
+    voice = VOICES[voice_id][0]
+    p = ROOT / ("vits-piper-" + voice)
+    speed = number(args.get("speed", 1), 0.6, 1.6, "Reading speed")
+    if not text or len(text) > 80000:
+        raise ValueError("Enter a script of 1–80,000 characters.")
+    cfg = sh.OfflineTtsConfig()
+    cfg.model.vits.model = str(p / (voice + ".onnx"))
+    cfg.model.vits.tokens = str(p / "tokens.txt")
+    cfg.model.vits.data_dir = str(p / "espeak-ng-data")
+    cfg.model.num_threads = THREADS
+    tts = sh.OfflineTts(cfg)
+    out = tmp / "narration.wav"
+    status("Piper VITS · CPU · " + voice)
+    sentences = [
+        part.strip() for part in re.split(r"(?<=[.!?…])\s+|\n+", text) if part.strip()
+    ]
+    from textwrap import wrap
+
+    chunks = [
+        s
+        for sentence in sentences
+        for s in wrap(
+            sentence, width=420, break_long_words=True, break_on_hyphens=False
+        )
+    ]
+    with sf.SoundFile(out, "w", tts.sample_rate, 1, subtype="PCM_24") as dest:
+        for i, sentence in enumerate(chunks):
+            status(f"Reading passage {i + 1}/{len(chunks)}")
+            samples = np.asarray(tts.generate(sentence, sid=0, speed=speed).samples)
+            if len(samples) == 0 or not np.isfinite(samples).all():
+                raise RuntimeError("The selected voice could not read this passage.")
+            if i:
+                dest.write(np.zeros(round(tts.sample_rate * 0.14), np.float32))
+            dest.write(samples)
+    return [out]
+
+
+def master(src, out, target):
+    status("FFmpeg · two-pass loudness measurement and true-peak limiting")
+    desk = "highpass=f=28,acompressor=threshold=0.25:ratio=1.6:attack=18:release=180"
+    ln = f"loudnorm=I={target}:TP=-1.2:LRA=11"
+    analysis = subprocess.run(
+        [
+            ffmpeg(),
+            "-nostdin",
+            "-hide_banner",
+            "-nostats",
+            "-i",
+            str(src),
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-af",
+            desk + "," + ln + ":print_format=json",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    data = json.loads(
+        analysis.stderr[analysis.stderr.rfind("{") : analysis.stderr.rfind("}") + 1]
+    )
+    parts = {
+        a: float(data[b])
+        for a, b in [
+            ("measured_I", "input_i"),
+            ("measured_TP", "input_tp"),
+            ("measured_LRA", "input_lra"),
+            ("measured_thresh", "input_thresh"),
+            ("offset", "target_offset"),
+        ]
+    }
+    if all(math.isfinite(v) for v in parts.values()):
+        ln += ":linear=true" + "".join(f":{k}={v}" for k, v in parts.items())
+        filters = desk + "," + ln
+    else:
+        filters = desk
+    convert(src, out, 48000, 2, filters)
+
+
+def mix_stereo(src, voice, out, gain):
+    level = 10 ** (number(gain, -36, 12, "Layer gain") / 20)
+    filt = f"[0:a]aresample=48000,aformat=channel_layouts=stereo[a];[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={level}[b];[a][b]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.98:latency=1[out]"
+    subprocess.run(
+        [
+            ffmpeg(),
+            "-v",
+            "error",
+            "-nostdin",
+            "-y",
+            "-i",
+            str(src),
+            "-i",
+            str(voice),
+            "-filter_complex",
+            filt,
+            "-map",
+            "[out]",
+            "-c:a",
+            "pcm_s24le",
+            str(out),
+        ],
+        check=True,
+    )
+
+
+def music(tmp, args, src):
+    mode = args.get("mode", "compose")
+    task = {
+        "compose": "text2music",
+        "layer": "lego",
+        "rework": "repaint",
+        "restyle": "cover",
+    }[mode]
+    caption = args.get("prompt", "").strip()
+    lyrics = args.get("lyrics", "").strip()
+    if not caption or len(caption) > 4000 or len(lyrics) > 12000:
+        raise ValueError(
+            "Enter a style prompt up to 4,000 characters and lyrics up to 12,000 characters."
+        )
+    variant = "turbo" if mode == "compose" else "base"
+    steps = int(
+        number(args.get("steps", 8 if variant == "turbo" else 50), 1, 100, "Steps")
+    )
+    length = number(args.get("duration", 30), 10, 600, "Duration")
+    seed = int(number(args.get("seed", -1), -1, 2147483647, "Seed"))
+    tempo = int(number(args.get("bpm", 100), 30, 300, "Tempo"))
+    key_name = str(args.get("key", "C major"))[:30]
+    meter = str(args.get("meter", "4"))
+    if meter not in ("2", "3", "4", "6"):
+        raise ValueError("Unsupported time signature.")
+    req = dict(
+        task_type=task,
+        caption=caption,
+        lyrics=lyrics or "[Instrumental]",
+        vocal_language=str(args.get("songLanguage", "en"))[:16],
+        bpm=tempo,
+        keyscale=key_name,
+        timesignature=meter,
+        duration=length,
+        seed=seed,
+        inference_steps=steps,
+        output_format="wav24",
+        synth_model=f"acestep-v15-{variant}-Q4_K_M.gguf",
+        guidance_scale=1.0,
+        shift=3.0 if variant == "turbo" else 1.0,
+    )
+    binary = Path(
+        os.environ.get(
+            "VM_MUSIC_BIN", str(Path(__file__).resolve().parent / "ace-synth")
+        )
+    )
+    if not binary.is_file():
+        raise ValueError(
+            "The native music engine is missing. Install the release package or run packaging/build-music.sh."
+        )
+    request = tmp / "take.json"
+    command = [
+        str(binary),
+        "--models",
+        str(ACE),
+        "--request",
+        str(request),
+        "--vae-chunk",
+        "64",
+    ]
+    original = tmp / "reference.wav"
+    if src:
+        convert(src, original, 48000, 2)
+        length = sf.info(original).duration
+        if not 1 <= length <= 600:
+            raise ValueError(
+                "Source-based music edits accept 1–600 seconds. Select a shorter source excerpt for this edit."
+            )
+        req["duration"] = length
+        command += ["--src-audio", str(original)]
+        if mode == "layer":
+            req["track"] = args.get("instrument", "guitar")
+            if req["track"] not in TRACKS:
+                raise ValueError("Choose an available instrument.")
+        elif mode == "rework":
+            a = number(args.get("start", 0), 0, length, "Start")
+            b = number(args.get("end", min(10, length)), 0, length, "End")
+            if b <= a:
+                raise ValueError("End must be after start.")
+            req.update(repainting_start=a, repainting_end=b)
+    request.write_text(json.dumps(req, ensure_ascii=False))
+    status("ACE-Step 1.5 · native GGML · selecting available GPU or CPU")
+    subprocess.run(command, check=True, cwd=tmp)
+    generated = tmp / "take0.wav"
+    info = sf.info(generated)
+    if not info.frames or info.samplerate != 48000:
+        raise RuntimeError("The music engine returned an empty or invalid take.")
+    name = {
+        "compose": "song.wav",
+        "layer": "instrument.wav",
+        "rework": "revised.wav",
+        "restyle": "restyled.wav",
+    }[mode]
+    out = tmp / name
+    generated.rename(out)
+    files = [out]
+    if mode == "layer":
+        mix = tmp / "full-mix.wav"
+        mix_stereo(original, out, mix, args.get("gain", -3))
+        files.append(mix)
+    if mode == "rework":
+        # Preserve every source sample outside the edit, including transients in the rest of the mix.
+        changed = tmp / "edit.wav"
+        out.rename(changed)
+        with (
+            sf.SoundFile(original) as dry,
+            sf.SoundFile(changed) as wet,
+            sf.SoundFile(out, "w", 48000, 2, subtype="PCM_24") as w,
+        ):
+            start, end = round(a * 48000), round(b * 48000)
+            if len(wet) < end:
+                raise ValueError("Generated audio ended before the selected edit.")
+            while dry.tell() < len(dry):
+                pos = dry.tell()
+                x = dry.read(48000, dtype="float32", always_2d=True)
+                l = max(pos, start)
+                r = min(pos + len(x), end)
+                if r > l:
+                    wet.seek(l)
+                    y = wet.read(r - l, dtype="float32", always_2d=True)
+                    idx = np.arange(l, r)
+                    ramp = np.minimum(1, np.minimum(idx - start, end - 1 - idx) / 960)[
+                        :, None
+                    ]
+                    x[l - pos : r - pos] = x[l - pos : r - pos] * (1 - ramp) + y * ramp
+                w.write(x)
+        changed.unlink()
+    if original.exists():
+        original.unlink()
+    request.rename(tmp / "settings.json")
+    return files
+
+
+def run(action, args):
+    project = workspace(args)
+    sources = paths([args["source"]]) if args.get("source") else []
+    other = paths([args["layer"]]) if args.get("layer") else []
+    src = sources[0] if sources else None
+    inputs = {k: v for k, v in args.items() if k not in ("source", "layer", "project")}
+    # Random takes are intentionally separate; fixed seeds and deterministic restoration can resume.
+    if action == "music" and int(args.get("seed", -1)) < 0:
+        import secrets
+
+        args["seed"] = inputs["seed"] = secrets.randbelow(2147483647)
+    dest = project / (
+        action + "-" + key([1, inputs, [digest(p) for p in sources + other]])
+    )
+    if not (dest / "outputs.json").is_file():
+        with tempfile.TemporaryDirectory(dir=project) as stage:
+            tmp = Path(stage) / "output"
+            tmp.mkdir()
+            if action == "isolate":
+                files = isolate(src, tmp)
+            elif action == "clean":
+                files = clean(src, tmp, args)
+            elif action == "narrate":
+                files = narrate(tmp, args)
+            elif action == "music":
+                files = music(tmp, args, src)
+            elif action == "polish":
+                out = tmp / "polished-vocal.wav"
+                strength = number(args.get("strength", 0.65), 0, 1, "Noise reduction")
+                convert(
+                    src,
+                    out,
+                    44100,
+                    2,
+                    f"highpass=f=55,afftdn=nr={max(0.01, 16 * strength)}:nf=-48:tn=1,alimiter=limit=0.97:latency=1",
+                )
+                files = [out]
+            elif action == "master":
+                out = tmp / "master.wav"
+                master(
+                    src, out, number(args.get("lufs", -14), -24, -8, "Target loudness")
+                )
+                files = [out]
+            elif action == "remix":
+                out = tmp / "song-mix.wav"
+                mix_stereo(src, other[0], out, args.get("gain", 0))
+                files = [out]
+            elif action == "midi":
+                from midi_engine import transcribe
+
+                files = transcribe(src, tmp, args)
+            else:
+                raise ValueError("Unknown production operation.")
+            (tmp / "outputs.json").write_text(json.dumps([p.name for p in files]))
+            tmp.rename(dest)
+    result(
+        files=[
+            str(dest / name) for name in json.loads((dest / "outputs.json").read_text())
+        ],
+        folder=str(dest),
+    )

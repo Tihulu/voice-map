@@ -4,12 +4,29 @@ from common import status
 
 
 def main():
+    if sys.argv[1] == "map" and __import__("os").environ.get("VM_PROFILE_STACK") == "1":
+        import faulthandler
+
+        faulthandler.dump_traceback_later(80, repeat=False)
     if sys.argv[1] in ("map", "train"):
         import onnxruntime
 
         onnxruntime.disable_telemetry_events()
     args = json.load(sys.stdin)
     act = sys.argv[1]
+    if act in (
+        "isolate",
+        "clean",
+        "polish",
+        "narrate",
+        "remix",
+        "master",
+        "music",
+        "midi",
+    ):
+        from production import run
+
+        return run(act, args)
     if act in ("split", "pixit"):
         from separate import run
 
@@ -35,7 +52,7 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        status("İşlem tamamlanamadı · " + str(exc))
+        status("Operation failed · " + str(exc))
         import traceback
 
         traceback.print_exc()

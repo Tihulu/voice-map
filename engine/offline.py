@@ -36,7 +36,7 @@ def linux_filter():
     sec.seccomp_release.argtypes = [ctypes.c_void_p]
     ctx = sec.seccomp_init(0x7FFF0000)  # SCMP_ACT_ALLOW
     if not ctx:
-        raise RuntimeError("Yerel işlem koruması kurulamadı.")
+        raise RuntimeError("Could not initialize the local audio sandbox.")
     try:
         nr = sec.seccomp_syscall_resolve_name(b"socket")
         for family in (
@@ -51,9 +51,9 @@ def linux_filter():
                 )
                 != 0
             ):
-                raise RuntimeError("Ses işlemi için ağ erişimi kapatılamadı.")
+                raise RuntimeError("Could not isolate the audio worker from the network.")
         if sec.seccomp_load(ctx) != 0:
-            raise RuntimeError("Ses işleme ağ filtresi yüklenemedi.")
+            raise RuntimeError("Could not load the audio worker network filter.")
     finally:
         sec.seccomp_release(ctx)
 
@@ -61,7 +61,7 @@ def linux_filter():
 def run():
     program = sys.argv[1:]
     if not program:
-        raise ValueError("Çalıştırılacak yerel program gerekli.")
+        raise ValueError("A local executable is required.")
     os.environ.update(
         HF_HUB_OFFLINE="1",
         TRANSFORMERS_OFFLINE="1",
@@ -74,7 +74,7 @@ def run():
     elif sys.platform.startswith("linux"):
         linux_filter()
         os.execv(program[0], program)
-    raise RuntimeError("Yerel ses işlemi için bu platform desteklenmiyor.")
+    raise RuntimeError("Local audio workers are unsupported on this platform.")
 
 
 if __name__ == "__main__":

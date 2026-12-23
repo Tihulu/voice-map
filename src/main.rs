@@ -60,7 +60,7 @@ fn json_body(req: &mut Request) -> Res<Value> {
     let mut body = Vec::new();
     req.as_reader().take(262145).read_to_end(&mut body)?;
     if body.len() > 262144 {
-        return Err("İstek çok büyük.".into());
+        return Err("The request is too large.".into());
     }
     Ok(serde_json::from_slice(&body)?)
 }
@@ -96,7 +96,7 @@ fn engine_path() -> Res<PathBuf> {
             return Ok(p.canonicalize()?);
         }
     }
-    Err("Voice Map işlem motoru bulunamadı.".into())
+    Err("The Voice Map engine was not found.".into())
 }
 fn open_target(target: &str) -> Res<()> {
     let program = if cfg!(target_os = "macos") {
@@ -113,7 +113,7 @@ fn open_target(target: &str) -> Res<()> {
 }
 fn picker(kind: &str) -> Res<Vec<String>> {
     if !["file", "files", "folder"].contains(&kind) {
-        return Err("Seçim türü geçersiz.".into());
+        return Err("Invalid selection type.".into());
     }
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = Command::new("osascript");
@@ -181,15 +181,53 @@ fn store_log(app: &App, id: u64, text: String) {
         j.logs.push_back(line.chars().take(1000).collect());
     }
 }
+fn compute_devices() -> Value {
+    fn command(program: &str, args: &[&str]) -> Option<String> {
+        let output = Command::new(program).args(args).output().ok()?;
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        (output.status.success() && !text.is_empty()).then_some(text)
+    }
+    let apple = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+    let chip = if apple {
+        command("sysctl", &["-n", "machdep.cpu.brand_string"])
+    } else {
+        fs::read_to_string("/proc/cpuinfo").ok().and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("model name"))
+                .and_then(|l| l.split_once(':'))
+                .map(|(_, v)| v.trim().to_owned())
+        })
+    }
+    .unwrap_or_else(|| std::env::consts::ARCH.to_string());
+    let gpu = if apple {
+        "Apple GPU · Metal for synthesis and RVC".to_string()
+    } else if let Some(name) = command("nvidia-smi", &["--query-gpu=name", "--format=csv,noheader"])
+    {
+        format!("{name} · CUDA for RVC and compatible ONNX models, Vulkan for music synthesis")
+    } else {
+        "GGML probes compatible Vulkan devices; CPU is available for synthesis".to_string()
+    };
+    let npu = if apple {
+        "Core ML can place MIDI transcription operations on the Apple Neural Engine, GPU or CPU"
+    } else if Path::new("/dev/accel").is_dir() {
+        "Accelerator interface detected. MIDI transcription probes an OpenVINO NPU and falls back when a graph is unsupported"
+    } else {
+        "No supported NPU interface detected"
+    };
+    json!({"CPU":chip,"GPU":gpu,"Neural accelerator":npu,"CPU stages":"File decoding, loudness processing, speaker-turn analysis, vocal isolation and neural narration"})
+}
 fn start(app: Arc<App>, mut val: Value) -> Res<Value> {
-    let action = val["action"].as_str().ok_or("İşlem seçin.")?.to_owned();
+    let action = val["action"]
+        .as_str()
+        .ok_or("Choose an operation.")?
+        .to_owned();
     if ![
         "split", "pixit", "collect", "train", "import", "search", "detail", "download", "map",
-        "mix",
+        "mix", "recipe",
     ]
     .contains(&action.as_str())
     {
-        return Err("Bilinmeyen işlem.".into());
+        return Err("Unknown operation.".into());
     }
     let token = val
         .as_object_mut()
@@ -197,7 +235,7 @@ fn start(app: Arc<App>, mut val: Value) -> Res<Value> {
         .and_then(|x| x.as_str().map(str::to_owned));
     let mut j = app.job.lock().unwrap();
     if j.pid.is_some() {
-        return Err("Bir işlem sürüyor. Bitmesini bekleyin veya durdurun.".into());
+        return Err("Another job is running. Wait for it or stop it in Activity.".into());
     }
     let id = j.id + 1;
     let mut cmd = Command::new("/bin/bash");
@@ -348,7 +386,7 @@ fn serve_audio(req: Request, path: &str) {
 }
 fn record(req: &mut Request, app: &App, extension: &str) -> Res<Value> {
     if !matches!(extension, "webm" | "m4a" | "ogg" | "wav") {
-        return Err("Mikrofon dosya biçimi desteklenmiyor.".into());
+        return Err("Unsupported microphone recording format.".into());
     }
     let dir = app.home.join("Recordings");
     fs::create_dir_all(&dir)?;
@@ -367,7 +405,7 @@ fn record(req: &mut Request, app: &App, extension: &str) -> Res<Value> {
     let save: Res<()> = (|| {
         let n = std::io::copy(&mut req.as_reader().take(limit + 1), &mut file)?;
         if n == 0 || n > limit {
-            return Err("Mikrofon kaydı boş veya 256 MiB sınırını aşıyor.".into());
+            return Err("The take is empty or exceeds the 256 MiB recording limit.".into());
         }
         file.sync_all()?;
         fs::rename(&temp, &target)?;
@@ -398,6 +436,10 @@ fn handle(app: Arc<App>, mut req: Request) {
                 "text/javascript; charset=utf-8",
                 include_bytes!("../ui/app.js"),
             )),
+            "/production.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../ui/production.js"),
+            )),
             "/app.css" => Some(("text/css; charset=utf-8", include_bytes!("../ui/app.css"))),
             _ => None,
         };
@@ -427,6 +469,10 @@ fn handle(app: Arc<App>, mut req: Request) {
     }
     if request_header(&req, "X-Voice-Map") != Some(&app.token) {
         answer(req, 403, "text/plain", vec![]);
+        return;
+    }
+    if req.method() == &Method::Get && path == "/api/compute" {
+        json_resp(req, compute_devices());
         return;
     }
     if req.method() == &Method::Get && path == "/api/status" {
@@ -480,14 +526,14 @@ fn handle(app: Arc<App>, mut req: Request) {
             "/api/folder" => {
                 let p = PathBuf::from(data["path"].as_str().unwrap_or("")).canonicalize()?;
                 if !p.is_dir() {
-                    return Err("Klasör bulunamadı.".into());
+                    return Err("Folder not found.".into());
                 }
-                open_target(p.to_str().ok_or("Geçersiz yol.")?)?;
+                open_target(p.to_str().ok_or("Invalid file path.")?)?;
                 Ok(json!({}))
             }
             "/api/quit" => {
                 if app.job.lock().unwrap().pid.is_some() {
-                    return Err("Önce süren işlemi durdurun.".into());
+                    return Err("Stop the active job before quitting.".into());
                 }
                 thread::spawn(|| {
                     thread::sleep(std::time::Duration::from_millis(300));
@@ -495,7 +541,7 @@ fn handle(app: Arc<App>, mut req: Request) {
                 });
                 Ok(json!({}))
             }
-            _ => Err("Bilinmeyen istek.".into()),
+            _ => Err("Unknown request.".into()),
         }
     })();
     match response {
@@ -539,10 +585,13 @@ fn main() -> Res<()> {
             }
             return Ok(());
         }
-        return Err("Voice Map zaten açık.".into());
+        return Err("Voice Map is already open.".into());
     }
     let server = Server::http("127.0.0.1:0")?;
-    let addr = server.server_addr().to_ip().ok_or("TCP adresi yok.")?;
+    let addr = server
+        .server_addr()
+        .to_ip()
+        .ok_or("The local server has no TCP address.")?;
     let mut bytes = [0u8; 24];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     let token = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();

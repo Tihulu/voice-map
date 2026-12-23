@@ -27,7 +27,7 @@ let project = "",
   saveTimer,
   folder = "",
   detail = null;
-let page = "studio",
+let page = "home",
   timer = null;
 function el(tag, txt, cls) {
   const node = document.createElement(tag);
@@ -72,9 +72,7 @@ async function api(url, data) {
     try {
       msg = (await response.json()).error;
     } catch {}
-    throw Error(
-      msg || "Voice Map oturumuna erişilemedi. Uygulamayı yeniden aç.",
-    );
+    throw Error(msg || "Cannot reach this Voice Map session. Reopen the app.");
   }
   return response.json();
 }
@@ -94,11 +92,22 @@ function saveSoon() {
 async function save() {
   const fields = {};
   for (const id of formIds) fields[id] = $(id).value;
-  await api("save", { project, channels, report, rendered, fields, folder });
+  await api("save", {
+    project,
+    channels,
+    report,
+    rendered,
+    fields,
+    folder,
+    production: productionSnapshot(),
+  });
 }
 function go(name) {
   if (name !== page) $("msg").hidden = true;
   page = name;
+  for (const b of document.querySelectorAll("nav [data-goal]"))
+    b.classList.remove("selected");
+  if (name === "hardware") guard(showCompute);
   for (const p of document.querySelectorAll(".page")) p.hidden = p.id !== name;
   for (const b of document.querySelectorAll("[data-page]"))
     b.classList.toggle("selected", b.dataset.page === name);
@@ -142,6 +151,7 @@ async function refresh() {
     s.arch;
   if (!project) {
     const prev = s.saved || {};
+    restoreProduction(prev.production);
     project = prev.project || s.project;
     channels = prev.channels || [];
     report = prev.report || null;
@@ -164,7 +174,7 @@ function drawLibrary() {
     list.append(
       el(
         "div",
-        "Henüz model yok. Bir .pth dosyası ekle, model ara veya kendi ses modelini eğit.",
+        "Import an RVC weight, search the catalog, or train your first voice.",
         "empty",
       ),
     );
@@ -180,7 +190,7 @@ function drawLibrary() {
         (m.index ? "RVC · .pth + .index" : "RVC · .pth") + " · " + m.origin,
       ),
     );
-    row.append(title, el("span", "Yüklü", "libraryname"));
+    row.append(title, el("span", "Installed", "libraryname"));
     list.append(row);
   }
 }
@@ -188,23 +198,23 @@ function drawChannels() {
   const list = $("channels"),
     menu = $("sampleChannel");
   list.replaceChildren();
-  menu.replaceChildren(new Option("Konuşmacı kanalını seç", ""));
+  menu.replaceChildren(new Option("Choose a speaker track", ""));
   if (!channels.length)
     list.append(
       el(
         "div",
-        "Ayırma tamamlandığında kanallar burada görünür. Elinde ayrı WAV dosyaları varsa aşağıdan ekleyebilirsin.",
+        "Separate a recording or add aligned WAVs to assign a different voice to each speaker.",
         "empty",
       ),
     );
   channels.forEach((c, i) => {
     const row = el("div", undefined, "track"),
-      title = el("strong", "Kişi " + (i + 1));
+      title = el("strong", "Speaker " + (i + 1));
     title.append(el("small", filename(c.path)));
     title.title = c.path;
     const select = el("select");
-    select.setAttribute("aria-label", "Kişi " + (i + 1) + " ses modeli");
-    select.add(new Option("Orijinal sesi koru", ""));
+    select.setAttribute("aria-label", "Speaker " + (i + 1) + " voice model");
+    select.add(new Option("Keep original voice", ""));
     for (const model of library) select.add(new Option(model.name, model.id));
     select.value = c.model || "";
     select.onchange = () => {
@@ -216,8 +226,11 @@ function drawChannels() {
     pitch.min = "-24";
     pitch.max = "24";
     pitch.value = c.pitch || 0;
-    pitch.title = "Perde (yarım ses)";
-    pitch.setAttribute("aria-label", "Kişi " + (i + 1) + " perde (yarım ses)");
+    pitch.title = "Pitch (semitones)";
+    pitch.setAttribute(
+      "aria-label",
+      "Speaker " + (i + 1) + " pitch (semitones)",
+    );
     pitch.onchange = () => {
       c.pitch = Number(pitch.value);
       saveSoon();
@@ -227,9 +240,9 @@ function drawChannels() {
       title,
       select,
       pitch,
-      btn("Dinle", () => preview(player, c.path), "compact"),
+      btn("Listen", () => preview(player, c.path), "compact"),
       btn(
-        "Kaldır",
+        "Remove",
         () => {
           channels.splice(i, 1);
           report = null;
@@ -241,22 +254,24 @@ function drawChannels() {
       player,
     );
     list.append(row);
-    menu.add(new Option("Kişi " + (i + 1) + " · " + filename(c.path), c.path));
+    menu.add(
+      new Option("Speaker " + (i + 1) + " · " + filename(c.path), c.path),
+    );
   });
   const area = $("review");
   area.replaceChildren();
   if (report?.anchors?.length) {
     const d = el("details");
-    d.append(el("summary", "Kişi örnekleri ve kontrol edilecek bölümler"));
+    d.append(el("summary", "Reference voices and sections to review"));
     report.anchors.forEach((a, i) =>
       d.append(
         el(
           "p",
-          "Kişi " +
+          "Speaker " +
             (i + 1) +
             " · " +
             a.map((t) => t.toFixed(1)).join("–") +
-            " sn",
+            " s",
         ),
       ),
     );
@@ -268,7 +283,7 @@ function drawChannels() {
             x.start.toFixed(1) +
               "–" +
               x.end.toFixed(1) +
-              " sn · Eşlemeyi dinle: kişi " +
+              " s · Check speakers " +
               x.people.join(", "),
             "warn",
           ),
@@ -277,7 +292,7 @@ function drawChannels() {
     if (folder)
       d.append(
         btn(
-          "Kaynak kanalların klasörünü aç",
+          "Show original tracks",
           () => api("folder", { path: folder }),
           "compact",
         ),
@@ -291,18 +306,18 @@ function drawResult() {
   if (!rendered?.mix) return;
   const box = el("div", undefined, "result");
   box.append(
-    el("h3", "Son karışım"),
+    el("h3", "Final mix"),
     audio(rendered.mix),
     btn(
-      "WAV dosyalarını göster",
+      "Show exported WAVs",
       () => api("folder", { path: rendered.folder }),
       "compact",
     ),
   );
   const d = el("details");
-  d.append(el("summary", "Dönüşen kanalları ayrı dinle"));
+  d.append(el("summary", "Audition individual tracks"));
   (rendered.tracks || []).forEach((p, i) => {
-    d.append(el("p", "Kişi " + (i + 1)), audio(p));
+    d.append(el("p", "Speaker " + (i + 1)), audio(p));
   });
   box.append(d);
   out.append(box);
@@ -311,12 +326,12 @@ function modeNote() {
   const isPix = $("mode").value === "pixit";
   $("privateModel").hidden = !isPix;
   $("methodNote").textContent = isPix
-    ? "PixIT sesleri üst üste geldiklerinde de ayırmayı dener. Yoğun çakışmalarda kanallara başka bir ses sızabilir."
-    : "Kimin ne zaman konuştuğunu bulur. Aynı anda konuşanların karışık sesi ilgili kanallarda duyulabilir.";
+    ? "Separates overlapping talkers acoustically. Dense overlap can leave bleed between tracks."
+    : "Detects speaker turns. Simultaneous voices may appear together on the active tracks.";
 }
 function pathList() {
   if (!samples().length)
-    throw Error("Eğitim için tek kişiye ait en az bir kayıt ekle.");
+    throw Error("Add at least one recording of the same speaker.");
   return samples();
 }
 let recording = null;
@@ -329,7 +344,7 @@ async function toggleMic() {
   }
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
     throw Error(
-      "Bu tarayıcı mikrofonla kaydı desteklemiyor. Bir ses dosyası ekleyebilirsin.",
+      "This browser cannot record from the microphone. Add an audio file instead.",
     );
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   const mime = [
@@ -349,10 +364,10 @@ async function toggleMic() {
   }
   recording = recorder;
   const started = Date.now();
-  $("recordMic").textContent = "Kaydı bitir";
+  $("recordMic").textContent = "Finish recording";
   const update = () => {
     $("micStatus").textContent =
-      "Kayıtta · " + Math.floor((Date.now() - started) / 1000) + " sn";
+      "Recording · " + Math.floor((Date.now() - started) / 1000) + " s";
   };
   update();
   const timer = setInterval(update, 500);
@@ -374,7 +389,7 @@ async function toggleMic() {
             : type.includes("wav")
               ? "wav"
               : "webm";
-        $("micStatus").textContent = "Yerel kayıt kaydediliyor…";
+        $("micStatus").textContent = "Saving the local recording…";
         const body = new Blob(chunks, { type });
         const response = await fetch("/api/microphone?ext=" + ext, {
           method: "POST",
@@ -382,16 +397,17 @@ async function toggleMic() {
           body,
         });
         const data = await response.json();
-        if (!response.ok) throw Error(data.error || "Kayıt yazılamadı.");
+        if (!response.ok)
+          throw Error(data.error || "Could not save this take.");
         uniqueSamples([data.path]);
         await save();
         preview($("micPreview"), data.path);
-        $("micStatus").textContent = "Eğitim kayıtlarına eklendi";
+        $("micStatus").textContent = "Added to training recordings";
       } finally {
         recording = null;
         savingRecording = false;
         $("recordMic").disabled = false;
-        $("recordMic").textContent = "Mikrofondan örnek kaydet";
+        $("recordMic").textContent = "Record microphone";
       }
     });
   recorder.start(1000);
@@ -407,14 +423,15 @@ function uniqueSamples(add) {
   saveSoon();
 }
 async function launch(action, extra = {}) {
-  if (active) throw Error("Bir işlem sürüyor. Günlükten takip edebilirsin.");
+  if (active)
+    throw Error("Another job is running. Open Activity for progress.");
   clearTimeout(saveTimer);
   await save();
   const r = await api("job", { action, project, ...extra });
   active = r.id;
   setBusy(true);
-  $("jobStatus").textContent = "Çalışıyor";
-  $("log").textContent = "İşlem başlatıldı…";
+  $("jobStatus").textContent = "Running";
+  $("log").textContent = "Starting job…";
   if (!["search", "detail"].includes(action)) showJobs();
   await poll();
 }
@@ -426,11 +443,12 @@ function setBusy(on) {
     "trainDo",
     "importDo",
     "collectDo",
+    "prodRun",
   ])
     $(id).disabled = on;
   $("stop").hidden = !on;
   $("jobTab").classList.toggle("busy", on);
-  $("jobTab").textContent = on ? "İşlem sürüyor" : "İşlem günlüğü";
+  $("jobTab").textContent = on ? "Working" : "Activity";
 }
 function drawHits(rows) {
   const out = $("hits");
@@ -439,10 +457,7 @@ function drawHits(rows) {
   detail = null;
   if (!rows.length) {
     out.append(
-      el(
-        "p",
-        "Uyumlu dosya bulunamadı. Model adıyla veya RVC yazarak tekrar ara.",
-      ),
+      el("p", "No compatible files found. Try a model name or search for RVC."),
     );
     return;
   }
@@ -451,12 +466,12 @@ function drawHits(rows) {
       name = el("div");
     name.append(
       el("b", row.repo),
-      el("small", row.license + " · " + row.downloads + " indirme"),
+      el("small", row.license + " · " + row.downloads + " downloads"),
     );
     const barBtns = el("div", undefined, "btns");
     barBtns.append(
-      link("Model kartı", row.url),
-      btn("Dosyalar", () => launch("detail", { repo: row.repo }), "compact"),
+      link("Model card", row.url),
+      btn("Files", () => launch("detail", { repo: row.repo }), "compact"),
     );
     bar.append(name, barBtns);
     out.append(bar);
@@ -471,21 +486,26 @@ function drawAssets(v) {
   const weights = v.files.filter((x) => /\.(pth|zip)$/i.test(x)),
     indexes = v.files.filter((x) => /\.index$/i.test(x));
   if (!weights.length) {
-    pane.append(el("p", "Bu depoda RVC .pth veya .zip dosyası görünmüyor."));
+    pane.append(
+      el(
+        "p",
+        "No RVC weight or compatible archive is listed in this repository.",
+      ),
+    );
   } else {
     const file = el("select"),
       idx = el("select");
-    file.setAttribute("aria-label", "İndirilecek ağırlık");
-    idx.setAttribute("aria-label", "Aynı modelin indeksi");
+    file.setAttribute("aria-label", "Weight to download");
+    idx.setAttribute("aria-label", "Matching retrieval index");
     weights.forEach((x) => file.add(new Option(x, x)));
-    idx.add(new Option("İndeks kullanma", ""));
+    idx.add(new Option("No index", ""));
     indexes.forEach((x) => idx.add(new Option(x, x)));
     pane.append(
-      el("p", "Model kartındaki örnekleri ve kullanım koşullarını kontrol et."),
+      el("p", "Review the examples and usage terms on the model card."),
       file,
       idx,
       btn(
-        "Seçilen modeli indir",
+        "Download selected model",
         () =>
           launch("download", {
             repo: v.repo,
@@ -505,30 +525,37 @@ async function complete(j) {
   if (j.phase !== "done") {
     if (j.phase === "error") {
       note(
-        j.logs.findLast?.((x) => x.startsWith("İşlem tamamlanamadı")) ||
+        j.logs.findLast?.((x) => x.startsWith("Operation failed")) ||
           j.logs.at(-1) ||
-          "İşlem başarısız.",
+          "The job failed.",
         true,
       );
       showJobs();
     } else if (j.phase === "cancelled") {
-      note("İşlem durduruldu. Aynı girdilerle yeniden başlatabilirsin.");
+      note(
+        "Job stopped. Run it again with the same inputs to reuse completed work.",
+      );
     }
     return;
   }
-  if (j.action === "split" || j.action === "pixit") {
+  if (j.action === "recipe") {
+    productionDone(r);
+    await refresh();
+  } else if (j.action === "split" || j.action === "pixit") {
     channels = r.tracks.map((path) => ({ path, model: "", pitch: 0 }));
     report = r.report;
     folder = r.folder;
     rendered = null;
     drawChannels();
     drawResult();
-    note("Kişi kanalları hazır. Her kanalı dinleyip hedef modelini seç.");
+    note(
+      "Speaker tracks are ready. Audition each one and choose its target voice.",
+    );
     $("jobs").hidden = true;
   } else if (j.action === "map" || j.action === "mix") {
     rendered = r;
     drawResult();
-    note("Kişi kanalları ve karisim.wav hazır.");
+    note("Your individual WAVs and final mix are ready.");
     $("jobs").hidden = true;
   } else if (j.action === "search") {
     drawHits(r.hits);
@@ -539,26 +566,22 @@ async function complete(j) {
   } else if (j.action === "collect") {
     const box = $("dataset");
     box.replaceChildren(
-      el("p", r.clips + " kesit · " + r.seconds + " saniye"),
-      btn(
-        "Kesitleri göster",
-        () => api("folder", { path: r.folder }),
-        "compact",
-      ),
+      el("p", r.clips + " clips · " + r.seconds + " seconds"),
+      btn("Show clips", () => api("folder", { path: r.folder }), "compact"),
     );
-    note("Tek kişilik konuşma kesitleri hazır.");
+    note("Training clips are ready.");
     $("jobs").hidden = true;
   } else if (["download", "import", "train"].includes(j.action)) {
     await refresh();
     note(
       (r.models || []).map((x) => x.name).join(", ") +
-        " kütüphaneye eklendi. Stüdyodaki kanal menüsünden seçebilirsin.",
+        " added to your library. It is now available in the track voice menus.",
     );
     if (j.action === "train")
       $("trained").replaceChildren(
         el("p", r.weight, "pathhint"),
         btn(
-          "Model dosyalarını göster",
+          "Show model files",
           () => api("folder", { path: r.folder }),
           "compact",
         ),
@@ -576,16 +599,16 @@ async function poll() {
     setBusy(running);
     $("jobStatus").textContent =
       {
-        idle: "Hazır",
-        running: "Çalışıyor",
-        done: "Tamamlandı",
-        error: "Hata",
-        stopping: "Durduruluyor",
-        cancelled: "Durduruldu",
+        idle: "Ready",
+        running: "Running",
+        done: "Complete",
+        error: "Error",
+        stopping: "Stopping",
+        cancelled: "Stopped",
       }[j.phase] || j.phase;
     const log = $("log"),
       isEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
-    const txt = j.logs.join("\n") || "Henüz işlem yok.";
+    const txt = j.logs.join("\n") || "No activity yet.";
     if (log.textContent !== txt) {
       log.textContent = txt;
       if (isEnd) log.scrollTop = log.scrollHeight;
@@ -615,16 +638,16 @@ window.addEventListener("DOMContentLoaded", () =>
         project = p;
         $("chooseProject").title = p;
         await save();
-        note("Proje klasörü · " + p);
+        note("Project folder · " + p);
       }
     });
     on("pickSource", () => pickInto("source"));
     on("sourceListen", () => {
-      if (!$("source").value.trim()) throw Error("Önce kaydı seç.");
+      if (!$("source").value.trim()) throw Error("Choose a recording first.");
       preview($("sourcePlayer"), $("source").value.trim());
     });
     on("splitDo", () => {
-      if (!$("source").value.trim()) throw Error("Bir kaynak kayıt seç.");
+      if (!$("source").value.trim()) throw Error("Choose a source recording.");
       return launch($("mode").value, {
         source: $("source").value.trim(),
         count: Number($("count").value),
@@ -642,7 +665,7 @@ window.addEventListener("DOMContentLoaded", () =>
     });
     on("render", () => {
       if (!channels.length)
-        throw Error("Önce kişi kanallarını oluştur veya WAV ekle.");
+        throw Error("Separate speakers or add aligned WAVs first.");
       return launch(channels.some((c) => c.model) ? "map" : "mix", {
         channels,
       });
@@ -650,7 +673,7 @@ window.addEventListener("DOMContentLoaded", () =>
     on("pickWeight", () => pickInto("weight"));
     on("pickIndex", () => pickInto("index"));
     on("importDo", () => {
-      if (!$("weight").value.trim()) throw Error("Bir RVC .pth dosyası seç.");
+      if (!$("weight").value.trim()) throw Error("Choose an RVC .pth file.");
       return launch("import", {
         weight: $("weight").value.trim(),
         index: $("index").value.trim(),
@@ -668,7 +691,7 @@ window.addEventListener("DOMContentLoaded", () =>
     });
     on("collectDo", () => launch("collect", { samples: pathList() }));
     on("trainDo", () => {
-      if (!$("modelName").value.trim()) throw Error("Model için bir isim yaz.");
+      if (!$("modelName").value.trim()) throw Error("Enter a model name.");
       return launch("train", {
         samples: pathList(),
         name: $("modelName").value.trim(),
@@ -683,12 +706,12 @@ window.addEventListener("DOMContentLoaded", () =>
     on("stop", () => api("stop", {}));
     on("quit", async () => {
       if (recording || savingRecording)
-        throw Error("Önce mikrofon kaydını bitir.");
+        throw Error("Finish the microphone recording first.");
       await save();
       await api("quit", {});
       clearTimeout(timer);
       document.body.replaceChildren(
-        el("main", "Voice Map kapatıldı. Bu sekmeyi kapatabilirsin."),
+        el("main", "Voice Map has closed. You can close this tab."),
       );
     });
     await refresh();

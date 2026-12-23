@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as work:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         url, token = proc.stdout.readline().strip().split("#")
-        assert "Konuşma stüdyosu" in opener.open(url).read().decode()
+        assert "Production studio" in opener.open(url).read().decode()
 
         def api(path):
             return json.load(

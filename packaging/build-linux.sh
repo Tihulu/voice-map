@@ -10,6 +10,8 @@ trap 'rm -rf "$stage"' EXIT
 pkg="$stage/pkg"
 mkdir -p "$pkg/DEBIAN" "$pkg/usr/bin" "$pkg/usr/lib/voice-map/engine" "$pkg/usr/share/applications" "$pkg/usr/share/icons/hicolor/scalable/apps" "$pkg/usr/share/doc/voice-map"
 install -m 755 "$binary" "$pkg/usr/bin/voice-map"
+install -m 755 target/native-music/ace-synth "$pkg/usr/lib/voice-map/engine/"
+install -m 644 target/native-music/music-notices.txt "$pkg/usr/share/doc/voice-map/"
 install -m 644 engine/*.py engine/*.txt "$pkg/usr/lib/voice-map/engine/"
 install -m 755 engine/runtime.sh "$pkg/usr/lib/voice-map/engine/"
 install -m 644 packaging/voice-map.desktop "$pkg/usr/share/applications/"
@@ -20,10 +22,10 @@ Package: voice-map
 Version: $version
 Architecture: amd64
 Maintainer: Voice Map contributors
-Depends: bash, curl, ca-certificates, ffmpeg, zenity, xdg-utils, libportaudio2, libseccomp2, build-essential
+Depends: bash, curl, ca-certificates, ffmpeg, zenity, xdg-utils, libportaudio2, libseccomp2, libvulkan1, build-essential
 Section: sound
 Priority: optional
-Description: Local multi-speaker voice conversion studio
+Description: Local voice and music production studio
  Split a recording by speaker, train RVC voices, and export timed stems and mixes.
 CONTROL
 dpkg-deb --root-owner-group --build "$pkg" "dist/voice-map_${version}_amd64.deb"

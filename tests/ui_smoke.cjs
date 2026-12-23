@@ -111,14 +111,14 @@ async function run() {
   await delay(120);
   assert(
     await evaluate(
-      "document.getElementById('msg').textContent.includes('isim')",
+      "document.getElementById('msg').textContent.includes('name')",
     ),
   );
   await evaluate("document.getElementById('recordMic').click()");
   for (let i = 0; i < 80; i++) {
     if (
       await evaluate(
-        "document.getElementById('recordMic').textContent.includes('bitir')",
+        "document.getElementById('recordMic').textContent.includes('Finish')",
       )
     )
       break;
@@ -126,7 +126,7 @@ async function run() {
   }
   assert(
     await evaluate(
-      "document.getElementById('recordMic').textContent.includes('bitir')",
+      "document.getElementById('recordMic').textContent.includes('Finish')",
     ),
   );
   await delay(1100);
@@ -147,6 +147,34 @@ async function run() {
     "document.querySelector('[data-page=studio]').click(); const m=document.getElementById('mode');m.value='pixit';m.dispatchEvent(new Event('change'))",
   );
   assert(await evaluate("!document.getElementById('privateModel').hidden"));
+  await evaluate("document.querySelector('nav [data-goal=music]').click()");
+  assert(await evaluate("document.getElementById('p_prompt') !== null"));
+  await evaluate(
+    "const mode=document.getElementById('p_mode');mode.value='layer';mode.dispatchEvent(new Event('change'))",
+  );
+  assert(
+    await evaluate(
+      "document.getElementById('p_instrument') !== null && document.getElementById('p_source') !== null",
+    ),
+  );
+  await evaluate("document.querySelector('nav [data-goal=narrate]').click()");
+  assert(await evaluate("document.getElementById('p_text') !== null"));
+  await evaluate("document.querySelector('nav [data-page=hardware]').click()");
+  for (
+    let n = 0;
+    n < 40 &&
+    !(await evaluate(
+      "document.getElementById('computePanel').textContent.includes('CPU')",
+    ));
+    n++
+  )
+    await delay(100);
+  assert(
+    await evaluate(
+      "document.getElementById('computePanel').textContent.includes('CPU')",
+    ),
+  );
+  await evaluate("document.querySelector('nav [data-page=home]').click()");
   assert.equal(errors.length, 0);
   if (process.env.VM_SCREENSHOT) {
     const shot = await cmd("Page.captureScreenshot", { format: "png" });

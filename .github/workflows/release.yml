@@ -14,18 +14,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-musl
             script: build-linux.sh
+            music: vulkan
           - os: macos-15
             target: aarch64-apple-darwin
             script: build-mac.sh
+            music: metal
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.91.1 --profile minimal --target ${{ matrix.target }}
       - run: cargo +1.91.1 test --locked
       - run: cargo +1.91.1 build --locked --release --target ${{ matrix.target }}
+      - name: Build native music synthesizer
+        run: bash packaging/build-music.sh "${{ matrix.music }}"
       - run: bash packaging/${{ matrix.script }}
       - name: Smoke test native application
         run: python3 tests/native_smoke.py "target/${{ matrix.target }}/release/voice-map"
@@ -54,6 +58,10 @@ jobs:
           path: ${{ runner.temp }}/voice-map-studio.png
       - name: Test real speaker separation and aligned exports
         run: python3 tests/engine_smoke.py "target/${{ matrix.target }}/release/voice-map"
+      - name: Validate local production workflows with real models
+        env:
+          VM_TEST_MUSIC: ${{ runner.os == 'Linux' && '1' || '0' }}
+        run: python3 tests/production_smoke.py "target/${{ matrix.target }}/release/voice-map" engine target/native-music/ace-synth
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.target }}
@@ -87,7 +95,7 @@ jobs:
             echo "Version $tag is already published; bump the version for a new immutable package."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Debian/Ubuntu amd64 and Apple Silicon macOS. Packages run locally. See README for setup and model downloads." *.deb *.dmg SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Local voice and music production studio for Debian/Ubuntu amd64 and Apple Silicon macOS. See the English README for workflows, hardware support and model downloads." *.deb *.dmg SHA256SUMS
   verify-installers:
     needs: publish
     uses: ./.github/workflows/validate-install.yml

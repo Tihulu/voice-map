@@ -1,0 +1,98 @@
+"""Download only the fixed public weights required by the selected studio task."""
+
+import os
+import shutil
+import tarfile
+import tempfile
+from pathlib import Path
+from common import ASSETS, fetch, status
+
+ROOT = ASSETS / "production"
+ACE = ROOT / "ace-step"
+SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+VOICES = {
+    "en": (
+        "en_US-lessac-medium",
+        "9e3febfacf0abf4270172d2958bcec246032b7e88efc2720840cc80c93de334e",
+    ),
+    "de": (
+        "de_DE-thorsten-medium",
+        "50487d9c95fdf2191f31d2588569381063ba1591dcd4c7d4bdd30f12b2191714",
+    ),
+    "tr": (
+        "tr_TR-fettah-medium",
+        "314a9910616fb17be882c77f0bcf76796a1914d4d606f3c984f9094cb9abf1e5",
+    ),
+}
+GGUF = {
+    "Qwen3-Embedding-0.6B-Q8_0": "972f23255e46adfe744a0eb9a0039f3c63988f65753b0968d776e8b27168c321",
+    "vae-BF16": "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8",
+    "acestep-v15-turbo-Q4_K_M": "55b4d8514850f3d0f82536f37e99673aaf48df802b5ae5b153eea32a2e2daa5e",
+    "acestep-v15-base-Q4_K_M": "942ec6a7bc11a40809af5f337063f2af2acc63e4fcd4a92b0cb42dc2bc7c41e8",
+}
+DENOISE = ROOT / "gtcrn.onnx"
+UVR = ROOT / "uvr.onnx"
+
+
+def prepare(action):
+    ROOT.mkdir(parents=True, exist_ok=True)
+    if action == "isolate":
+        fetch(
+            SHERPA + "source-separation-models/UVR-MDX-NET-Voc_FT.onnx",
+            UVR,
+            "e411182ce2c53541fefdcc99a8f46f2fe03978eb22038b9497c1d9d95a00fad4",
+        )
+    elif action == "clean":
+        fetch(
+            SHERPA + "speech-enhancement-models/gtcrn_simple.onnx",
+            DENOISE,
+            "e77603ac0c23dac3227dd2d7135b3a585cbee2679048aecfa886657d3ae1b534",
+        )
+    elif action == "narrate":
+        voice, sha = VOICES[os.environ.get("VM_NARRATOR", "en")]
+        folder = "vits-piper-" + voice
+        if (ROOT / folder / (voice + ".onnx")).is_file():
+            return
+        archive = fetch(
+            SHERPA + "tts-models/" + folder + ".tar.bz2",
+            ROOT / (folder + ".tar.bz2"),
+            sha,
+        )
+        with (
+            tempfile.TemporaryDirectory(dir=ROOT) as temp,
+            tarfile.open(archive, "r:bz2") as arc,
+        ):
+            for m in arc:
+                path = Path(m.name)
+                if (
+                    path.is_absolute()
+                    or ".." in path.parts
+                    or not path.parts
+                    or path.parts[0] != folder
+                ):
+                    raise ValueError("Invalid voice archive path.")
+                out = Path(temp) / path
+                if m.isdir():
+                    out.mkdir(parents=True, exist_ok=True)
+                elif m.isfile():
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    with arc.extractfile(m) as src, out.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+            (Path(temp) / folder).rename(ROOT / folder)
+    elif action == "music":
+        variant = os.environ.get("VM_MUSIC_VARIANT", "turbo")
+        if variant not in ("turbo", "base"):
+            raise ValueError("Unknown synthesis model.")
+        for name in (
+            "Qwen3-Embedding-0.6B-Q8_0",
+            "vae-BF16",
+            f"acestep-v15-{variant}-Q4_K_M",
+        ):
+            namefile = name + ".gguf"
+            status("Preparing " + name)
+            fetch(
+                "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/"
+                + namefile,
+                ACE / namefile,
+                GGUF[name],
+            )

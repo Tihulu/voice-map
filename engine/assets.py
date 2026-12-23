@@ -38,7 +38,7 @@ EMB_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recon
 
 
 def ensure_rvc(training):
-    status("RVC konuşma ve perde modelleri hazırlanıyor…")
+    status("Preparing the RVC speech and pitch models…")
 
     def get(row):
         src, dest, sha = row
@@ -78,6 +78,9 @@ def sherpa_paths():
 
 
 def provision(action):
+    if action in ("isolate", "clean", "narrate", "music"):
+        from studio_assets import prepare
+        prepare(action)
     if action in ("train", "map"):
         ensure_rvc(action == "train")
     if action in ("split", "pixit"):
@@ -88,7 +91,7 @@ def provision(action):
 
         marker = DATA / "runtime" / "pixit-ami-models-v1.ready"
         if not marker.exists():
-            status("PixIT ilk kullanım için resmi depolardan hazırlanıyor…")
+            status("Preparing the official PixIT models for first use…")
             pixit(os.environ.get("HF_TOKEN"))
             marker.touch()
 
