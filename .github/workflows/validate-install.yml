@@ -1,8 +1,6 @@
 name: Verify published one-line installers
 on:
-  push:
-    branches: [main]
-    paths: [.github/workflows/validate-install.yml]
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +19,8 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.1.0/install.sh | sh
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          curl -fsSL "https://raw.githubusercontent.com/Tihulu/voice-map/v$version/install.sh" | sh
           dpkg-query -W voice-map
           python3 tests/native_smoke.py /usr/bin/voice-map
   apple:
@@ -32,6 +31,7 @@ jobs:
       - name: Install from the public release DMG and launch the installed application
         run: |
           set -o pipefail
-          curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.1.0/install.sh | sh
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          curl -fsSL "https://raw.githubusercontent.com/Tihulu/voice-map/v$version/install.sh" | sh
           codesign --verify --deep --strict "$HOME/Applications/Voice Map.app"
           python3 tests/native_smoke.py "$HOME/Applications/Voice Map.app/Contents/MacOS/voice-map"

@@ -7,16 +7,16 @@ Linux ve Apple Silicon macOS için yerel konuşmacı ayırma, ses modeli eğitim
 Debian / Ubuntu / Pop!_OS **amd64** için Terminal:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.1.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.1.1/install.sh | sh
 ```
 
 Apple Silicon **M1–M4 ve sonrası**, macOS 14+ için Terminal:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.1.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.1.1/install.sh | sh
 ```
 
-[Sürüm dosyaları ve SHA256SUMS](https://github.com/Tihulu/voice-map/releases/tag/v0.1.0) · [Debian paketi](https://github.com/Tihulu/voice-map/releases/download/v0.1.0/voice-map_0.1.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.1.0/Voice-Map-0.1.0-arm64.dmg)
+[Sürüm dosyaları ve SHA256SUMS](https://github.com/Tihulu/voice-map/releases/tag/v0.1.1) · [Debian paketi](https://github.com/Tihulu/voice-map/releases/download/v0.1.1/voice-map_0.1.1_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.1.1/Voice-Map-0.1.1-arm64.dmg)
 
 Linux'ta uygulamalar menüsünden **Voice Map** veya Terminal'de `voice-map` ile aç. Mac kurulum komutu uygulamayı `~/Applications/Voice Map.app` konumuna koyar. DMG ile elle kurmak için uygulamayı Applications klasörüne sürükle. macOS paketi ad hoc imzalıdır. Apple Developer ID ile noter onayı yoktur. Arayüzü kapatmak için **Uygulamadan çık** düğmesini kullan.
 
@@ -30,7 +30,7 @@ Linux'ta uygulamalar menüsünden **Voice Map** veya Terminal'de `voice-map` ile
 
 ## Kendi ses ağırlığını üretme
 
-**Eğitim** sekmesinde **Mikrofondan örnek kaydet** ile yeni konuşma örnekleri al, tek kişiye ait ses dosyaları ekle veya yeni ayırdığın kanalı seç. Mikrofon kaydı yerel Recordings klasörüne eklenir. **Konuşma kesitlerini çıkar** ile veri kümesini dinleyip kontrol edebilirsin. İşitilebilen başka kişileri içeren örnekleri düzelt. İstersen düzelttiğin dosyaları yeni eğitim kaynağı olarak seç. Model adını, epoch ve batch değerini gir, **Modeli eğit** düğmesini kullan. Uygulama konuşma kesitlerini hazırlayıp RMVPE perde ve ContentVec özelliklerini çıkarır, 40 kHz RVC HiFi-GAN eğitir ve çıkarım `.pth` dosyasını kütüphaneye ekler. Applio bir indeks ürettiğinde onu da kaydeder. Eğitim sonucundaki düğme gerçek dosyayı gösterir. Eğitimde kendi sesini veya kullanma iznin olan kayıtları kullan.
+**Eğitim** sekmesinde **Mikrofondan örnek kaydet** ile yeni konuşma örnekleri al, tek kişiye ait ses dosyaları ekle veya yeni ayırdığın kanalı seç. Mikrofon kaydı yerel Recordings klasörüne eklenir. **Konuşma kesitlerini çıkar** ile veri kümesini dinleyip kontrol edebilirsin. İşitilebilen başka kişileri içeren örnekleri düzelt. İstersen düzelttiğin dosyaları yeni eğitim kaynağı olarak seç. Model adını, epoch ve batch değerini gir, **Modeli eğit** düğmesini kullan. Rust, eğitim konuşmalarını en fazla dört saniyelik dosyalara böler. Kısa cümleler ve son kesitler de saklanır. Uygulama bu kesitlerden RMVPE perde ve ContentVec özelliklerini çıkarır, 40 kHz RVC HiFi-GAN eğitir ve çıkarım `.pth` dosyasını kütüphaneye ekler. Applio bir indeks ürettiğinde onu da kaydeder. Eğitim sonucundaki düğme gerçek dosyayı gösterir. Eğitimde kendi sesini veya kullanma iznin olan kayıtları kullan.
 
 ## Performans ve proje dosyaları
 

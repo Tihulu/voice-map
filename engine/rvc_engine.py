@@ -60,7 +60,7 @@ def collect(args, announce=True):
         raise ValueError("En az bir konuşma kaydı seçin.")
     project = workspace(args)
     hashes = [digest(p) for p in inputs]
-    out = project / ("dataset-" + key([2, hashes]))
+    out = project / ("dataset-" + key([3, hashes]))
     if not out.exists():
         with tempfile.TemporaryDirectory(dir=project) as tmp:
             staging = Path(tmp) / "clips"
@@ -108,7 +108,7 @@ def train(args):
             if not link.exists():
                 link.symlink_to(p, target_is_directory=True)
     os.environ["APPLIO_LOGS_DIR"] = str(work)
-    code = "voice_" + key([2, APPLIO_REV, name, hashes, epochs, batch])
+    code = "voice_" + key([3, APPLIO_REV, name, hashes, epochs, batch])
     exp = work / code
     exp.mkdir(exist_ok=True)
     threads = str(min(4, os.cpu_count() or 1))
@@ -136,7 +136,7 @@ def train(args):
             "--cpu-cores",
             threads,
             "--cut-preprocess",
-            "Simple",
+            "Skip",
         ],
         lambda: any((exp / "sliced_audios").glob("*.wav")),
     )

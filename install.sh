@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-version=0.1.0
+version=0.1.1
 base="https://github.com/Tihulu/voice-map/releases/download/v$version"
 case "$(uname -s):$(uname -m)" in
   Linux:x86_64) kind=linux; asset="voice-map_${version}_amd64.deb";;
@@ -23,7 +23,9 @@ if [ "$kind" = linux ]; then actual="$(sha256sum "$stage/$asset" | cut -d' ' -f1
 if [ "$kind" = linux ]; then
   command -v apt-get >/dev/null || { echo "Debian/Ubuntu apt-get gerekli." >&2; exit 1; }
   chmod 755 "$stage"; chmod 644 "$stage/$asset"
-  if [ "$(id -u)" -eq 0 ]; then apt-get install -y "$stage/$asset"; else sudo apt-get install -y "$stage/$asset"; fi
+  as_root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
+  if ! apt-get -s install "$stage/$asset" >/dev/null 2>&1; then as_root apt-get update; fi
+  as_root apt-get install -y "$stage/$asset"
   echo "Voice Map kuruldu. Uygulamalar menüsünden veya voice-map komutuyla açabilirsin."
 else
   mkdir "$mount"

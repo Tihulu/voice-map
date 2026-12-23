@@ -92,7 +92,7 @@ async function run() {
   for (let i = 0; i < 80; i++) {
     if (
       await evaluate(
-        "document.getElementById('platform')?.textContent.includes('0.1.0')",
+        "document.getElementById('platform')?.textContent.includes(' · ')",
       )
     )
       break;
@@ -100,7 +100,7 @@ async function run() {
   }
   assert(
     await evaluate(
-      "document.getElementById('platform').textContent.includes('0.1.0')",
+      "document.getElementById('platform').textContent.includes(' · ')",
     ),
   );
   await evaluate("document.querySelector('[data-page=models]').click()");

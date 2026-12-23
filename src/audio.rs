@@ -104,7 +104,7 @@ pub fn collect(input: &Path, dest: &Path) -> Result<()> {
             clip.extend_from_slice(&block);
         }
         if !clip.is_empty()
-            && (done || silence >= frame * 15 || clip.len() >= spec.sample_rate as usize * 12)
+            && (done || silence >= frame * 15 || clip.len() >= spec.sample_rate as usize * 4)
         {
             if speech >= (spec.sample_rate as usize * 35 / 100) {
                 let keep = clip.len().saturating_sub(silence.saturating_sub(frame * 5));

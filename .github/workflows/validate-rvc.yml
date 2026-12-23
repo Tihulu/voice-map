@@ -1,10 +1,6 @@
 name: Validate Apple Silicon RVC
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/validate-rvc.yml
-      - tests/rvc_smoke.py
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
