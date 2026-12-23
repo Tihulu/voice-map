@@ -399,6 +399,21 @@ def music(tmp, args, src):
     info = sf.info(generated)
     if not info.frames or info.samplerate != 48000:
         raise RuntimeError("The music engine returned an empty or invalid take.")
+    wanted = round(length * 48000)
+    if info.frames != wanted:
+        # The planner works at five codes per second and can end a phrase early.
+        # Keep the requested timeline and tempo for DAW imports and source edits.
+        edge = min(info.frames, wanted)
+        ramp = min(edge, 720)
+        exact = tmp / "timed.wav"
+        convert(
+            generated,
+            exact,
+            48000,
+            2,
+            f"afade=t=out:ss={edge - ramp}:ns={ramp},apad=whole_len={wanted},atrim=end_sample={wanted}",
+        )
+        exact.replace(generated)
     name = {
         "compose": "song.wav",
         "layer": "instrument.wav",

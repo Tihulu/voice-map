@@ -120,6 +120,6 @@ with tempfile.TemporaryDirectory() as work:
         ].strip()
         assert (
             wave_format(song)[:2] == (48000, 2)
-            and wave_format(song)[2] >= 48000 * 2 * 2 * 9
+            and wave_format(song)[2] == 48000 * 2 * 3 * 10
         )
     print("Production audio, model routing, MIDI and exports passed.")
