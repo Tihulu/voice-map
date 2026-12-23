@@ -1,0 +1,530 @@
+mod audio;
+
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::env;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+type Res<T> = Result<T, Error>;
+
+struct Job {
+    id: u64,
+    action: String,
+    phase: String,
+    pid: Option<u32>,
+    logs: VecDeque<String>,
+    result: Value,
+}
+struct App {
+    home: PathBuf,
+    engine: PathBuf,
+    job: Mutex<Job>,
+    token: String,
+    origin: String,
+}
+fn header(name: &str, value: &str) -> Header {
+    Header::from_bytes(name.as_bytes(), value.as_bytes()).unwrap()
+}
+fn answer(req: Request, code: u16, mime: &str, bytes: Vec<u8>) {
+    let resp=Response::from_data(bytes).with_status_code(StatusCode(code))
+        .with_header(header("Content-Type",mime)).with_header(header("X-Content-Type-Options","nosniff"))
+        .with_header(header("Cache-Control","no-store")).with_header(header("Referrer-Policy","no-referrer"))
+        .with_header(header("Content-Security-Policy","default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"));
+    let _ = req.respond(resp);
+}
+fn json_resp(req: Request, value: Value) {
+    answer(
+        req,
+        200,
+        "application/json",
+        serde_json::to_vec(&value).unwrap(),
+    );
+}
+fn request_header<'a>(req: &'a Request, name: &str) -> Option<&'a str> {
+    req.headers()
+        .iter()
+        .find(|x| x.field.as_str().as_str().eq_ignore_ascii_case(name))
+        .map(|h| h.value.as_str())
+}
+fn json_body(req: &mut Request) -> Res<Value> {
+    let mut body = Vec::new();
+    req.as_reader().take(262145).read_to_end(&mut body)?;
+    if body.len() > 262144 {
+        return Err("İstek çok büyük.".into());
+    }
+    Ok(serde_json::from_slice(&body)?)
+}
+fn local_data() -> PathBuf {
+    if let Some(p) = env::var_os("VM_DATA") {
+        return PathBuf::from(p);
+    }
+    let home = PathBuf::from(env::var_os("HOME").unwrap_or_else(|| ".".into()));
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/Voice Map")
+    } else {
+        env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local/share"))
+            .join("voice-map")
+    }
+}
+fn engine_path() -> Res<PathBuf> {
+    let exe = env::current_exe()?;
+    let dir = exe.parent().unwrap();
+    let mut paths = Vec::new();
+    if let Some(p) = env::var_os("VM_ENGINE") {
+        paths.push(p.into());
+    }
+    paths.extend([
+        dir.join("../Resources/engine"),
+        dir.join("engine"),
+        dir.join("../lib/voice-map/engine"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("engine"),
+    ]);
+    for p in paths {
+        if p.join("runtime.sh").is_file() {
+            return Ok(p.canonicalize()?);
+        }
+    }
+    Err("Voice Map işlem motoru bulunamadı.".into())
+}
+fn open_target(target: &str) -> Res<()> {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    Command::new(program)
+        .arg(target)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    Ok(())
+}
+fn picker(kind: &str) -> Res<Vec<String>> {
+    if !["file", "files", "folder"].contains(&kind) {
+        return Err("Seçim türü geçersiz.".into());
+    }
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = Command::new("osascript");
+        let script=match kind {
+            "files"=>"set xs to choose file with multiple selections allowed\nset out to \"\"\nrepeat with x in xs\nset out to out & POSIX path of x & linefeed\nend repeat\nreturn out",
+            "folder"=>"POSIX path of (choose folder)",
+            _=>"POSIX path of (choose file)",
+        };
+        c.args(["-e", script]);
+        c
+    } else {
+        let mut c = Command::new("zenity");
+        c.arg("--file-selection");
+        if kind == "files" {
+            c.args(["--multiple", "--separator=\n"]);
+        } else if kind == "folder" {
+            c.arg("--directory");
+        }
+        c
+    };
+    let out = cmd.output()?;
+    if !out.status.success() {
+        return Ok(Vec::new());
+    }
+    Ok(String::from_utf8(out.stdout)?
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+fn models(home: &Path) -> Vec<Value> {
+    let mut v = Vec::new();
+    if let Ok(entries) = fs::read_dir(home.join("models")) {
+        for entry in entries.flatten() {
+            if let Ok(bytes) = fs::read(entry.path().join("model.json")) {
+                if let Ok(data) = serde_json::from_slice(&bytes) {
+                    v.push(data);
+                }
+            }
+        }
+    }
+    v.sort_by_key(|x: &Value| x["name"].as_str().unwrap_or("").to_lowercase());
+    v
+}
+fn job_snapshot(app: &App) -> Value {
+    let j = app.job.lock().unwrap();
+    json!({"id":j.id,"action":j.action,"phase":j.phase,"logs":j.logs,"result":j.result})
+}
+fn store_log(app: &App, id: u64, text: String) {
+    let mut j = app.job.lock().unwrap();
+    if j.id != id {
+        return;
+    }
+    if let Some(result) = text.strip_prefix("VM_RESULT ") {
+        if let Ok(v) = serde_json::from_str(result) {
+            j.result = v;
+            return;
+        }
+    }
+    let line = text.strip_prefix("VM ").unwrap_or(&text).trim();
+    if !line.is_empty() {
+        if j.logs.len() >= 160 {
+            j.logs.pop_front();
+        }
+        j.logs.push_back(line.chars().take(1000).collect());
+    }
+}
+fn start(app: Arc<App>, mut val: Value) -> Res<Value> {
+    let action = val["action"].as_str().ok_or("İşlem seçin.")?.to_owned();
+    if ![
+        "split", "pixit", "collect", "train", "import", "search", "detail", "download", "map",
+        "mix",
+    ]
+    .contains(&action.as_str())
+    {
+        return Err("Bilinmeyen işlem.".into());
+    }
+    let token = val
+        .as_object_mut()
+        .and_then(|o| o.remove("token"))
+        .and_then(|x| x.as_str().map(str::to_owned));
+    let mut j = app.job.lock().unwrap();
+    if j.pid.is_some() {
+        return Err("Bir işlem sürüyor. Bitmesini bekleyin veya durdurun.".into());
+    }
+    let id = j.id + 1;
+    let mut cmd = Command::new("/bin/bash");
+    cmd.arg(app.engine.join("runtime.sh"))
+        .arg(&action)
+        .env("VM_DATA", &app.home)
+        .env("VM_EXE", env::current_exe()?)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    if let Some(t) = token.filter(|x| !x.is_empty()) {
+        cmd.env("HF_TOKEN", t);
+    }
+    let mut child = cmd.spawn()?;
+    let pid = child.id();
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    *j = Job {
+        id,
+        action,
+        phase: "running".into(),
+        pid: Some(pid),
+        logs: VecDeque::new(),
+        result: Value::Null,
+    };
+    drop(j);
+    let watch = app.clone();
+    thread::spawn(move || {
+        let bytes = serde_json::to_vec(&val).unwrap();
+        let _ = input.write_all(&bytes);
+        drop(input);
+        let mut readers = vec![];
+        for stream in [Box::new(stdout) as Box<dyn Read + Send>, Box::new(stderr)] {
+            let a = watch.clone();
+            readers.push(thread::spawn(move || {
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    store_log(&a, id, line);
+                }
+            }));
+        }
+        let status = child.wait();
+        for r in readers {
+            let _ = r.join();
+        }
+        let mut job = watch.job.lock().unwrap();
+        if job.id == id {
+            job.pid = None;
+            job.phase = if job.phase == "stopping" {
+                "cancelled"
+            } else if status.is_ok_and(|s| s.success()) && !job.result.is_null() {
+                "done"
+            } else {
+                "error"
+            }
+            .into();
+        }
+    });
+    Ok(json!({"id":id}))
+}
+fn stop(app: &App) {
+    let mut job = app.job.lock().unwrap();
+    if let Some(pid) = job.pid {
+        job.phase = "stopping".into();
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGTERM);
+        }
+    }
+}
+fn decode_component(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let pair = s.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(pair, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+fn serve_audio(req: Request, path: &str) {
+    let path = Path::new(path);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let mime = match ext.as_str() {
+        "wav" | "wave" => "audio/wav",
+        "flac" => "audio/flac",
+        "mp3" => "audio/mpeg",
+        "m4a" | "mp4" => "audio/mp4",
+        "ogg" | "opus" => "audio/ogg",
+        "aiff" | "aif" => "audio/aiff",
+        _ => {
+            answer(req, 415, "text/plain", vec![]);
+            return;
+        }
+    };
+    let Ok(mut file) = File::open(path) else {
+        answer(req, 404, "text/plain", vec![]);
+        return;
+    };
+    let Ok(meta) = file.metadata() else {
+        return;
+    };
+    let len = meta.len();
+    let range = request_header(&req, "Range")
+        .and_then(|v| v.strip_prefix("bytes="))
+        .and_then(|v| v.split_once('-'))
+        .and_then(|(a, b)| {
+            Some((
+                a.parse::<u64>().ok()?,
+                b.parse::<u64>()
+                    .unwrap_or(len.saturating_sub(1))
+                    .min(len.saturating_sub(1)),
+            ))
+        });
+    let (a, b) = range.unwrap_or((0, len.saturating_sub(1)));
+    if len == 0 || a > b || a >= len {
+        answer(req, 416, "text/plain", vec![]);
+        return;
+    }
+    let _ = file.seek(SeekFrom::Start(a));
+    let size = b - a + 1;
+    let mut headers = vec![
+        header("Content-Type", mime),
+        header("Accept-Ranges", "bytes"),
+        header("Cache-Control", "no-store"),
+    ];
+    if range.is_some() {
+        headers.push(header("Content-Range", &format!("bytes {a}-{b}/{len}")));
+    }
+    let _ = req.respond(Response::new(
+        StatusCode(if range.is_some() { 206 } else { 200 }),
+        headers,
+        file.take(size),
+        Some(size as usize),
+        None,
+    ));
+}
+fn handle(app: Arc<App>, mut req: Request) {
+    let url = req.url().to_owned();
+    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let host_ok = request_header(&req, "Host") == app.origin.strip_prefix("http://");
+    let origin_ok = request_header(&req, "Origin").is_none_or(|o| o == app.origin);
+    if !host_ok || !origin_ok {
+        answer(req, 403, "text/plain", vec![]);
+        return;
+    }
+    if req.method() == &Method::Get {
+        let asset: Option<(&str, &[u8])> = match path {
+            "/" => Some((
+                "text/html; charset=utf-8",
+                include_bytes!("../ui/index.html"),
+            )),
+            "/app.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../ui/app.js"),
+            )),
+            "/app.css" => Some(("text/css; charset=utf-8", include_bytes!("../ui/app.css"))),
+            _ => None,
+        };
+        if let Some((mime, bytes)) = asset {
+            answer(req, 200, mime, bytes.to_owned());
+            return;
+        }
+        if path == "/audio" {
+            let mut token = "";
+            let mut filename = "";
+            for part in query.split('&') {
+                if let Some((k, v)) = part.split_once('=') {
+                    match k {
+                        "key" => token = v,
+                        "path" => filename = v,
+                        _ => {}
+                    }
+                }
+            }
+            if token == app.token {
+                if let Some(p) = decode_component(filename) {
+                    serve_audio(req, &p);
+                    return;
+                }
+            }
+        }
+    }
+    if request_header(&req, "X-Voice-Map") != Some(&app.token) {
+        answer(req, 403, "text/plain", vec![]);
+        return;
+    }
+    if req.method() == &Method::Get && path == "/api/status" {
+        json_resp(req, job_snapshot(&app));
+        return;
+    }
+    if req.method() == &Method::Get && path == "/api/session" {
+        let saved = fs::read(app.home.join("session.json"))
+            .ok()
+            .and_then(|x| serde_json::from_slice::<Value>(&x).ok());
+        json_resp(
+            req,
+            json!({"version":env!("CARGO_PKG_VERSION"),"platform":env::consts::OS,"arch":env::consts::ARCH,"home":app.home,
+            "project":app.home.join("Projects").join("VoiceMap"),"models":models(&app.home),"saved":saved}),
+        );
+        return;
+    }
+    if req.method() != &Method::Post {
+        answer(req, 404, "text/plain", vec![]);
+        return;
+    }
+    let response: Res<Value> = (|| {
+        let data = json_body(&mut req)?;
+        match path {
+            "/api/job" => start(app.clone(), data),
+            "/api/stop" => {
+                stop(&app);
+                Ok(json!({}))
+            }
+            "/api/pick" => Ok(json!({"paths":picker(data["kind"].as_str().unwrap_or("file"))?})),
+            "/api/save" => {
+                let tmp = app.home.join("session.tmp");
+                let _guard = app.job.lock().unwrap();
+                fs::write(&tmp, serde_json::to_vec(&data)?)?;
+                fs::rename(tmp, app.home.join("session.json"))?;
+                Ok(json!({}))
+            }
+            "/api/folder" => {
+                let p = PathBuf::from(data["path"].as_str().unwrap_or("")).canonicalize()?;
+                if !p.is_dir() {
+                    return Err("Klasör bulunamadı.".into());
+                }
+                open_target(p.to_str().ok_or("Geçersiz yol.")?)?;
+                Ok(json!({}))
+            }
+            "/api/quit" => {
+                if app.job.lock().unwrap().pid.is_some() {
+                    return Err("Önce süren işlemi durdurun.".into());
+                }
+                thread::spawn(|| {
+                    thread::sleep(std::time::Duration::from_millis(300));
+                    std::process::exit(0)
+                });
+                Ok(json!({}))
+            }
+            _ => Err("Bilinmeyen istek.".into()),
+        }
+    })();
+    match response {
+        Ok(v) => json_resp(req, v),
+        Err(e) => answer(
+            req,
+            400,
+            "application/json",
+            serde_json::to_vec(&json!({"error":e.to_string()})).unwrap(),
+        ),
+    }
+}
+fn main() -> Res<()> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    match args.first().map(String::as_str){
+        Some("--version")=>{println!("Voice Map {}",env!("CARGO_PKG_VERSION"));return Ok(());}
+        Some("--mix") if args.len()>=3=>return audio::mix(Path::new(&args[1]),&args[2..].iter().map(PathBuf::from).collect::<Vec<_>>()).map_err(|e|e.to_string().into()),
+        Some("--collect") if args.len()==3=>return audio::collect(Path::new(&args[1]),Path::new(&args[2])).map_err(|e|e.to_string().into()),
+        None|Some("--headless")=>{},
+        _=>return Err("voice-map [--headless | --version | --mix OUT.wav TRACK... | --collect SOURCE.wav DIR]".into())
+    }
+    let home = local_data();
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&home)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(home.join("studio.lock"))?;
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let previous = fs::read_to_string(home.join("studio.url"))?;
+        if previous.starts_with("http://127.0.0.1:") {
+            if args.is_empty() {
+                open_target(previous.trim())?;
+            } else {
+                println!("{}", previous.trim());
+            }
+            return Ok(());
+        }
+        return Err("Voice Map zaten açık.".into());
+    }
+    let server = Server::http("127.0.0.1:0")?;
+    let addr = server.server_addr().to_ip().ok_or("TCP adresi yok.")?;
+    let mut bytes = [0u8; 24];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let token = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let origin = format!("http://{addr}");
+    let url = format!("{origin}/#{token}");
+    let file = home.join("studio.url");
+    fs::write(&file, &url)?;
+    fs::set_permissions(file, fs::Permissions::from_mode(0o600))?;
+    let app = Arc::new(App {
+        home,
+        origin,
+        engine: engine_path()?,
+        token,
+        job: Mutex::new(Job {
+            id: 0,
+            action: String::new(),
+            phase: "idle".into(),
+            pid: None,
+            logs: VecDeque::new(),
+            result: Value::Null,
+        }),
+    });
+    println!("{url}");
+    if args.is_empty() {
+        let _ = open_target(&url);
+    }
+    for req in server.incoming_requests() {
+        let a = app.clone();
+        thread::spawn(move || handle(a, req));
+    }
+    Ok(())
+}

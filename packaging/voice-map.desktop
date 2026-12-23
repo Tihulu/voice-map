@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Voice Map
+Comment=Local multi-speaker voice separation, conversion and training
+Comment[tr]=Yerel konuşmacı ayırma, ses eşleme ve model eğitimi
+Exec=voice-map
+Icon=voice-map
+Terminal=false
+Categories=AudioVideo;Audio;AudioVideoEditing;
+StartupNotify=false

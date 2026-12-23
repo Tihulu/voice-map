@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+binary="${1:-target/x86_64-unknown-linux-musl/release/voice-map}"
+test -f "$binary"
+mkdir -p dist
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+pkg="$stage/pkg"
+mkdir -p "$pkg/DEBIAN" "$pkg/usr/bin" "$pkg/usr/lib/voice-map/engine" "$pkg/usr/share/applications" "$pkg/usr/share/icons/hicolor/scalable/apps" "$pkg/usr/share/doc/voice-map"
+install -m 755 "$binary" "$pkg/usr/bin/voice-map"
+install -m 644 engine/*.py engine/*.txt "$pkg/usr/lib/voice-map/engine/"
+install -m 755 engine/runtime.sh "$pkg/usr/lib/voice-map/engine/"
+install -m 644 packaging/voice-map.desktop "$pkg/usr/share/applications/"
+install -m 644 packaging/icon.svg "$pkg/usr/share/icons/hicolor/scalable/apps/voice-map.svg"
+install -m 644 README.md "$pkg/usr/share/doc/voice-map/"
+cat > "$pkg/DEBIAN/control" <<CONTROL
+Package: voice-map
+Version: $version
+Architecture: amd64
+Maintainer: Voice Map contributors
+Depends: bash, curl, ca-certificates, ffmpeg, zenity, xdg-utils, libportaudio2, build-essential
+Section: sound
+Priority: optional
+Description: Local multi-speaker voice conversion studio
+ Split a recording by speaker, train RVC voices, and export timed stems and mixes.
+CONTROL
+dpkg-deb --root-owner-group --build "$pkg" "dist/voice-map_${version}_amd64.deb"

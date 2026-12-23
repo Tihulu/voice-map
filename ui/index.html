@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Voice Map · Ses stüdyosu</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="mark" aria-hidden="true"
+          ><i></i><i></i><i></i><i></i><i></i></span
+        >Voice Map
+      </div>
+      <nav aria-label="Çalışma alanları">
+        <button data-page="studio" class="selected">Stüdyo</button
+        ><button data-page="models">Ses modelleri</button
+        ><button data-page="training">Eğitim</button>
+      </nav>
+      <button id="jobTab" class="statusdot">İşlem günlüğü</button>
+    </header>
+    <main>
+      <div id="msg" role="status" hidden></div>
+      <section id="studio" class="page">
+        <div class="pagehead">
+          <div>
+            <h1>Konuşma stüdyosu</h1>
+            <p>
+              Kaydı kişilere ayır, her kanala bir ses modeli ata ve karışımı
+              dinle.
+            </p>
+          </div>
+          <button id="chooseProject" class="quiet">Proje klasörü</button>
+        </div>
+        <article>
+          <div class="cardhead">
+            <div>
+              <h2>Kaynak kayıt</h2>
+              <p>
+                Bir mikrofon kaydından zamanları hizalı kişi kanalları oluştur.
+              </p>
+            </div>
+            <span class="step">01 / 02</span>
+          </div>
+          <label for="source">Ses veya video dosyası</label>
+          <div class="path">
+            <input id="source" placeholder="Kayıt dosyasının yolu" /><button
+              id="pickSource"
+            >
+              Dosya seç
+            </button>
+          </div>
+          <div class="opts">
+            <div>
+              <label for="count">Konuşmacı sayısı</label
+              ><input id="count" type="number" min="2" max="8" value="4" />
+            </div>
+            <div>
+              <label for="mode">Ayırma yöntemi</label
+              ><select id="mode">
+                <option value="split">Konuşma sırasına göre · hızlı</option>
+                <option value="pixit">Üst üste binen sesler · PixIT</option>
+              </select>
+            </div>
+          </div>
+          <p id="methodNote" class="hint"></p>
+          <div id="privateModel" class="inset" hidden>
+            <label for="token">Hugging Face okuma anahtarı</label
+            ><input
+              type="password"
+              id="token"
+              autocomplete="off"
+              placeholder="hf_…"
+            />
+            <p>
+              İlk indirme için iki modelin erişim koşullarını kabul et.
+              <a
+                href="https://huggingface.co/pyannote/separation-ami-1.0"
+                target="_blank"
+                rel="noreferrer"
+                >Ayırma modeli</a
+              >
+              ·
+              <a
+                href="https://huggingface.co/pyannote/speech-separation-ami-1.0"
+                target="_blank"
+                rel="noreferrer"
+                >PixIT</a
+              >
+              ·
+              <a
+                href="https://huggingface.co/settings/tokens"
+                target="_blank"
+                rel="noreferrer"
+                >Anahtar oluştur</a
+              >
+            </p>
+          </div>
+          <details>
+            <summary>Kişileri örnek zamanlarla tanıt (isteğe bağlı)</summary>
+            <label for="anchors"
+              >Her kişi için tek başına konuştuğu 1,5–15 saniyelik bir aralığı
+              ayrı satıra yaz. Boş bırakırsan program seçer.</label
+            ><textarea
+              rows="3"
+              id="anchors"
+              placeholder="00:08-00:14&#10;01:02-01:09"
+            ></textarea>
+          </details>
+          <div class="actions">
+            <button id="splitDo" class="primary">
+              Kişi kanallarını oluştur</button
+            ><button id="sourceListen" class="quiet">Kaydı dinle</button>
+          </div>
+          <div id="sourcePlayer"></div>
+        </article>
+        <article>
+          <div class="cardhead">
+            <div>
+              <h2>Kanal eşleme</h2>
+              <p>Her konuşmacı için bir RVC modeli veya kendi sesini seç.</p>
+            </div>
+            <span class="step">02 / 02</span>
+          </div>
+          <div id="channels"></div>
+          <div class="actions">
+            <button id="render" class="primary">
+              Kanalları ve karışımı oluştur</button
+            ><button id="addTracks" class="quiet">Hazır WAV ekle</button>
+          </div>
+          <div id="review"></div>
+          <div id="outputs"></div>
+        </article>
+      </section>
+      <section id="models" class="page" hidden>
+        <div class="pagehead">
+          <div>
+            <h1>Ses modelleri</h1>
+            <p>
+              Yerel bir RVC ağırlığı ekle veya Hugging Face model kataloğunda
+              ara.
+            </p>
+          </div>
+        </div>
+        <article>
+          <h2>Model kütüphanem</h2>
+          <div id="modelList"></div>
+          <details>
+            <summary>.pth dosyası içe aktar</summary>
+            <div class="field">
+              <label for="weight">RVC çıkarım ağırlığı (.pth)</label>
+              <div class="path">
+                <input id="weight" placeholder="Model dosyası" /><button
+                  id="pickWeight"
+                >
+                  Seç
+                </button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="index">Aynı modele ait .index (isteğe bağlı)</label>
+              <div class="path">
+                <input id="index" placeholder="İndeks dosyası" /><button
+                  id="pickIndex"
+                >
+                  Seç
+                </button>
+              </div>
+            </div>
+            <button id="importDo" class="primary">Kütüphaneye ekle</button>
+          </details>
+        </article>
+        <article>
+          <h2>İnternette model ara</h2>
+          <p>
+            Ses kayıtların Mac veya PC’de kalır. Arama Hugging Face’in herkese
+            açık model kataloğunu kullanır.
+          </p>
+          <div class="path">
+            <input
+              id="query"
+              placeholder="Örn. RVC veya modelin adı"
+              aria-label="Aranacak ses modeli"
+            /><button id="searchDo">Ara</button>
+          </div>
+          <div id="hits"></div>
+          <div id="assetList"></div>
+        </article>
+      </section>
+      <section id="training" class="page" hidden>
+        <div class="pagehead">
+          <div>
+            <h1>Ses modeli eğit</h1>
+            <p>
+              Tek bir kişiye ait temiz konuşma kayıtlarından yeniden
+              kullanılabilen bir RVC ağırlığı üret.
+            </p>
+          </div>
+        </div>
+        <article>
+          <h2>Eğitim kayıtları</h2>
+          <p>
+            Birden fazla temiz kayıt seçebilir veya stüdyoda ayırdığın bir
+            kanalı ekleyebilirsin. Eğitim için kendi sesini ya da kullanma iznin
+            olan bir sesi seç.
+          </p>
+          <label for="samples">Ses dosyaları · her satıra bir yol</label
+          ><textarea rows="4" id="samples"></textarea>
+          <div class="actions">
+            <button id="pickSamples">Dosya ekle</button
+            ><select id="sampleChannel" aria-label="Örnek alınacak kanal">
+              <option value="">Konuşmacı kanalını seç</option></select
+            ><button id="useChannel" class="quiet">Kanalı ekle</button>
+          </div>
+          <button class="quiet" id="collectDo">
+            Konuşma kesitlerini çıkar
+          </button>
+          <div id="dataset"></div>
+        </article>
+        <article>
+          <h2>RVC eğitimi</h2>
+          <p>
+            İlk deneme için 10–20 dakika temiz konuşma seçebilirsin. Model
+            kalitesini ayrı tuttuğun bir cümleyle dinleyerek değerlendir.
+          </p>
+          <div class="opts trainopts">
+            <div>
+              <label for="modelName">Model adı</label
+              ><input id="modelName" placeholder="Örn. Anlatıcı" />
+            </div>
+            <div>
+              <label for="epochs">Epoch</label
+              ><input
+                id="epochs"
+                type="number"
+                min="1"
+                max="1000"
+                value="100"
+              />
+            </div>
+            <div>
+              <label for="batch">Batch</label
+              ><input id="batch" type="number" min="1" max="16" value="4" />
+            </div>
+          </div>
+          <button id="trainDo" class="primary">Modeli eğit</button>
+          <div id="trained"></div>
+        </article>
+      </section>
+      <aside id="jobs" hidden aria-label="İşlem günlüğü">
+        <div class="cardhead">
+          <div>
+            <h2>İşlem günlüğü</h2>
+            <p id="jobStatus">Hazır</p>
+          </div>
+          <button id="closeJobs" aria-label="Günlüğü kapat">Kapat</button>
+        </div>
+        <pre id="log"></pre>
+        <button id="stop" class="danger" hidden>İşlemi durdur</button>
+      </aside>
+      <footer>
+        <span id="platform">Voice Map</span
+        ><button id="quit">Uygulamadan çık</button>
+      </footer>
+    </main>
+  </body>
+</html>

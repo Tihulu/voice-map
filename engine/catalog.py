@@ -1,0 +1,227 @@
+"""Public Hugging Face model search and local, revision-pinned model imports."""
+
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import subprocess
+import tempfile
+from urllib.parse import quote, urlencode
+from zipfile import ZipFile
+
+from common import MODELS, atomic_json, digest, fetch, key, paths, result, status
+
+HUB = "https://huggingface.co"
+LIMIT = 2 * 1024**3
+
+
+def hub_json(path):
+    body = subprocess.check_output(
+        [
+            "curl",
+            "-fsSL",
+            "--retry",
+            "2",
+            "--max-time",
+            "60",
+            "--max-filesize",
+            "12582912",
+            HUB + path,
+        ]
+    )
+    return json.loads(body)
+
+
+def rvc_file(filename):
+    p = PurePosixPath(filename)
+    return (
+        not p.is_absolute()
+        and ".." not in p.parts
+        and p.suffix.lower() in (".pth", ".zip", ".index")
+        and not p.name.lower().startswith(("g_", "d_", "trained_"))
+    )
+
+
+def repo_name(value):
+    if (
+        not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?", value
+        )
+        or ".." in value
+    ):
+        raise ValueError("Geçersiz Hugging Face deposu.")
+    return value
+
+
+def search(args):
+    q = args.get("query", "").strip() or "RVC"
+    if len(q) > 180:
+        raise ValueError("Daha kısa bir arama yazın.")
+    hits = hub_json(
+        "/api/models?"
+        + urlencode(
+            {
+                "search": q,
+                "limit": 35,
+                "sort": "downloads",
+                "direction": -1,
+                "full": "true",
+            }
+        )
+    )
+    rows = []
+    for hit in hits:
+        rid = hit["id"]
+        filenames = [x["rfilename"] for x in hit.get("siblings", [])]
+        if filenames and not any(
+            rvc_file(x) and not x.lower().endswith(".index") for x in filenames
+        ):
+            continue
+        lic = next(
+            (t[8:] for t in hit.get("tags", []) if t.startswith("license:")), None
+        )
+        rows.append(
+            {
+                "repo": rid,
+                "downloads": hit.get("downloads", 0),
+                "license": lic or "Model kartına bak",
+                "url": HUB + "/" + rid,
+            }
+        )
+    result(hits=rows)
+
+
+def detail(args):
+    rid = repo_name(args["repo"])
+    obj = hub_json("/api/models/" + rid)
+    files = sorted(
+        x["rfilename"] for x in obj.get("siblings", []) if rvc_file(x["rfilename"])
+    )
+    result(repo=rid, revision=obj["sha"], files=files, url=HUB + "/" + rid)
+
+
+def add_model(weight, index=None, name=None, origin=None):
+    if weight.suffix.lower() != ".pth" or weight.name.lower().startswith(("g_", "d_")):
+        raise ValueError(
+            "Dışa aktarılmış bir RVC .pth modeli seçin. G_/D_ eğitim kontrol noktaları yüklenemez."
+        )
+    if not weight.stat().st_size or weight.stat().st_size > LIMIT:
+        raise ValueError("Model dosyasının boyutu desteklenmiyor.")
+    if index and (
+        index.suffix.lower() != ".index"
+        or not index.is_file()
+        or index.stat().st_size > LIMIT
+    ):
+        raise ValueError("Eşlik eden dosya geçerli bir .index olmalı.")
+    model_id = key([digest(weight), digest(index) if index else None])
+    folder = MODELS / model_id
+    if not (folder / "model.json").exists():
+        MODELS.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=MODELS) as tmp:
+            new = Path(tmp) / "item"
+            new.mkdir()
+            shutil.copyfile(weight, new / "voice.pth")
+            if index:
+                shutil.copyfile(index, new / "voice.index")
+            atomic_json(
+                new / "model.json",
+                {
+                    "id": model_id,
+                    "name": (name or weight.stem)[:100],
+                    "type": "RVC",
+                    "index": bool(index),
+                    "origin": origin or "Yerel dosya",
+                },
+            )
+            new.rename(folder)
+    return json.loads((folder / "model.json").read_text())
+
+
+def local(args):
+    (weight,) = paths([args["weight"]])
+    index = paths([args["index"]])[0] if args.get("index") else None
+    result(models=[add_model(weight, index, args.get("name"))])
+
+
+def install(args):
+    rid = repo_name(args["repo"])
+    rev = args["revision"]
+    selected = args["file"]
+    if not re.fullmatch("[0-9a-f]{40}", rev):
+        raise ValueError("Geçersiz model sürümü.")
+    available = {
+        x["rfilename"]
+        for x in hub_json("/api/models/" + rid + "/revision/" + rev).get("siblings", [])
+    }
+    chosen = [selected]
+    if args.get("index"):
+        chosen.append(args["index"])
+    if (
+        any(x not in available or not rvc_file(x) for x in chosen)
+        or PurePosixPath(selected).suffix.lower() not in (".pth", ".zip")
+        or (len(chosen) > 1 and PurePosixPath(chosen[1]).suffix.lower() != ".index")
+    ):
+        raise ValueError("Bu sürümdeki .pth veya .zip dosyasını seçin.")
+    MODELS.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=MODELS) as tmp:
+        base = Path(tmp)
+        files = []
+        for i, name in enumerate(chosen):
+            status("Model indiriliyor · " + name)
+            dest = base / str(i) / PurePosixPath(name).name
+            files.append(
+                fetch(
+                    f"{HUB}/{rid}/resolve/{rev}/" + quote(name, safe="/"),
+                    dest,
+                    limit=LIMIT,
+                )
+            )
+        if selected.lower().endswith(".zip"):
+            with ZipFile(files[0]) as z:
+                members = [
+                    i
+                    for i in z.infolist()
+                    if not i.is_dir()
+                    and rvc_file(i.filename)
+                    and PurePosixPath(i.filename).suffix.lower() in (".pth", ".index")
+                ]
+                if sum(i.file_size for i in members) > LIMIT or len(members) > 80:
+                    raise ValueError("Arşiv çok büyük.")
+                extracted = []
+                for i, item in enumerate(members):
+                    dest = (
+                        base / "unpacked" / str(i) / PurePosixPath(item.filename).name
+                    )
+                    dest.parent.mkdir(parents=True)
+                    with z.open(item) as src, dest.open("wb") as out:
+                        shutil.copyfileobj(src, out)
+                    extracted.append(dest)
+            weights = [x for x in extracted if x.suffix.lower() == ".pth"]
+            indexes = [x for x in extracted if x.suffix.lower() == ".index"]
+            if not weights:
+                raise ValueError("Arşivde RVC çıkarım modeli bulunamadı.")
+
+            def paired(w):
+                exact = [x for x in indexes if x.stem.casefold() == w.stem.casefold()]
+                return (
+                    exact[0]
+                    if len(exact) == 1
+                    else (
+                        indexes[0] if len(weights) == 1 and len(indexes) == 1 else None
+                    )
+                )
+
+            models = [
+                add_model(w, paired(w), origin=f"{HUB}/{rid}/tree/{rev}")
+                for w in weights
+            ]
+        else:
+            models = [
+                add_model(
+                    files[0],
+                    files[1] if len(files) > 1 else None,
+                    origin=f"{HUB}/{rid}/tree/{rev}",
+                )
+            ]
+    result(models=models)

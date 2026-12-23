@@ -1,0 +1,427 @@
+"""Pinned Applio adapter for RVC training and chunked, time-aligned conversion."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+import soundfile as sf
+
+from common import (
+    APPLIO,
+    APPLIO_REV,
+    BINARY,
+    DATA,
+    MODELS,
+    atomic_json,
+    decode,
+    digest,
+    fetch,
+    ffmpeg,
+    key,
+    paths,
+    result,
+    status,
+    workspace,
+)
+
+RATE = 40000
+BASE = "https://huggingface.co/IAHispano/Applio/resolve/fa013c74c160d5d9964da9b128b0485f3312a105/Resources/"
+RESOURCES = [
+    ("embedders/contentvec/config.json", "embedders/contentvec/config.json", None),
+    (
+        "embedders/contentvec/pytorch_model.bin",
+        "embedders/contentvec/pytorch_model.bin",
+        "d8dd400e054ddf4e6be75dab5a2549db748cc99e756a097c496c099f65a4854e",
+    ),
+    (
+        "predictors/rmvpe.pt",
+        "predictors/rmvpe.pt",
+        "6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193",
+    ),
+    (
+        "pretrained_v2/f0D40k.pth",
+        "pretraineds/hifi-gan/f0D40k.pth",
+        "6b6ab091e70801b28e3f41f335f2fc5f3f35c75b39ae2628d419644ec2b0fa09",
+    ),
+    (
+        "pretrained_v2/f0G40k.pth",
+        "pretraineds/hifi-gan/f0G40k.pth",
+        "3b2c44035e782c4b14ddc0bede9e2f4a724d025cd073f736d4f43708453adfcb",
+    ),
+]
+
+
+def prepare(train=False):
+    if not (APPLIO / "core.py").is_file():
+        raise ValueError("RVC kurulumu eksik.")
+    os.chdir(APPLIO)
+    sys.path.insert(0, str(APPLIO))
+    os.environ["APPLIO_CONFIG_DIR"] = str(DATA / "rvc-settings")
+    os.environ.setdefault("OMP_NUM_THREADS", str(min(4, os.cpu_count() or 2)))
+    if not shutil.which("ffmpeg"):
+        bindir = DATA / "runtime" / "media"
+        bindir.mkdir(parents=True, exist_ok=True)
+        executable = bindir / "ffmpeg"
+        if not executable.exists():
+            executable.symlink_to(ffmpeg())
+        os.environ["PATH"] = str(bindir) + os.pathsep + os.environ.get("PATH", "")
+    status("RVC konuşma ve perde modelleri hazırlanıyor…")
+
+    def get(row):
+        src, dest, sha = row
+        fetch(BASE + src, APPLIO / "rvc" / "models" / dest, sha)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(get, RESOURCES if train else RESOURCES[:3]))
+    import torch
+
+    dev = (
+        torch.cuda.get_device_name(0)
+        if torch.cuda.is_available()
+        else ("Apple Metal / MPS" if torch.backends.mps.is_available() else "CPU")
+    )
+    status("RVC işlem aygıtı · " + dev)
+    return dev
+
+
+def collect(args, announce=True):
+    inputs = paths(args["samples"])
+    if not inputs:
+        raise ValueError("En az bir konuşma kaydı seçin.")
+    project = workspace(args)
+    hashes = [digest(p) for p in inputs]
+    out = project / ("dataset-" + key([2, hashes]))
+    if not out.exists():
+        with tempfile.TemporaryDirectory(dir=project) as tmp:
+            staging = Path(tmp) / "clips"
+            staging.mkdir()
+            for i, (p, h) in enumerate(zip(inputs, hashes), 1):
+                status(f"Konuşma örnekleri · {i}/{len(inputs)} · {p.name}")
+                pcm = decode(p, project / ".voice-map" / (h + "-40k.wav"), RATE)
+                part = Path(tmp) / f"source{i}"
+                subprocess.run([BINARY, "--collect", str(pcm), str(part)], check=True)
+                for clip in sorted(part.glob("*.wav")):
+                    clip.rename(staging / f"{i:03}-{clip.name}")
+            staging.rename(out)
+    clips = sorted(out.glob("*.wav"))
+    if not clips:
+        raise ValueError("Eğitim için konuşma kesiti bulunamadı.")
+    duration = sum(sf.info(str(p)).duration for p in clips)
+    if announce:
+        result(
+            dataset=str(out),
+            clips=len(clips),
+            seconds=round(duration, 1),
+            folder=str(out),
+        )
+    return out, hashes
+
+
+def train(args):
+    from catalog import add_model
+
+    dataset, hashes = collect(args, False)
+    name = str(args.get("name", "")).strip()
+    if not name or len(name) > 100:
+        raise ValueError("Modele 1–100 karakterlik bir isim verin.")
+    epochs = int(args.get("epochs", 100))
+    batch = int(args.get("batch", 4))
+    if not 1 <= epochs <= 1000 or not 1 <= batch <= 16:
+        raise ValueError("Epoch 1–1000, batch 1–16 olabilir.")
+    project = workspace(args)
+    prepare(True)
+    work = project / ".voice-map" / "training"
+    work.mkdir(parents=True, exist_ok=True)
+    for p in (APPLIO / "logs").iterdir():
+        if p.is_dir() and (p.name.startswith("mute") or p.name == "reference"):
+            link = work / p.name
+            if not link.exists():
+                link.symlink_to(p, target_is_directory=True)
+    os.environ["APPLIO_LOGS_DIR"] = str(work)
+    code = "voice_" + key([2, APPLIO_REV, name, hashes, epochs, batch])
+    exp = work / code
+    exp.mkdir(exist_ok=True)
+    threads = str(min(4, os.cpu_count() or 1))
+    scope = ["--model-name", code, "--sample-rate", str(RATE)]
+
+    def stage(marker, opts, check):
+        flag = exp / (marker + ".ok")
+        if flag.exists() and check():
+            return
+        status(marker)
+        subprocess.run([sys.executable, "core.py", *opts], cwd=APPLIO, check=True)
+        if not check():
+            raise RuntimeError(
+                f"{marker} çıktı üretmedi. İşlem günlüğündeki ilk hatayı inceleyin."
+            )
+        flag.touch()
+
+    stage(
+        "01-preprocess",
+        [
+            "preprocess",
+            *scope,
+            "--dataset-path",
+            str(dataset),
+            "--cpu-cores",
+            threads,
+            "--cut-preprocess",
+            "Simple",
+        ],
+        lambda: any((exp / "sliced_audios").glob("*.wav")),
+    )
+    stage(
+        "02-extract",
+        [
+            "extract",
+            *scope,
+            "--gpu",
+            "0",
+            "--cpu-cores",
+            threads,
+            "--f0-method",
+            "rmvpe",
+            "--embedder-model",
+            "contentvec",
+        ],
+        lambda: (
+            any((exp / "extracted").glob("*.npy")) and (exp / "filelist.txt").is_file()
+        ),
+    )
+
+    def exports():
+        all_files = [p for p in exp.glob("*.pth") if re.search(r"_(\d+)e_\d+s", p.name)]
+        return sorted(all_files, key=lambda p: int(re.search(r"_(\d+)e_", p.name)[1]))
+
+    def completed():
+        files = exports()
+        return bool(files and int(re.search(r"_(\d+)e_", files[-1].name)[1]) >= epochs)
+
+    stage(
+        "03-train",
+        [
+            "train",
+            *scope,
+            "--gpu",
+            "0",
+            "--batch-size",
+            str(batch),
+            "--total-epoch",
+            str(epochs),
+            "--save-every-epoch",
+            str(min(10, epochs)),
+            "--save-only-latest",
+            "--save-every-weights",
+            "--pretrained",
+        ],
+        completed,
+    )
+    index = next(
+        (x for x in exp.glob("*.index") if not x.name.startswith("trained_")), None
+    )
+    model = add_model(
+        exports()[-1], index, name, origin="Voice Map · yerel RVC eğitimi"
+    )
+    result(
+        models=[model],
+        weight=str(MODELS / model["id"] / "voice.pth"),
+        folder=str(MODELS / model["id"]),
+        dataset=str(dataset),
+    )
+
+
+def at(frame, sr):
+    return (int(frame) * RATE + sr // 2) // sr
+
+
+def mask(audio, sr, converted):
+    width = max(1, round(0.02 * sr))
+    pad = np.pad(audio, (0, (-len(audio)) % width))
+    activity = np.max(np.abs(pad.reshape(-1, width)), axis=1) > 0
+    active = (
+        np.convolve(np.pad(activity.astype(float), 3), np.ones(7), mode="valid") > 0
+    )
+    centers = (np.arange(len(active)) + 0.5) * width * RATE / sr
+    return converted * np.interp(
+        np.arange(len(converted)), centers, active.astype(float)
+    )
+
+
+def convert_part(reader, start, end, model, pitch, engine, tmp):
+    import soxr
+
+    sr = reader.samplerate
+    keep = min(len(reader), end + round(0.12 * sr))
+    left = max(0, start - sr // 2)
+    right = min(len(reader), keep + sr // 2)
+    reader.seek(left)
+    audio = reader.read(right - left, dtype="float32", always_2d=True).mean(axis=1)
+    needed = at(keep, sr) - at(start, sr)
+    if np.max(np.abs(audio)) < 1e-7:
+        return np.zeros(needed, np.float32)
+    padded = np.pad(audio, (0, max(0, sr - len(audio))))
+    src = tmp / "in.wav"
+    dest = tmp / "out.wav"
+    sf.write(src, padded, sr, subtype="PCM_16")
+    dest.unlink(missing_ok=True)
+    index = model / "voice.index"
+    engine.convert_audio(
+        str(src),
+        str(dest),
+        str(model / "voice.pth"),
+        str(index) if index.exists() else "",
+        pitch=pitch,
+        volume_envelope=0.25,
+        protect=0.33,
+        index_rate=0.65 if index.exists() else 0.0,
+        inference_engine="torch",
+        f0_method="rmvpe",
+    )
+    converted, rate = sf.read(dest, dtype="float32", always_2d=True)
+    new = converted.mean(axis=1)
+    if rate != RATE:
+        new = soxr.resample(new, rate, RATE)
+    expected = at(len(padded), sr)
+    if abs(len(new) - expected) > int(0.35 * RATE) or not np.isfinite(new).all():
+        raise ValueError("Dönüşen parçanın süresi veya seviyesi beklenmedik.")
+    new = np.pad(new, (0, max(0, expected + 2 - len(new))))
+    new = mask(padded, sr, new)
+    offset = at(start, sr) - at(left, sr)
+    return new[offset : offset + needed].astype(np.float32)
+
+
+def write_track(src, model, pitch, engine, cache, dest):
+    cache.mkdir(parents=True, exist_ok=True)
+    with sf.SoundFile(src) as f, tempfile.TemporaryDirectory(dir=cache) as tmpdir:
+        tmp = Path(tmpdir)
+        step = f.samplerate * 35
+        total = len(f)
+        peak = 0.0
+        for start in range(0, total, step):
+            end = min(start + step, total)
+            part = cache / f"{start}.npy"
+            if not part.is_file():
+                data = convert_part(f, start, end, model, pitch, engine, tmp)
+                pending = tmp / "part.npy"
+                np.save(pending, data, allow_pickle=False)
+                os.replace(pending, part)
+            peak = max(peak, float(np.max(np.abs(np.load(part, mmap_mode="r")))))
+            status(
+                f"{src.name} · {end / f.samplerate / 60:.1f} / {total / f.samplerate / 60:.1f} dk"
+            )
+        pending = tmp / "track.wav"
+        with sf.SoundFile(
+            pending, "w", samplerate=RATE, channels=1, subtype="PCM_16"
+        ) as out:
+            tail = None
+            gain = min(1.0, 0.98 / peak) if peak else 1.0
+            for start in range(0, total, step):
+                size = at(min(start + step, total), f.samplerate) - at(
+                    start, f.samplerate
+                )
+                x = np.load(cache / f"{start}.npy", allow_pickle=False)
+                if tail is not None:
+                    n = min(size, len(tail))
+                    ramp = np.linspace(0, 1, n)
+                    x[:n] = tail[:n] * (1 - ramp) + x[:n] * ramp
+                out.write(x[:size] * gain)
+                tail = x[size:].copy()
+        os.replace(pending, dest)
+
+
+def render(args):
+    from shutil import copyfile
+
+    project = workspace(args)
+    rows = args["channels"]
+    if not 1 <= len(rows) <= 16:
+        raise ValueError("1–16 hizalı kanal seçin.")
+    sources = paths([r["path"] for r in rows])
+    hashes = [digest(p) for p in sources]
+    mapping = []
+    for r in rows:
+        ident = r.get("model", "")
+        pitch = int(r.get("pitch", 0))
+        if ident and (
+            not re.fullmatch("[0-9a-f]{16}", ident)
+            or not (MODELS / ident / "voice.pth").is_file()
+        ):
+            raise ValueError("Seçilen ses modeli kütüphanede bulunamadı.")
+        if abs(pitch) > 24:
+            raise ValueError("Perde aralığı ±24 yarım sestir.")
+        mapping.append((ident, pitch))
+    infos = [sf.info(str(p)) for p in sources]
+    if (
+        min(i.frames for i in infos) == 0
+        or len({at(i.frames, i.samplerate) for i in infos}) != 1
+    ):
+        raise ValueError(
+            "Kanallar eşit süreli WAV olmalı. Başlangıç ve sondaki sessizliği koruyun."
+        )
+    root = project / ("render-" + key([2, APPLIO_REV, hashes, mapping]))
+    root.mkdir(exist_ok=True)
+    engine = None
+    tracks = []
+    try:
+        for i, (src, h, (identifier, pitch)) in enumerate(
+            zip(sources, hashes, mapping), 1
+        ):
+            dest = root / f"yeni_{i}.wav"
+            tracks.append(dest)
+            if dest.exists():
+                continue
+            status(
+                f"Kanal {i}/{len(rows)} · " + ("RVC" if identifier else "Orijinal ses")
+            )
+            if not identifier:
+                decode(src, dest, RATE)
+                continue
+            local = (
+                project
+                / ".voice-map"
+                / ("vc-" + key([2, APPLIO_REV, h, identifier, pitch]))
+            )
+            local.mkdir(parents=True, exist_ok=True)
+            baked = local / "complete.wav"
+            if not baked.exists():
+                if engine is None:
+                    prepare()
+                    from rvc.infer.infer import VoiceConverter
+
+                    class ResidentConverter(VoiceConverter):
+                        # Upstream releases the model after every file. This job keeps it for adjacent blocks.
+                        def cleanup_model(self):
+                            pass
+
+                    engine = ResidentConverter()
+                write_track(src, MODELS / identifier, pitch, engine, local, baked)
+            temp = root / (dest.name + ".partial")
+            try:
+                os.link(baked, temp)
+            except FileExistsError:
+                temp.unlink()
+                os.link(baked, temp)
+            except OSError:
+                copyfile(baked, temp)
+            os.replace(temp, dest)
+    finally:
+        if engine is not None:
+            from rvc.infer.infer import VoiceConverter
+
+            VoiceConverter.cleanup_model(engine)
+    out = root / "karisim.wav"
+    if not out.exists():
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            pending = Path(tmp) / "mix.wav"
+            subprocess.run(
+                [BINARY, "--mix", str(pending), *map(str, tracks)], check=True
+            )
+            os.replace(pending, out)
+    result(tracks=[str(p) for p in tracks], mix=str(out), folder=str(root))

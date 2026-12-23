@@ -1,0 +1,70 @@
+name: Build and release Voice Map
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: voice-map-build-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            script: build-linux.sh
+          - os: macos-15
+            target: aarch64-apple-darwin
+            script: build-mac.sh
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.91.1 --profile minimal --target ${{ matrix.target }}
+      - run: cargo +1.91.1 test --locked
+      - run: cargo +1.91.1 build --locked --release --target ${{ matrix.target }}
+      - run: bash packaging/${{ matrix.script }}
+      - name: Smoke test native application
+        run: python3 tests/native_smoke.py "target/${{ matrix.target }}/release/voice-map"
+      - name: Verify macOS bundle launch and on-disk files
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          folder="$(mktemp -d)"
+          hdiutil attach -nobrowse -mountpoint "$folder" dist/*.dmg
+          codesign --verify --deep --strict "$folder/Voice Map.app"
+          python3 tests/native_smoke.py "$folder/Voice Map.app/Contents/MacOS/voice-map"
+          hdiutil detach "$folder"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: dist/*
+  publish:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')
+    needs: packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish versioned, verified installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          tag="v$version"
+          cd dist
+          sha256sum *.deb *.dmg > SHA256SUMS
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Version $tag is already published; bump the version for a new immutable package."
+            exit 0
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Debian/Ubuntu amd64 and Apple Silicon macOS. Packages run locally. See README for setup and model downloads." *.deb *.dmg SHA256SUMS
