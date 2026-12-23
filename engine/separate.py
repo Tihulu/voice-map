@@ -1,6 +1,9 @@
 """Long-form speaker tracks with a fixed identity reference for every block."""
 
+import atexit
+import json
 import math
+import multiprocessing
 import os
 import tempfile
 import wave
@@ -55,6 +58,116 @@ def diarizer(n):
         ]
 
     return analyze
+
+
+class NativeDiarizationError(RuntimeError):
+    pass
+
+
+def _analyze_child(pipe, n):
+    try:
+        analyze = diarizer(n)
+        pipe.send((True, None))
+        while True:
+            data = pipe.recv()
+            if data is None:
+                break
+            pipe.send((True, analyze(data)))
+    except EOFError:
+        pass
+    except Exception as exc:
+        pipe.send((False, str(exc)))
+    finally:
+        pipe.close()
+
+
+class TurnWorker:
+    """Some native builds exit on extremely short segments. Keep the project alive."""
+
+    def __init__(self, count):
+        self.count = count
+        self.proc = self.pipe = None
+        atexit.register(self.close)
+
+    def close(self):
+        if self.pipe is not None:
+            self.pipe.close()
+            self.pipe = None
+        if self.proc is not None:
+            self.proc.join(timeout=1)
+            if self.proc.is_alive():
+                self.proc.terminate()
+                self.proc.join()
+            self.proc.close()
+            self.proc = None
+
+    def receive(self):
+        ok, value = self.pipe.recv()
+        if not ok:
+            self.close()
+            raise RuntimeError(value)
+        return value
+
+    def __call__(self, audio):
+        for pad in (0, round(0.61 * RATE)):
+            try:
+                if self.proc is None:
+                    ctx = multiprocessing.get_context("spawn")
+                    self.pipe, child = ctx.Pipe()
+                    self.proc = ctx.Process(
+                        target=_analyze_child, args=(child, self.count), daemon=True
+                    )
+                    self.proc.start()
+                    child.close()
+                    self.receive()
+                self.pipe.send(np.pad(audio, (pad, RATE)) if pad else audio)
+                turns = self.receive()
+                delay, length = pad / RATE, len(audio) / RATE
+                return [
+                    (max(0.0, a - delay), min(length, b - delay), label)
+                    for a, b, label in turns
+                    if b > delay and a < length + delay
+                ]
+            except (EOFError, BrokenPipeError, ConnectionResetError) as exc:
+                self.close()
+                if pad:
+                    raise NativeDiarizationError(
+                        "The speaker detector stopped on a short segment."
+                    ) from exc
+                status("Retrying this window with additional silence…")
+
+
+def recover_window(block, audio, identify):
+    from scipy.ndimage import binary_closing, binary_dilation
+
+    frame = RATE // 50
+    frames = np.pad(audio, (0, (-len(audio)) % frame)).reshape(-1, frame)
+    rms = np.sqrt(np.mean(frames * frames, axis=1))
+    low, high = np.percentile(rms, (15, 90))
+    threshold = max(0.0015, min(2.5 * low, 0.24 * high), 0.035 * high)
+    mask = binary_closing(rms > threshold, structure=np.ones(9), border_value=0)
+    mask = binary_dilation(mask, structure=np.ones(9))
+    edges = np.flatnonzero(np.diff(np.r_[False, mask, False].astype(np.int8)))
+    last = 0
+    for first, stop in edges.reshape(-1, 2):
+        if stop - first < 7:
+            continue
+        begin, end = first * frame, min(stop * frame, len(audio))
+        for left in range(begin, end, 4 * RATE):
+            right = min(left + 4 * RATE, end)
+            dest = identify(
+                audio[max(0, left - RATE // 4) : min(len(audio), right + RATE // 4)],
+                None,
+            )
+            if dest is not None:
+                last = dest
+            ramp = np.minimum(
+                np.arange(left - begin + 1, right - begin + 1),
+                np.arange(end - left, end - right, -1),
+            )
+            block[left:right, last] = audio[left:right] * np.minimum(
+                1, ramp / (RATE * 0.005)
+            )
 
 
 def seconds(s):
@@ -207,7 +320,8 @@ def reference_matcher(prefix, spans):
         best, second = int(order[-1]), int(order[-2])
         return (
             best
-            if scores[best] >= 0.24 and scores[best] - scores[second] >= 0.08
+            if fallback is None
+            or (scores[best] >= 0.24 and scores[best] - scores[second] >= 0.08)
             else fallback
         )
 
@@ -279,13 +393,11 @@ def run(args):
     status("Reading the recording and preparing the project…")
     project = workspace(args)
     source_id = digest(source)
-    root = project / ("split-" + key([4, source_id, n, raw, mode]))
+    root = project / ("split-" + key([3, source_id, n, raw, mode]))
     root.mkdir(exist_ok=True)
-    final = root / "tracks"
+    final = root / "speaker-tracks"
 
     def finish():
-        import json
-
         report = json.loads((final / "speakers.json").read_text())
         result(
             tracks=[str(final / f"speaker_{i + 1}.wav") for i in range(n)],
@@ -303,8 +415,20 @@ def run(args):
     if len(audio) < RATE * 2:
         raise ValueError("The recording must be at least two seconds long.")
     status("Finding speaker references…")
-    fast = diarizer(n) if (mode == "turns" or not raw) else None
-    anchors = manual(raw, n, len(audio)) if raw else automatic(audio, n, fast)
+    fast = TurnWorker(n) if (mode == "turns" or not raw) else None
+    anchor_file = root / "references.json"
+    if raw:
+        anchors = manual(raw, n, len(audio))
+    elif anchor_file.exists():
+        anchors = json.loads(anchor_file.read_text())
+    else:
+        try:
+            anchors = automatic(audio, n, fast)
+        except NativeDiarizationError as exc:
+            raise ValueError(
+                "Enter solo reference times for each speaker to process this recording."
+            ) from exc
+        atomic_json(anchor_file, anchors)
     prefix, spans = make_prefix(audio, anchors)
     separate = None
     identify = None
@@ -347,20 +471,30 @@ def run(args):
                     for i, label in enumerate(labels):
                         block[: len(active), speaker[label]] += active[:, i]
                 else:
-                    turns = fast(joined)
-                    labels = sorted({t[2] for t in turns})
-                    speaker, unclear = assignment(turns, labels, spans)
-                    partial = bool(labels) and len(labels) != n
-                    if partial and identify is None:
-                        identify = reference_matcher(prefix, spans)
-                    fill_turns(
-                        block,
-                        joined,
-                        offset,
-                        turns,
-                        speaker,
-                        identify if partial else None,
-                    )
+                    try:
+                        turns = fast(joined)
+                    except NativeDiarizationError:
+                        unclear = list(range(1, n + 1))
+                        if identify is None:
+                            identify = reference_matcher(prefix, spans)
+                        status(
+                            "Recovering turns against the speaker references; this window is flagged for listening."
+                        )
+                        recover_window(block, joined[offset : offset + size], identify)
+                    else:
+                        labels = sorted({t[2] for t in turns})
+                        speaker, unclear = assignment(turns, labels, spans)
+                        partial = bool(labels) and len(labels) != n
+                        if partial and identify is None:
+                            identify = reference_matcher(prefix, spans)
+                        fill_turns(
+                            block,
+                            joined,
+                            offset,
+                            turns,
+                            speaker,
+                            identify if partial else None,
+                        )
             tmp = cache.with_suffix(".tmp.npz")
             writer = (
                 np.savez_compressed

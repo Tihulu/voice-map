@@ -383,10 +383,6 @@ def render(args):
                     from rvc.configs.config import inference_config
 
                     configuration = inference_config()
-                    if sys.platform == "darwin":
-                        import faiss
-
-                        faiss.omp_set_num_threads(1)
                     if os.environ.get("VM_RVC_DEVICE") == "cpu":
                         import torch
 
