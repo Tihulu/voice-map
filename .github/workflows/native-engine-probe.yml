@@ -1,0 +1,48 @@
+name: Apple Silicon engine diagnostics
+on:
+  push:
+    branches: [qa/apple-silicon-memory]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.91.1 --profile minimal --target aarch64-apple-darwin && cargo +1.91.1 build --locked --release --target aarch64-apple-darwin
+      - name: Start the normal app RVC test on an Apple Silicon runner
+        run: |
+          sysctl hw.memsize machdep.cpu.brand_string
+          nohup python3 -u tests/rvc_smoke.py target/aarch64-apple-darwin/release/voice-map engine > "$RUNNER_TEMP/rvc-test.log" 2>&1 < /dev/null &
+          echo "$!" > "$RUNNER_TEMP/rvc-test.pid"
+          cat > "$RUNNER_TEMP/stage" <<'SH'
+          #!/bin/bash
+          set -eu
+          for i in $(seq 1 144); do
+            if grep -Fq "$1" "$RUNNER_TEMP/rvc-test.log"; then tail -c 1000 "$RUNNER_TEMP/rvc-test.log"; exit 0; fi
+            if ! kill -0 "$(cat "$RUNNER_TEMP/rvc-test.pid")" 2>/dev/null; then tail -c 7000 "$RUNNER_TEMP/rvc-test.log"; exit 1; fi
+            sleep 5
+          done
+          tail -c 7000 "$RUNNER_TEMP/rvc-test.log"
+          exit 1
+          SH
+      - name: Download runtime and start audio preprocessing
+        run: bash "$RUNNER_TEMP/stage" 'VM 01-preprocess'
+      - name: Preprocess short clips and start pitch extraction
+        run: bash "$RUNNER_TEMP/stage" 'Starting pitch extraction'
+      - name: Run Metal pitch and start ContentVec
+        run: bash "$RUNNER_TEMP/stage" 'Starting embedding extraction'
+      - name: Compute speaker features and start adversarial training
+        run: bash "$RUNNER_TEMP/stage" 'VM 03-train'
+      - name: Prepare Metal optimizer and start training steps
+        run: bash "$RUNNER_TEMP/stage" 'Starting training'
+      - name: Train a full epoch and export its weight
+        run: bash "$RUNNER_TEMP/stage" 'Training has been successfully completed'
+      - name: Build model index and run voice conversion
+        run: bash "$RUNNER_TEMP/stage" 'RVC_TRAIN_AND_RENDER_PASSED'
+      - if: always()
+        run: |
+          tail -c 12000 "$RUNNER_TEMP/rvc-test.log" || true
+          ps -axo pid,ppid,%cpu,rss,comm | sort -k4nr | head -15 || true
+          vm_stat | head -10 || true
