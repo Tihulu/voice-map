@@ -97,6 +97,7 @@ async function save() {
   await api("save", { project, channels, report, rendered, fields, folder });
 }
 function go(name) {
+  if (name !== page) $("msg").hidden = true;
   page = name;
   for (const p of document.querySelectorAll(".page")) p.hidden = p.id !== name;
   for (const b of document.querySelectorAll("[data-page]"))

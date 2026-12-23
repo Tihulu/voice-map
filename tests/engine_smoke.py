@@ -2,11 +2,11 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import wave
+from pathlib import Path
 
 base = Path(__file__).resolve().parents[1]
 binary = str(Path(sys.argv[1]).resolve())
@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
             input=json.dumps(dict(project=str(project), **kwargs)),
             text=True,
             stdout=subprocess.PIPE,
+            check=False,
         )
         print(proc.stdout, flush=True)
         proc.check_returncode()
@@ -69,6 +70,20 @@ with tempfile.TemporaryDirectory() as tmp:
         with wave.open(tr) as f:
             assert f.getnframes() * rate == count * f.getframerate()
             assert any(f.readframes(f.getnframes()))
+    worker = next((data / "runtime").glob("v2-audio-*/bin/python"))
+    subprocess.run(
+        [
+            str(worker),
+            str(engine / "offline.py"),
+            str(worker),
+            str(base / "tests/partial_speakers.py"),
+            str(engine),
+            str(src),
+            str(Path(split["folder"]) / "speakers.json"),
+        ],
+        env=env,
+        check=True,
+    )
     split2 = job("split", source=str(src), count=4)
     assert split2 == split
     ds = job("collect", samples=[split["tracks"][1]])

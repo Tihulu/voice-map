@@ -7,16 +7,16 @@ Linux ve Apple Silicon macOS için yerel konuşmacı ayırma, ses modeli eğitim
 Debian / Ubuntu / Pop!_OS **amd64** için Terminal:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.1.1/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.1.2/install.sh | sh
 ```
 
 Apple Silicon **M1–M4 ve sonrası**, macOS 14+ için Terminal:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.1.1/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.1.2/install.sh | sh
 ```
 
-[Sürüm dosyaları ve SHA256SUMS](https://github.com/Tihulu/voice-map/releases/tag/v0.1.1) · [Debian paketi](https://github.com/Tihulu/voice-map/releases/download/v0.1.1/voice-map_0.1.1_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.1.1/Voice-Map-0.1.1-arm64.dmg)
+[Sürüm dosyaları ve SHA256SUMS](https://github.com/Tihulu/voice-map/releases/tag/v0.1.2) · [Debian paketi](https://github.com/Tihulu/voice-map/releases/download/v0.1.2/voice-map_0.1.2_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.1.2/Voice-Map-0.1.2-arm64.dmg)
 
 Linux'ta uygulamalar menüsünden **Voice Map** veya Terminal'de `voice-map` ile aç. Mac kurulum komutu uygulamayı `~/Applications/Voice Map.app` konumuna koyar. DMG ile elle kurmak için uygulamayı Applications klasörüne sürükle. macOS paketi ad hoc imzalıdır. Apple Developer ID ile noter onayı yoktur. Arayüzü kapatmak için **Uygulamadan çık** düğmesini kullan.
 
@@ -36,7 +36,7 @@ Linux'ta uygulamalar menüsünden **Voice Map** veya Terminal'de `voice-map` ile
 
 - Rust yönetim katmanı uzun işleri ayrı süreç grubunda çalıştırır. Örnek toplama ve iki geçişli, taşmayı önleyen WAV karışımı Rust'ta akış halinde yapılır. Motorlar ayrı sanal ortamlarda, ilk ihtiyaçta kurulur. Python'u veya CUDA araç zincirini elle kurmak gerekmez.
 - RVC, NVIDIA sürücüsü görüldüğünde CUDA 12.8 PyTorch tekerleklerini kullanır (RTX 5080 / Blackwell için). Apple Silicon'da Metal/MPS seçilir. Bazı işlemler CPU'da yürür. Hızlı konuşmacı analizi iki platformda da ONNX CPU kullanır. PixIT NVIDIA'da CUDA, Mac'te CPU kullanır.
-- Ayırma 90 saniyelik, RVC dönüşümü 12 saniyelik bölümlerde yapılır. Kanaldaki sessiz başlangıç ve bitişler dönüşümden önce atlanır ve asıl konumlarına geri yerleştirilir. Çakışan sınırlar birleştirilir. Aynı girdilerle yeniden başlatıldığında tamamlanan parçalar kullanılır. Bir kişinin eşlemesini değiştirmek diğer kişilerin dönüşüm önbelleğini geçerli bırakır.
+- Ayırma 90 saniyelik, RVC dönüşümü 12 saniyelik bölümlerde yapılır. Kanaldaki sessiz başlangıç ve bitişler dönüşümden önce atlanır ve asıl konumlarına geri yerleştirilir. Tam sessiz bölümler sinir ağına gönderilmez ve sıra bazlı ayırmanın ara dosyaları kayıpsız sıkıştırılır. Bir bölümde daha az konuşmacı tanınırsa program, o bölümdeki konuşmaları başlangıçtaki ses örnekleriyle yeniden karşılaştırır ve bölümü dinleme listesinde işaretler. Çakışan sınırlar birleştirilir. Aynı girdilerle yeniden başlatıldığında tamamlanan parçalar kullanılır. Bir kişinin eşlemesini değiştirmek diğer kişilerin dönüşüm önbelleğini geçerli bırakır.
 - İlk denemede, dört kişinin de duyulduğu kısa bir bölüm seç. Tüm işin süresi konuşma yoğunluğu, donanım ve seçilen yönteme bağlıdır. Saatler süren kayıtlarda birden fazla GB boş alan gerekir. Tamamlanmış WAV dosyalarını dinledikten sonra projedeki ara `blocks` ve `.voice-map` önbelleklerini silebilirsin. Eğitim tekrarlarına döneceksen eğitim denetim noktalarını sakla.
 - Varsayılan proje ve model verileri Linux'ta `~/.local/share/voice-map`, Mac'te `~/Library/Application Support/Voice Map` altındadır. **Proje klasörü** düğmesi ses ve eğitim çıktılarını başka diske yazabilir.
 - Kaynaktan: Rust 1.91.1+ ile `cargo run --release`. Üretim paketleri `packaging/` altından hazırlanır. Model indirme ayrı bir ön hazırlık işlemidir. Kayıtları işleyen süreç ve alt süreçlerde Linux seccomp ve macOS sandbox profili dış IP bağlantılarını engeller. İlk PixIT kurulumunda bir Python bağımlılığını derlemek için macOS Komut Satırı Araçları gerekebilir. Arayüz harici JavaScript veya font yüklemez. Ağırlık veri biçimleri ve model lisansları upstream projelerine aittir.

@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-version=0.1.1
+version=0.1.2
 base="https://github.com/Tihulu/voice-map/releases/download/v$version"
 case "$(uname -s):$(uname -m)" in
   Linux:x86_64) kind=linux; asset="voice-map_${version}_amd64.deb";;

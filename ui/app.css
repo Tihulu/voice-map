@@ -181,12 +181,6 @@ aside {
   padding: 24px 27px;
   margin: 0 0 20px;
 }
-.step {
-  font:
-    12px ui-monospace,
-    monospace;
-  color: var(--muted);
-}
 label {
   display: block;
   color: #cad8dc;

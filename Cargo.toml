@@ -1,6 +1,6 @@
 [package]
 name = "voice-map"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Local multi-speaker voice mapping studio"
 

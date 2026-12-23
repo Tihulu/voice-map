@@ -2,16 +2,13 @@
 
 import math
 import os
-from pathlib import Path
 import tempfile
 import wave
 from contextlib import ExitStack
+from pathlib import Path
 
 import numpy as np
-from scipy.io import wavfile
-from scipy.optimize import linear_sum_assignment
 import sherpa_onnx as sh
-
 from common import (
     atomic_json,
     decode,
@@ -22,6 +19,8 @@ from common import (
     status,
     workspace,
 )
+from scipy.io import wavfile
+from scipy.optimize import linear_sum_assignment
 
 RATE = 16000
 BLOCK = 90 * RATE
@@ -150,27 +149,96 @@ def make_prefix(audio, anchors):
 
 
 def assignment(turns, labels, spans):
+    # Labels can disappear when two reference clips are clustered together.
+    # Match the rectangular score matrix and preserve a channel for every person.
     n = len(spans)
-    if len(labels) != n:
-        raise ValueError(
-            "Bu bölümde kişi sayısı tutmadı. Daha temiz birer örnek seçin."
-        )
-    scores = np.zeros((n, n))
+    if not labels:
+        return {}, list(range(1, n + 1))
+    column = {label: i for i, label in enumerate(labels)}
+    scores = np.zeros((n, len(labels)))
     for a, b, label in turns:
         for i, (l, r) in enumerate(spans):
-            scores[i, labels.index(label)] += max(0, min(r, b) - max(l, a)) / (r - l)
-    rows, order = linear_sum_assignment(-scores)
-    top = scores[rows, order]
-    scores[rows, order] = -1
-    return order, (
-        np.flatnonzero((top < 0.45) | (top - scores.max(axis=1) < 0.15)) + 1
+            scores[i, column[label]] += max(0, min(r, b) - max(l, a)) / (r - l)
+    rows, cols = linear_sum_assignment(-scores)
+    assigned = scores.argmax(axis=0)
+    assigned[cols] = rows
+    top = scores[rows, cols].copy()
+    scores[rows, cols] = -1
+    unclear = (
+        rows[(top < 0.45) | (top - scores[rows].max(axis=1) < 0.15)] + 1
     ).tolist()
+    if len(labels) != n:
+        unclear = list(range(1, n + 1))
+    return {label: int(assigned[i]) for i, label in enumerate(labels)}, unclear
+
+
+def reference_matcher(prefix, spans):
+    from assets import sherpa_paths
+
+    _, path = sherpa_paths()
+    extractor = sh.SpeakerEmbeddingExtractor(
+        sh.SpeakerEmbeddingExtractorConfig(
+            model=str(path), num_threads=min(4, os.cpu_count() or 2)
+        )
+    )
+
+    def embedding(clip):
+        if len(clip) < int(0.65 * RATE):
+            return None
+        stream = extractor.create_stream()
+        stream.accept_waveform(RATE, clip)
+        stream.input_finished()
+        if not extractor.is_ready(stream):
+            return None
+        v = np.asarray(extractor.compute(stream), dtype=np.float32)
+        norm = np.linalg.norm(v)
+        return v / norm if np.isfinite(norm) and norm > 1e-8 else None
+
+    references = [
+        embedding(prefix[round(a * RATE) : round(b * RATE)]) for a, b in spans
+    ]
+
+    def identify(clip, fallback):
+        v = embedding(clip)
+        if v is None:
+            return fallback
+        scores = [float(ref @ v) if ref is not None else -1.0 for ref in references]
+        order = np.argsort(scores)
+        best, second = int(order[-1]), int(order[-2])
+        return (
+            best
+            if scores[best] >= 0.24 and scores[best] - scores[second] >= 0.08
+            else fallback
+        )
+
+    return identify
+
+
+def fill_turns(block, joined, offset, turns, speaker, identify):
+    size = len(block)
+    for a, b, label in turns:
+        lo, hi = round(a * RATE) - offset, round(b * RATE) - offset
+        left, right = max(0, lo), min(size, hi)
+        if right <= left:
+            continue
+        # When a cluster contains several people, compare bounded utterances to
+        # the same voice references used for the entire recording.
+        step = 4 * RATE if identify else right - left
+        for l in range(left, right, step):
+            r = min(l + step, right)
+            clip = joined[offset + l : offset + r]
+            dest = identify(clip, speaker[label]) if identify else speaker[label]
+            positions = np.arange(l, r)
+            gate = np.minimum(
+                1, np.minimum(positions - lo + 1, hi - positions) / (RATE * 0.005)
+            )
+            block[l:r, dest] = clip * gate
 
 
 def pixit(token):
     import torch
-    from pyannote.audio import Pipeline
     from huggingface_hub import get_token
+    from pyannote.audio import Pipeline
 
     model = Pipeline.from_pretrained(
         "pyannote/speech-separation-ami-1.0",
@@ -211,7 +279,7 @@ def run(args):
     status("Kayıt okunuyor ve proje hazırlıyor…")
     project = workspace(args)
     source_id = digest(source)
-    root = project / ("split-" + key([2, source_id, n, raw, mode]))
+    root = project / ("split-" + key([3, source_id, n, raw, mode]))
     root.mkdir(exist_ok=True)
     final = root / "tracks"
 
@@ -239,6 +307,7 @@ def run(args):
     anchors = manual(raw, n, len(audio)) if raw else automatic(audio, n, fast)
     prefix, spans = make_prefix(audio, anchors)
     separate = None
+    identify = None
     notes = []
     peak = 0.0
     blockdir = root / "blocks"
@@ -252,57 +321,53 @@ def run(args):
         if not cache.exists():
             left, keep = max(0, start - 2 * RATE), min(len(audio), end + FADE)
             right = min(len(audio), keep + 2 * RATE)
-            joined = np.concatenate(
-                (prefix, audio[left:right].astype(np.float32) / 32768)
-            )
-            offset = len(prefix) + start - left
             size = keep - start
-            if mode == "pixit":
-                if separate is None:
-                    separate = pixit(os.environ.get("HF_TOKEN"))
-                turns, labels, stems = separate(joined, n)
-            else:
-                turns = fast(joined)
-                labels = sorted({t[2] for t in turns})
-            order, unclear = assignment(turns, labels, spans)
-            if mode == "pixit":
-                if (
-                    stems.ndim != 2
-                    or stems.shape[1] != n
-                    or len(stems) < offset + size - RATE // 50
-                ):
-                    raise RuntimeError(
-                        "PixIT beklenen kanal sayısını veya süreyi üretemedi."
+            region = audio[left:right]
+            block = np.zeros((size, n), dtype=np.float32)
+            unclear = []
+            if np.any(region):
+                joined = np.concatenate((prefix, region.astype(np.float32) / 32768))
+                offset = len(prefix) + start - left
+                if mode == "pixit":
+                    if separate is None:
+                        separate = pixit(os.environ.get("HF_TOKEN"))
+                    turns, labels, stems = separate(joined, n)
+                    speaker, unclear = assignment(turns, labels, spans)
+                    if (
+                        stems.ndim != 2
+                        or stems.shape[1] < len(labels)
+                        or len(stems) < offset + size - RATE // 50
+                    ):
+                        raise RuntimeError(
+                            "PixIT beklenen kanal sayısını veya süreyi üretemedi."
+                        )
+                    active = np.nan_to_num(
+                        stems[offset : offset + size], nan=0.0, posinf=0.0, neginf=0.0
                     )
-                block = np.nan_to_num(
-                    stems[offset : offset + size, order],
-                    nan=0.0,
-                    posinf=0.0,
-                    neginf=0.0,
-                )
-                block = np.pad(block, ((0, size - len(block)), (0, 0)))
-            else:
-                block = np.zeros((size, n), dtype=np.float32)
-                for a, b, label in turns:
-                    lo = round(a * RATE) - offset
-                    hi = round(b * RATE) - offset
-                    l, r = max(0, lo), min(size, hi)
-                    if r <= l:
-                        continue
-                    idx = list(order).index(labels.index(label))
-                    positions = np.arange(l, r)
-                    gate = np.minimum(
-                        1,
-                        np.minimum(positions - lo + 1, hi - positions) / (RATE * 0.005),
+                    for i, label in enumerate(labels):
+                        block[: len(active), speaker[label]] += active[:, i]
+                else:
+                    turns = fast(joined)
+                    labels = sorted({t[2] for t in turns})
+                    speaker, unclear = assignment(turns, labels, spans)
+                    partial = bool(labels) and len(labels) != n
+                    if partial and identify is None:
+                        identify = reference_matcher(prefix, spans)
+                    fill_turns(
+                        block,
+                        joined,
+                        offset,
+                        turns,
+                        speaker,
+                        identify if partial else None,
                     )
-                    block[l:r, idx] = joined[offset + l : offset + r] * gate
             tmp = cache.with_suffix(".tmp.npz")
-            np.savez(
-                tmp,
-                audio=block.astype(np.float32),
-                peak=np.max(np.abs(block)),
-                unclear=unclear,
+            writer = (
+                np.savez_compressed
+                if mode == "turns" or not np.any(region)
+                else np.savez
             )
+            writer(tmp, audio=block, peak=np.max(np.abs(block)), unclear=unclear)
             os.replace(tmp, cache)
         with np.load(cache, allow_pickle=False) as item:
             peak = max(peak, float(item["peak"]))
