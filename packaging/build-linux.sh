@@ -10,7 +10,7 @@ trap 'rm -rf "$stage"' EXIT
 pkg="$stage/pkg"
 mkdir -p "$pkg/DEBIAN" "$pkg/usr/bin" "$pkg/usr/lib/voice-map/engine" "$pkg/usr/share/applications" "$pkg/usr/share/icons/hicolor/scalable/apps" "$pkg/usr/share/doc/voice-map"
 install -m 755 "$binary" "$pkg/usr/bin/voice-map"
-install -m 755 target/native-music/ace-synth "$pkg/usr/lib/voice-map/engine/"
+install -m 755 target/native-music/ace-synth target/native-music/ace-lm "$pkg/usr/lib/voice-map/engine/"
 install -m 644 target/native-music/music-notices.txt "$pkg/usr/share/doc/voice-map/"
 install -m 644 engine/*.py engine/*.txt "$pkg/usr/lib/voice-map/engine/"
 install -m 755 engine/runtime.sh "$pkg/usr/lib/voice-map/engine/"

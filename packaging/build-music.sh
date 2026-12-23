@@ -31,6 +31,6 @@ case "$backend" in
  *) echo 'Choose metal, vulkan or cpu.' >&2;exit 1;;
 esac
 cmake -S "$cache/src" -B "$cache/build-$backend" "${options[@]}"
-cmake --build "$cache/build-$backend" --config Release --target ace-synth --parallel "${VM_BUILD_JOBS:-3}"
-install -m 755 "$cache/build-$backend/ace-synth" "$dest/ace-synth"
+cmake --build "$cache/build-$backend" --config Release --target ace-synth ace-lm --parallel "${VM_BUILD_JOBS:-3}"
+install -m 755 "$cache/build-$backend/ace-synth" "$cache/build-$backend/ace-lm" "$dest/"
 { cat "$cache/src/LICENSE" "$cache/src/ggml/LICENSE"; head -25 "$cache/src/vendor/yyjson/yyjson.h"; head -16 "$cache/src/vendor/minimp3/minimp3.h"; } > "$dest/music-notices.txt"

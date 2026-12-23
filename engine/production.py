@@ -12,7 +12,7 @@ import tempfile
 import numpy as np
 import soundfile as sf
 from common import digest, ffmpeg, key, paths, result, status, workspace
-from studio_assets import ACE, DENOISE, ROOT, UVR, VOICES
+from studio_assets import ACE, DENOISE, ROOT, SONG_PLANNER, UVR, VOICES
 
 THREADS = min(4, os.cpu_count() or 2)
 TRACKS = (
@@ -261,6 +261,26 @@ def mix_stereo(src, voice, out, gain):
     )
 
 
+def native_music(command, tmp):
+    with subprocess.Popen(
+        command, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    ) as proc:
+        backend = None
+        for line in proc.stdout:
+            print(line.rstrip(), flush=True)
+            found = re.search(r"backend:\s*(\S+)", line, re.I)
+            if line.startswith("[Load]") and found:
+                backend = found[1].upper()
+        code = proc.wait()
+    if code and backend != "CPU":
+        status(
+            "The automatic music backend stopped. Retrying locally on CPU with the same seed."
+        )
+        subprocess.run([*command, "--device", "CPU"], check=True, cwd=tmp)
+    elif code:
+        raise RuntimeError(f"The CPU music engine stopped with exit code {code}.")
+
+
 def music(tmp, args, src):
     mode = args.get("mode", "compose")
     task = {
@@ -341,25 +361,40 @@ def music(tmp, args, src):
             if b <= a:
                 raise ValueError("End must be after start.")
             req.update(repainting_start=a, repainting_end=b)
+    if mode == "compose" and lyrics and lyrics.casefold() != "[instrumental]":
+        planner = binary.with_name("ace-lm")
+        plan = tmp / "plan.json"
+        req["lm_model"] = SONG_PLANNER + ".gguf"
+        plan.write_text(json.dumps(req, ensure_ascii=False))
+        status("Arranging the vocal performance from your lyrics and musical settings…")
+        # Five semantic codes per second plus space for the prompt and metadata.
+        tokens = (
+            len(caption.encode()) + len(lyrics.encode()) + math.ceil(5 * length) + 768
+        )
+        context = min(8192, max(1024, math.ceil(tokens / 256) * 256))
+        native_music(
+            [
+                str(planner),
+                "--models",
+                str(ACE),
+                "--request",
+                str(plan),
+                "--max-seq",
+                str(context),
+            ],
+            tmp,
+        )
+        arranged = tmp / "plan0.json"
+        data = json.loads(arranged.read_text())
+        codes = data.get("audio_codes")
+        if not isinstance(codes, str) or not codes.strip():
+            raise ValueError("The local music planner did not produce an arrangement.")
+        req["audio_codes"] = codes
+        plan.unlink()
+        arranged.unlink()
     request.write_text(json.dumps(req, ensure_ascii=False))
     status("ACE-Step 1.5 · native GGML · selecting available GPU or CPU")
-    with subprocess.Popen(
-        command, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-    ) as proc:
-        backend = None
-        for line in proc.stdout:
-            print(line.rstrip(), flush=True)
-            found = re.search(r"backend:\s*(\S+)", line, re.I)
-            if line.startswith("[Load]") and found:
-                backend = found[1].upper()
-        code = proc.wait()
-    if code and backend != "CPU":
-        status(
-            "The automatic music backend stopped. Retrying this take on CPU with the same seed."
-        )
-        subprocess.run([*command, "--device", "CPU"], check=True, cwd=tmp)
-    elif code:
-        raise RuntimeError(f"The CPU music engine stopped with exit code {code}.")
+    native_music(command, tmp)
     generated = tmp / "take0.wav"
     info = sf.info(generated)
     if not info.frames or info.samplerate != 48000:
@@ -422,7 +457,19 @@ def run(action, args):
 
         args["seed"] = inputs["seed"] = secrets.randbelow(2147483647)
     dest = project / (
-        action + "-" + key([1, inputs, [digest(p) for p in sources + other]])
+        action
+        + "-"
+        + key(
+            [
+                2
+                if action == "music"
+                and args.get("mode") == "compose"
+                and args.get("lyrics", "").strip()
+                else 1,
+                inputs,
+                [digest(p) for p in sources + other],
+            ]
+        )
     )
     if not (dest / "outputs.json").is_file():
         with tempfile.TemporaryDirectory(dir=project) as stage:

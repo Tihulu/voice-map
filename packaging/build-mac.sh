@@ -8,9 +8,10 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/mount/Voice Map.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/engine" dist
 install -m 755 "$binary" "$app/Contents/MacOS/voice-map"
-install -m 755 target/native-music/ace-synth "$app/Contents/Resources/engine/"
+install -m 755 target/native-music/ace-synth target/native-music/ace-lm "$app/Contents/Resources/engine/"
 install -m 644 target/native-music/music-notices.txt "$app/Contents/Resources/"
 codesign --force --sign - "$app/Contents/Resources/engine/ace-synth"
+codesign --force --sign - "$app/Contents/Resources/engine/ace-lm"
 install -m 644 engine/*.py engine/*.txt "$app/Contents/Resources/engine/"
 install -m 755 engine/runtime.sh "$app/Contents/Resources/engine/"
 mkdir "$stage/VoiceMap.iconset"

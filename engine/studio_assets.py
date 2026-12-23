@@ -9,6 +9,7 @@ from common import ASSETS, fetch, status
 
 ROOT = ASSETS / "production"
 ACE = ROOT / "ace-step"
+SONG_PLANNER = "acestep-5Hz-lm-0.6B-Q8_0"
 SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
 VOICES = {
     "en": (
@@ -25,6 +26,7 @@ VOICES = {
     ),
 }
 GGUF = {
+    SONG_PLANNER: "bdaf9e292d4470f31c19cafeaca1b74936a114667e3a85e5d33b65247e9908ec",
     "Qwen3-Embedding-0.6B-Q8_0": "972f23255e46adfe744a0eb9a0039f3c63988f65753b0968d776e8b27168c321",
     "vae-BF16": "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8",
     "acestep-v15-turbo-Q4_K_M": "55b4d8514850f3d0f82536f37e99673aaf48df802b5ae5b153eea32a2e2daa5e",
@@ -87,6 +89,7 @@ def prepare(action):
             "Qwen3-Embedding-0.6B-Q8_0",
             "vae-BF16",
             f"acestep-v15-{variant}-Q4_K_M",
+            *((SONG_PLANNER,) if os.environ.get("VM_MUSIC_LYRICS") == "1" else ()),
         ):
             namefile = name + ".gguf"
             status("Preparing " + name)

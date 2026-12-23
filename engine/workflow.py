@@ -22,6 +22,14 @@ def run(args):
             env["VM_MUSIC_VARIANT"] = (
                 "turbo" if params.get("mode") == "compose" else "base"
             )
+            lyrics = params.get("lyrics", "").strip()
+            env["VM_MUSIC_LYRICS"] = (
+                "1"
+                if params.get("mode") == "compose"
+                and lyrics
+                and lyrics.casefold() != "[instrumental]"
+                else "0"
+            )
         proc = subprocess.Popen(
             ["/bin/bash", str(Path(__file__).with_name("runtime.sh")), action],
             env=env,

@@ -91,6 +91,17 @@ with tempfile.TemporaryDirectory() as work:
         44100,
         2,
     )
+
+    def mean_square_pcm24(path):
+        blob = path.read_bytes()
+        start = blob.index(b"data", blob.index(b"fmt ") + 24) + 8
+        samples = [
+            int.from_bytes(blob[i : i + 3], "little", signed=True)
+            for i in range(start, len(blob) - 2, 3 * 17)
+        ]
+        return sum(x * x for x in samples) / max(len(samples), 1)
+
+    assert mean_square_pcm24(vocal) > 16 * mean_square_pcm24(backing)
     mastered = run("music", mode="master", source=str(vocal), lufs=-14)[0]
     assert wave_format(mastered)[:2] == (48000, 2)
     if os.environ.get("VM_TEST_MUSIC") == "1":
@@ -104,6 +115,9 @@ with tempfile.TemporaryDirectory() as work:
             duration=10,
             steps=4,
         )[0]
+        assert json.loads(song.with_name("settings.json").read_text())[
+            "audio_codes"
+        ].strip()
         assert (
             wave_format(song)[:2] == (48000, 2)
             and wave_format(song)[2] >= 48000 * 2 * 2 * 9

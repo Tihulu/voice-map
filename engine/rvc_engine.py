@@ -294,10 +294,13 @@ def convert_part(reader, start, end, model, pitch, engine, tmp):
 
 
 def write_track(src, model, pitch, engine, cache, dest):
+    seconds = 12 if str(engine.config.device).startswith("cuda") else 6
+    if seconds != 12:
+        cache = cache / f"blocks-{seconds}s"
     cache.mkdir(parents=True, exist_ok=True)
     with sf.SoundFile(src) as f, tempfile.TemporaryDirectory(dir=cache) as tmpdir:
         tmp = Path(tmpdir)
-        step = f.samplerate * 12
+        step = f.samplerate * seconds
         total = len(f)
         peak = 0.0
         for start in range(0, total, step):
