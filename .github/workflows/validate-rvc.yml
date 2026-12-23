@@ -1,0 +1,20 @@
+name: Validate Apple Silicon RVC
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/validate-rvc.yml
+      - tests/rvc_smoke.py
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac-rvc:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.91.1 --profile minimal --target aarch64-apple-darwin
+      - run: cargo +1.91.1 build --locked --release --target aarch64-apple-darwin
+      - name: Train an RVC weight and render aligned WAVs from synthetic audio
+        run: python3 tests/rvc_smoke.py target/aarch64-apple-darwin/release/voice-map engine
