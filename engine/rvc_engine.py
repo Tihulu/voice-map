@@ -49,7 +49,11 @@ def prepare(train=False):
         "import torch; print(torch.cuda.get_device_name(0) if torch.cuda.is_available() "
         "else ('Apple Metal / MPS' if torch.backends.mps.is_available() else 'CPU'))"
     )
-    dev = "CPU" if os.environ.get("VM_RVC_DEVICE") == "cpu" else subprocess.check_output([sys.executable, "-c", probe], text=True).strip()
+    dev = (
+        "CPU"
+        if os.environ.get("VM_RVC_DEVICE") == "cpu"
+        else subprocess.check_output([sys.executable, "-c", probe], text=True).strip()
+    )
     status("RVC compute device · " + dev)
     return dev
 
@@ -353,7 +357,8 @@ def render(args):
             if dest.exists():
                 continue
             status(
-                f"Track {i}/{len(rows)} · " + ("RVC" if identifier else "Original voice")
+                f"Track {i}/{len(rows)} · "
+                + ("RVC" if identifier else "Original voice")
             )
             if not identifier:
                 decode(src, dest, RATE)
@@ -376,16 +381,20 @@ def render(args):
                             pass
 
                     from rvc.configs.config import inference_config
+
                     configuration = inference_config()
-                    if sys.platform == "darwin":
-                        import faiss
-                        faiss.omp_set_num_threads(1)
                     if os.environ.get("VM_RVC_DEVICE") == "cpu":
                         import torch
+
                         torch.set_num_threads(min(3, os.cpu_count() or 2))
                         configuration.device = "cpu"
                         configuration.gpu_name = None
-                        configuration.x_pad, configuration.x_query, configuration.x_center, configuration.x_max = configuration.device_config()
+                        (
+                            configuration.x_pad,
+                            configuration.x_query,
+                            configuration.x_center,
+                            configuration.x_max,
+                        ) = configuration.device_config()
                     engine = ResidentConverter(config=configuration)
                 write_track(src, MODELS / identifier, pitch, engine, local, baked)
             temp = root / (dest.name + ".partial")

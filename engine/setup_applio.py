@@ -22,7 +22,7 @@ if not (APPLIO / "core.py").is_file():
                     or ".." in path.parts
                     or path.parts[0] != APPLIO.name
                 ):
-                    raise ValueError("Geçersiz kaynak arşivi.")
+                    raise ValueError("Invalid source archive.")
             z.extractall(base)
         (base / APPLIO.name).rename(APPLIO)
 
@@ -68,8 +68,8 @@ if needle in source and "if n_gpus == 1:  # Voice Map" not in source:
         out.write(source.replace(needle, replacement, 1))
     Path(out.name).replace(trainer)
 
-# CPU export should not hold a full utterance of validation activations beside
-# the Adam states. Mel and loss summaries are still recorded each epoch.
+# CPU and unified-memory trainers keep their optimizer and model in memory.
+# Skip the additional TensorBoard audio pass there; mel and loss are still logged.
 source = trainer.read_text(encoding="utf-8")
 source = source.replace(
     'if device.type != "cpu" and epoch % save_every_epoch == 0:',
@@ -85,3 +85,25 @@ if needle in source:
     ) as out:
         out.write(source.replace(needle, new, 1))
     Path(out.name).replace(trainer)
+
+# The macOS wheels for FAISS and PyTorch bundle different OpenMP runtimes.
+# Give the voice index its own process and transfer feature matrices over pipes.
+import sys
+
+if sys.platform == "darwin":
+    pipeline = APPLIO / "rvc/infer/pipeline.py"
+    source = pipeline.read_text(encoding="utf-8")
+    if "import vm_faiss_proxy as faiss" not in source:
+        adjusted = source.replace(
+            "import faiss\n", "import vm_faiss_proxy as faiss\n"
+        ).replace("big_npy = index.reconstruct_n(0, index.ntotal)", "big_npy = index")
+        start = adjusted.index("        score, ix = index.search(npy, k=8)")
+        end = adjusted.index("        # FAISS scores", start)
+        adjusted = (
+            adjusted[:start] + "        npy = index.retrieve(npy)\n" + adjusted[end:]
+        )
+        with tempfile.NamedTemporaryFile(
+            "w", dir=pipeline.parent, delete=False, encoding="utf-8"
+        ) as out:
+            out.write(adjusted)
+        Path(out.name).replace(pipeline)
