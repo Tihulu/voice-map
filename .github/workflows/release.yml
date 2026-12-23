@@ -38,6 +38,22 @@ jobs:
           codesign --verify --deep --strict "$folder/Voice Map.app"
           python3 tests/native_smoke.py "$folder/Voice Map.app/Contents/MacOS/voice-map"
           hdiutil detach "$folder"
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: '22'
+      - name: Test the interactive studio in Chrome
+        if: runner.os == 'Linux'
+        env:
+          VM_SCREENSHOT: ${{ runner.temp }}/voice-map-studio.png
+        run: node tests/ui_smoke.cjs "target/${{ matrix.target }}/release/voice-map"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: studio-preview
+          path: ${{ runner.temp }}/voice-map-studio.png
+      - name: Test real speaker separation and aligned exports
+        run: python3 tests/engine_smoke.py "target/${{ matrix.target }}/release/voice-map"
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.target }}
@@ -54,6 +70,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+          pattern: package-*
       - name: Publish versioned, verified installers
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,7 +1,7 @@
 """Public Hugging Face model search and local, revision-pinned model imports."""
 
 import json
-import os
+import pickletools
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -101,6 +101,49 @@ def detail(args):
     result(repo=rid, revision=obj["sha"], files=files, url=HUB + "/" + rid)
 
 
+def check_checkpoint(path):
+    # Inspect pickle metadata as instructions without executing/deserializing it.
+    # Torch rechecks the full object using weights_only=True at actual inference.
+    required = {"weight", "config", "emb_g.weight"}
+    found = set()
+
+    def scan(stream):
+        for op, value, _ in pickletools.genops(stream):
+            if isinstance(value, str) and value in required:
+                found.add(value)
+
+    try:
+        from zipfile import is_zipfile
+
+        if is_zipfile(path):
+            with ZipFile(path) as archive:
+                metadata = [
+                    m
+                    for m in archive.infolist()
+                    if PurePosixPath(m.filename).name == "data.pkl"
+                ]
+                if len(metadata) != 1 or metadata[0].file_size > 32 * 1024**2:
+                    raise ValueError("RVC model başlığı bulunamadı.")
+                scan(archive.read(metadata[0]))
+        else:
+            import io
+
+            with path.open("rb") as source:
+                header = io.BytesIO(source.read(32 * 1024**2))
+            for _ in range(4):
+                scan(header)
+                if found == required:
+                    break
+    except (ValueError, EOFError, IndexError, UnicodeError) as error:
+        raise ValueError(
+            "Bu dosya okunabilir bir RVC çıkarım ağırlığı değil."
+        ) from error
+    if not required.issubset(found):
+        raise ValueError(
+            "Bu dosyada RVC konuşmacı ağırlığı veya model ayarları bulunamadı."
+        )
+
+
 def add_model(weight, index=None, name=None, origin=None):
     if weight.suffix.lower() != ".pth" or weight.name.lower().startswith(("g_", "d_")):
         raise ValueError(
@@ -114,6 +157,7 @@ def add_model(weight, index=None, name=None, origin=None):
         or index.stat().st_size > LIMIT
     ):
         raise ValueError("Eşlik eden dosya geçerli bir .index olmalı.")
+    check_checkpoint(weight)
     model_id = key([digest(weight), digest(index) if index else None])
     folder = MODELS / model_id
     if not (folder / "model.json").exists():

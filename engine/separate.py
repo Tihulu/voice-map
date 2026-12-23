@@ -3,7 +3,6 @@
 import math
 import os
 from pathlib import Path
-import tarfile
 import tempfile
 import wave
 from contextlib import ExitStack
@@ -14,11 +13,9 @@ from scipy.optimize import linear_sum_assignment
 import sherpa_onnx as sh
 
 from common import (
-    ASSETS,
     atomic_json,
     decode,
     digest,
-    fetch,
     key,
     paths,
     result,
@@ -29,32 +26,12 @@ from common import (
 RATE = 16000
 BLOCK = 90 * RATE
 FADE = RATE // 8
-SEG_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-reverb-diarization-v1.tar.bz2"
-EMB_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34.onnx"
 
 
 def diarizer(n):
-    folder = ASSETS / "sherpa"
-    seg = folder / "reverb.onnx"
-    if not seg.exists():
-        archive = fetch(
-            SEG_URL,
-            folder / "reverb.tar.bz2",
-            "615761e980be1688da0ef81618c056134d63aa55ea0a5f1494c47393b9398eab",
-        )
-        with (
-            tarfile.open(archive, "r:bz2") as z,
-            tempfile.NamedTemporaryFile(dir=folder, delete=False) as out,
-        ):
-            out.write(
-                z.extractfile("sherpa-onnx-reverb-diarization-v1/model.onnx").read()
-            )
-        os.replace(out.name, seg)
-    emb = fetch(
-        EMB_URL,
-        folder / "embed.onnx",
-        "6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8",
-    )
+    from assets import sherpa_paths
+
+    seg, emb = sherpa_paths()
     threads = min(4, os.cpu_count() or 2)
     cfg = sh.OfflineSpeakerDiarizationConfig(
         segmentation=sh.OfflineSpeakerSegmentationModelConfig(

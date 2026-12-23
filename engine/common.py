@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 
 DATA = Path(os.environ["VM_DATA"]).resolve()

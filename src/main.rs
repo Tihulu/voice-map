@@ -228,9 +228,6 @@ fn start(app: Arc<App>, mut val: Value) -> Res<Value> {
     drop(j);
     let watch = app.clone();
     thread::spawn(move || {
-        let bytes = serde_json::to_vec(&val).unwrap();
-        let _ = input.write_all(&bytes);
-        drop(input);
         let mut readers = vec![];
         for stream in [Box::new(stdout) as Box<dyn Read + Send>, Box::new(stderr)] {
             let a = watch.clone();
@@ -240,6 +237,9 @@ fn start(app: Arc<App>, mut val: Value) -> Res<Value> {
                 }
             }));
         }
+        let bytes = serde_json::to_vec(&val).unwrap();
+        let _ = input.write_all(&bytes);
+        drop(input);
         let status = child.wait();
         for r in readers {
             let _ = r.join();
@@ -297,6 +297,7 @@ fn serve_audio(req: Request, path: &str) {
         "mp3" => "audio/mpeg",
         "m4a" | "mp4" => "audio/mp4",
         "ogg" | "opus" => "audio/ogg",
+        "webm" => "audio/webm",
         "aiff" | "aif" => "audio/aiff",
         _ => {
             answer(req, 415, "text/plain", vec![]);
@@ -344,6 +345,39 @@ fn serve_audio(req: Request, path: &str) {
         Some(size as usize),
         None,
     ));
+}
+fn record(req: &mut Request, app: &App, extension: &str) -> Res<Value> {
+    if !matches!(extension, "webm" | "m4a" | "ogg" | "wav") {
+        return Err("Mikrofon dosya biçimi desteklenmiyor.".into());
+    }
+    let dir = app.home.join("Recordings");
+    fs::create_dir_all(&dir)?;
+    let mut random = [0u8; 8];
+    File::open("/dev/urandom")?.read_exact(&mut random)?;
+    let id = u64::from_ne_bytes(random);
+    let stem = format!("mic-{id:016x}");
+    let target = dir.join(format!("{stem}.{extension}"));
+    let temp = dir.join(format!("{stem}.partial"));
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&temp)?;
+    let limit = 256u64 * 1024 * 1024;
+    let save: Res<()> = (|| {
+        let n = std::io::copy(&mut req.as_reader().take(limit + 1), &mut file)?;
+        if n == 0 || n > limit {
+            return Err("Mikrofon kaydı boş veya 256 MiB sınırını aşıyor.".into());
+        }
+        file.sync_all()?;
+        fs::rename(&temp, &target)?;
+        Ok(())
+    })();
+    if let Err(err) = save {
+        let _ = fs::remove_file(temp);
+        return Err(err);
+    }
+    Ok(json!({"path":target}))
 }
 fn handle(app: Arc<App>, mut req: Request) {
     let url = req.url().to_owned();
@@ -412,6 +446,19 @@ fn handle(app: Arc<App>, mut req: Request) {
     }
     if req.method() != &Method::Post {
         answer(req, 404, "text/plain", vec![]);
+        return;
+    }
+    if path == "/api/microphone" {
+        let response = record(&mut req, &app, query.strip_prefix("ext=").unwrap_or(""));
+        match response {
+            Ok(v) => json_resp(req, v),
+            Err(e) => answer(
+                req,
+                400,
+                "application/json",
+                serde_json::to_vec(&json!({"error":e.to_string()})).unwrap(),
+            ),
+        }
         return;
     }
     let response: Res<Value> = (|| {

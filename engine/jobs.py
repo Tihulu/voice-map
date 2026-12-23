@@ -4,6 +4,10 @@ from common import status
 
 
 def main():
+    if sys.argv[1] in ("map", "train"):
+        import onnxruntime
+
+        onnxruntime.disable_telemetry_events()
     args = json.load(sys.stdin)
     act = sys.argv[1]
     if act in ("split", "pixit"):

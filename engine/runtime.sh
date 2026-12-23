@@ -7,7 +7,9 @@ mkdir -p "$VM_DATA/runtime"
 export UV_CACHE_DIR="$VM_DATA/runtime/uv-cache"
 export UV_PYTHON_INSTALL_DIR="$VM_DATA/runtime/python"
 export GRADIO_ANALYTICS_ENABLED=False HF_HUB_DISABLE_TELEMETRY=1 PYTHONUNBUFFERED=1 PYTORCH_ENABLE_MPS_FALLBACK=1
-export TOKENIZERS_PARALLELISM=false
+export TOKENIZERS_PARALLELISM=false DO_NOT_TRACK=1
+export HF_HOME="$VM_DATA/runtime/huggingface"
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 uvbin="$(command -v uv || true)"
 if [ -z "$uvbin" ]; then
     uvbin="$VM_DATA/runtime/bin/uv"
@@ -63,4 +65,9 @@ if [ ! -f "$envdir/.ready" ]; then
 fi
 if [ "$flavor" = pixit ]; then export TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1; fi
 export PATH="$envdir/bin:$PATH"
+if [ "$flavor" != base ]; then
+    # Provisioners receive no request body and do not open audio recordings.
+    "$envdir/bin/python" "$here/assets.py" "$action" </dev/null
+    exec "$envdir/bin/python" "$here/offline.py" "$envdir/bin/python" "$here/jobs.py" "$action"
+fi
 exec "$envdir/bin/python" "$here/jobs.py" "$action"

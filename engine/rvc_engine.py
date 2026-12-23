@@ -1,7 +1,5 @@
 """Pinned Applio adapter for RVC training and chunked, time-aligned conversion."""
 
-from concurrent.futures import ThreadPoolExecutor
-import json
 import os
 from pathlib import Path
 import re
@@ -19,10 +17,8 @@ from common import (
     BINARY,
     DATA,
     MODELS,
-    atomic_json,
     decode,
     digest,
-    fetch,
     ffmpeg,
     key,
     paths,
@@ -32,30 +28,6 @@ from common import (
 )
 
 RATE = 40000
-BASE = "https://huggingface.co/IAHispano/Applio/resolve/fa013c74c160d5d9964da9b128b0485f3312a105/Resources/"
-RESOURCES = [
-    ("embedders/contentvec/config.json", "embedders/contentvec/config.json", None),
-    (
-        "embedders/contentvec/pytorch_model.bin",
-        "embedders/contentvec/pytorch_model.bin",
-        "d8dd400e054ddf4e6be75dab5a2549db748cc99e756a097c496c099f65a4854e",
-    ),
-    (
-        "predictors/rmvpe.pt",
-        "predictors/rmvpe.pt",
-        "6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193",
-    ),
-    (
-        "pretrained_v2/f0D40k.pth",
-        "pretraineds/hifi-gan/f0D40k.pth",
-        "6b6ab091e70801b28e3f41f335f2fc5f3f35c75b39ae2628d419644ec2b0fa09",
-    ),
-    (
-        "pretrained_v2/f0G40k.pth",
-        "pretraineds/hifi-gan/f0G40k.pth",
-        "3b2c44035e782c4b14ddc0bede9e2f4a724d025cd073f736d4f43708453adfcb",
-    ),
-]
 
 
 def prepare(train=False):
@@ -72,21 +44,12 @@ def prepare(train=False):
         if not executable.exists():
             executable.symlink_to(ffmpeg())
         os.environ["PATH"] = str(bindir) + os.pathsep + os.environ.get("PATH", "")
-    status("RVC konuşma ve perde modelleri hazırlanıyor…")
-
-    def get(row):
-        src, dest, sha = row
-        fetch(BASE + src, APPLIO / "rvc" / "models" / dest, sha)
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        list(pool.map(get, RESOURCES if train else RESOURCES[:3]))
-    import torch
-
-    dev = (
-        torch.cuda.get_device_name(0)
-        if torch.cuda.is_available()
-        else ("Apple Metal / MPS" if torch.backends.mps.is_available() else "CPU")
+    # A training subprocess owns the GPU context. Avoid reserving memory in its parent.
+    probe = (
+        "import torch; print(torch.cuda.get_device_name(0) if torch.cuda.is_available() "
+        "else ('Apple Metal / MPS' if torch.backends.mps.is_available() else 'CPU'))"
     )
+    dev = subprocess.check_output([sys.executable, "-c", probe], text=True).strip()
     status("RVC işlem aygıtı · " + dev)
     return dev
 
@@ -136,7 +99,7 @@ def train(args):
     if not 1 <= epochs <= 1000 or not 1 <= batch <= 16:
         raise ValueError("Epoch 1–1000, batch 1–16 olabilir.")
     project = workspace(args)
-    prepare(True)
+    device = prepare(True)
     work = project / ".voice-map" / "training"
     work.mkdir(parents=True, exist_ok=True)
     for p in (APPLIO / "logs").iterdir():
@@ -220,6 +183,7 @@ def train(args):
             "--save-only-latest",
             "--save-every-weights",
             "--pretrained",
+            *(["--checkpointing"] if device in ("CPU", "Apple Metal / MPS") else []),
         ],
         completed,
     )
@@ -264,9 +228,16 @@ def convert_part(reader, start, end, model, pitch, engine, tmp):
     reader.seek(left)
     audio = reader.read(right - left, dtype="float32", always_2d=True).mean(axis=1)
     needed = at(keep, sr) - at(start, sr)
-    if np.max(np.abs(audio)) < 1e-7:
+    active = np.flatnonzero(audio)
+    if active.size == 0:
         return np.zeros(needed, np.float32)
-    padded = np.pad(audio, (0, max(0, sr - len(audio))))
+    # Trim digital silence at either end before neural inference. Keep consonant
+    # context and restore the cropped coordinates on the original timeline.
+    margin = sr // 5
+    lo = max(0, int(active[0]) - margin)
+    hi = min(len(audio), int(active[-1]) + 1 + margin)
+    clip = audio[lo:hi]
+    padded = np.pad(clip, (0, max(0, sr - len(clip))))
     src = tmp / "in.wav"
     dest = tmp / "out.wav"
     sf.write(src, padded, sr, subtype="PCM_16")
@@ -293,15 +264,19 @@ def convert_part(reader, start, end, model, pitch, engine, tmp):
         raise ValueError("Dönüşen parçanın süresi veya seviyesi beklenmedik.")
     new = np.pad(new, (0, max(0, expected + 2 - len(new))))
     new = mask(padded, sr, new)
+    restored = np.zeros(at(len(audio), sr) + 2, dtype=np.float32)
+    insert = at(lo, sr)
+    amount = min(at(hi, sr) - insert, len(new))
+    restored[insert : insert + amount] = new[:amount]
     offset = at(start, sr) - at(left, sr)
-    return new[offset : offset + needed].astype(np.float32)
+    return restored[offset : offset + needed]
 
 
 def write_track(src, model, pitch, engine, cache, dest):
     cache.mkdir(parents=True, exist_ok=True)
     with sf.SoundFile(src) as f, tempfile.TemporaryDirectory(dir=cache) as tmpdir:
         tmp = Path(tmpdir)
-        step = f.samplerate * 35
+        step = f.samplerate * 12
         total = len(f)
         peak = 0.0
         for start in range(0, total, step):
@@ -365,7 +340,7 @@ def render(args):
         raise ValueError(
             "Kanallar eşit süreli WAV olmalı. Başlangıç ve sondaki sessizliği koruyun."
         )
-    root = project / ("render-" + key([2, APPLIO_REV, hashes, mapping]))
+    root = project / ("render-" + key([3, APPLIO_REV, hashes, mapping]))
     root.mkdir(exist_ok=True)
     engine = None
     tracks = []
@@ -386,7 +361,7 @@ def render(args):
             local = (
                 project
                 / ".voice-map"
-                / ("vc-" + key([2, APPLIO_REV, h, identifier, pitch]))
+                / ("vc-" + key([3, APPLIO_REV, h, identifier, pitch]))
             )
             local.mkdir(parents=True, exist_ok=True)
             baked = local / "complete.wav"

@@ -318,6 +318,89 @@ function pathList() {
     throw Error("Eğitim için tek kişiye ait en az bir kayıt ekle.");
   return samples();
 }
+let recording = null;
+let savingRecording = false;
+async function toggleMic() {
+  if (savingRecording) return;
+  if (recording && recording.state !== "inactive") {
+    recording.stop();
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+    throw Error(
+      "Bu tarayıcı mikrofonla kaydı desteklemiyor. Bir ses dosyası ekleyebilirsin.",
+    );
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const mime = [
+    "audio/webm;codecs=opus",
+    "audio/mp4",
+    "audio/ogg;codecs=opus",
+  ].find((x) => MediaRecorder.isTypeSupported(x));
+  const chunks = [];
+  let recorder;
+  try {
+    recorder = mime
+      ? new MediaRecorder(stream, { mimeType: mime })
+      : new MediaRecorder(stream);
+  } catch (e) {
+    stream.getTracks().forEach((x) => x.stop());
+    throw e;
+  }
+  recording = recorder;
+  const started = Date.now();
+  $("recordMic").textContent = "Kaydı bitir";
+  const update = () => {
+    $("micStatus").textContent =
+      "Kayıtta · " + Math.floor((Date.now() - started) / 1000) + " sn";
+  };
+  update();
+  const timer = setInterval(update, 500);
+  recorder.ondataavailable = (event) => {
+    if (event.data.size) chunks.push(event.data);
+  };
+  recorder.onstop = () =>
+    guard(async () => {
+      savingRecording = true;
+      clearInterval(timer);
+      stream.getTracks().forEach((x) => x.stop());
+      $("recordMic").disabled = true;
+      try {
+        const type = recorder.mimeType || mime || "audio/webm";
+        const ext = type.includes("mp4")
+          ? "m4a"
+          : type.includes("ogg")
+            ? "ogg"
+            : type.includes("wav")
+              ? "wav"
+              : "webm";
+        $("micStatus").textContent = "Yerel kayıt kaydediliyor…";
+        const body = new Blob(chunks, { type });
+        const response = await fetch("/api/microphone?ext=" + ext, {
+          method: "POST",
+          headers: { "X-Voice-Map": token, "Content-Type": type },
+          body,
+        });
+        const data = await response.json();
+        if (!response.ok) throw Error(data.error || "Kayıt yazılamadı.");
+        uniqueSamples([data.path]);
+        await save();
+        preview($("micPreview"), data.path);
+        $("micStatus").textContent = "Eğitim kayıtlarına eklendi";
+      } finally {
+        recording = null;
+        savingRecording = false;
+        $("recordMic").disabled = false;
+        $("recordMic").textContent = "Mikrofondan örnek kaydet";
+      }
+    });
+  recorder.start(1000);
+}
+window.addEventListener("beforeunload", (event) => {
+  if (recording || savingRecording) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
 function uniqueSamples(add) {
   $("samples").value = [...new Set([...samples(), ...add])].join("\n");
   saveSoon();
@@ -577,6 +660,7 @@ window.addEventListener("DOMContentLoaded", () =>
       if (e.key === "Enter" && !active)
         guard(() => launch("search", { query: $("query").value }));
     };
+    on("recordMic", toggleMic);
     on("pickSamples", async () => uniqueSamples(await pick("files")));
     on("useChannel", () => {
       if ($("sampleChannel").value) uniqueSamples([$("sampleChannel").value]);
@@ -597,6 +681,8 @@ window.addEventListener("DOMContentLoaded", () =>
     });
     on("stop", () => api("stop", {}));
     on("quit", async () => {
+      if (recording || savingRecording)
+        throw Error("Önce mikrofon kaydını bitir.");
       await save();
       await api("quit", {});
       clearTimeout(timer);

@@ -32,10 +32,49 @@ trainer = APPLIO / "rvc/train/train.py"
 source = trainer.read_text(encoding="utf-8")
 needle = 'num_workers=2 if device.type == "mps" else 4,'
 if needle in source:
-    adjusted = source.replace(needle, 'num_workers=0 if device.type == "cpu" else (2 if device.type == "mps" else 4),')
-    adjusted = adjusted.replace('persistent_workers=True,', 'persistent_workers=device.type != "cpu",')
-    adjusted = adjusted.replace('prefetch_factor=2 if device.type == "mps" else 8,',
-                                'prefetch_factor=None if device.type == "cpu" else (2 if device.type == "mps" else 8),')
-    with tempfile.NamedTemporaryFile("w", dir=trainer.parent, delete=False, encoding="utf-8") as out:
+    adjusted = source.replace(
+        needle,
+        'num_workers=0 if device.type == "cpu" else (2 if device.type == "mps" else 4),',
+    )
+    adjusted = adjusted.replace(
+        "persistent_workers=True,", 'persistent_workers=device.type != "cpu",'
+    )
+    adjusted = adjusted.replace(
+        'prefetch_factor=2 if device.type == "mps" else 8,',
+        'prefetch_factor=None if device.type == "cpu" else (2 if device.type == "mps" else 8),',
+    )
+    with tempfile.NamedTemporaryFile(
+        "w", dir=trainer.parent, delete=False, encoding="utf-8"
+    ) as out:
         out.write(adjusted)
+    Path(out.name).replace(trainer)
+
+# On a single device the outer train.py already is a supervised job process.
+# Running the rank directly avoids a duplicate interpreter and model imports.
+source = trainer.read_text(encoding="utf-8")
+needle = "        children = []\n        pid_data ="
+if needle in source and "if n_gpus == 1:  # Voice Map" not in source:
+    replacement = (
+        "        if n_gpus == 1:  # Voice Map single-device process\n"
+        "            return run(0, 1, experiment_dir, pretrainG, pretrainD, total_epoch,\n"
+        "                       save_every_weights, config, device, gpus[0])\n" + needle
+    )
+    with tempfile.NamedTemporaryFile(
+        "w", dir=trainer.parent, delete=False, encoding="utf-8"
+    ) as out:
+        out.write(source.replace(needle, replacement, 1))
+    Path(out.name).replace(trainer)
+
+# CPU export should not hold a full utterance of validation activations beside
+# the Adam states. Mel and loss summaries are still recorded each epoch.
+source = trainer.read_text(encoding="utf-8")
+needle = (
+    "        if epoch % save_every_epoch == 0:\n            with torch.amp.autocast("
+)
+if needle in source:
+    new = '        if device.type != "cpu" and epoch % save_every_epoch == 0:\n            with torch.amp.autocast('
+    with tempfile.NamedTemporaryFile(
+        "w", dir=trainer.parent, delete=False, encoding="utf-8"
+    ) as out:
+        out.write(source.replace(needle, new, 1))
     Path(out.name).replace(trainer)

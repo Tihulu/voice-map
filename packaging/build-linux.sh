@@ -20,7 +20,7 @@ Package: voice-map
 Version: $version
 Architecture: amd64
 Maintainer: Voice Map contributors
-Depends: bash, curl, ca-certificates, ffmpeg, zenity, xdg-utils, libportaudio2, build-essential
+Depends: bash, curl, ca-certificates, ffmpeg, zenity, xdg-utils, libportaudio2, libseccomp2, build-essential
 Section: sound
 Priority: optional
 Description: Local multi-speaker voice conversion studio
