@@ -1,0 +1,235 @@
+import { clamp, WaveWriter } from "./media.js";
+import {
+  dot, normalized, recording, speechPlan, speakerName, exportSpeakers,
+} from "./speakers.js";
+import { crossfade, withSeparator } from "./duet.js";
+
+const rate = 16000, size = 3 * rate, hop = 2.25 * rate;
+
+function correlation(x, y) {
+  return dot(x, y) / Math.sqrt(dot(x, x) * dot(y, y) + 1e-14);
+}
+
+// A binary separator leaves a little energy on its second output even for
+// solo speech. Test relative energy and independence before opening a branch.
+function evidence([a, b]) {
+  const x = dot(a, a), y = dot(b, b);
+  const balance = Math.min(x,y) / (Math.max(x,y) + 1e-12);
+  return balance * (1 - Math.abs(correlation(a,b)));
+}
+
+async function describe(samples, encode) {
+  const power = dot(samples,samples);
+  const threshold = 0.1 * Math.sqrt(power / samples.length);
+  let a = 0, b = samples.length;
+  while (a < b && Math.abs(samples[a]) <= threshold) a++;
+  while (a < b && Math.abs(samples[b-1]) <= threshold) b--;
+  const voice = b-a >= 0.35*rate ? await encode(samples.subarray(a,b)) : null;
+  return { samples, power, voice };
+}
+
+// A second pass on either branch can resolve a quieter pair. Evaluate both
+// branches before choosing which one to keep when there are only three seats.
+// Never create an output from a copy of its sibling or a residual noise floor.
+export async function cascade(x, limit, split, encode, retention) {
+  if (limit === 1) return [await describe(x,encode)];
+  const pair = await split(x, retention);
+  if (evidence(pair) < 0.009) return [await describe(x,encode)];
+  const roots = [];
+  for (const source of pair) roots.push(await describe(source,encode));
+  if (limit === 2) return roots;
+
+  const choices = [];
+  for (const root of roots) {
+    const children = await split(root.samples);
+    const balance = evidence(children);
+    if (balance < 0.035) continue;
+    const left = await describe(children[0],encode);
+    const right = await describe(children[1],encode);
+    if (!left.voice || !right.voice) continue;
+    const similarity = dot(left.voice,right.voice);
+    if (similarity > 0.69) continue;
+    choices.push({root, children:[left,right], score:balance*(1-similarity)});
+  }
+  choices.sort((a,b)=>b.score-a.score);
+  const result = roots.slice();
+  for (const {root,children} of choices) {
+    if (result.length >= limit) break;
+    result.splice(result.indexOf(root),1,...children);
+  }
+  return result;
+}
+
+// A one-to-one assignment prevents competing voices from being routed to the
+// same lane. Four simultaneous sources and eight profiles need at most 1680
+// permutations. A greedy assignment can use up the best match too early.
+export function matchVoices(scores) {
+  let best = -Infinity, assignment = [];
+  const path = [];
+  function visit(row, used, score) {
+    if (row === scores.length) {
+      if (score > best) { best = score; assignment = path.slice(); }
+      return;
+    }
+    for (let lane=0; lane<scores[row].length; lane++) {
+      if (used & (1 << lane)) continue;
+      path[row]=lane;
+      visit(row+1,used | (1 << lane),score+scores[row][lane]);
+    }
+  }
+  visit(0,0,0);
+  return assignment;
+}
+
+function route(sources, profiles, previous, baseline, limit) {
+  // Profiles are learned in the first pass from solo speech where possible.
+  // Continuous crosstalk can reveal additional people without a solo turn.
+  if (profiles.length >= sources.length && profiles.length < limit && profiles.every(Boolean)) {
+    const novel=sources.filter(({voice,samples})=>voice && profiles.every((ref,i)=>{
+      const old=previous?.[i];
+      const link=old ? correlation(old,samples.subarray(0,old.length)) : 0;
+      return dot(voice,ref)<0.2 && link<0.35;
+    }));
+    for (let i=0;i<novel.length && profiles.length<limit;i++) profiles.push(null);
+  }
+  while (profiles.length < sources.length) profiles.push(null);
+  const scores = sources.map(({samples,voice})=>profiles.map((ref,i)=>{
+    const identity = voice && ref ? dot(voice,ref) : ref ? 0 : 0.25;
+    const old = previous?.[i];
+    const link = old ? correlation(old,samples.subarray(0,old.length)) : 0;
+    const solo = baseline[i] ? correlation(baseline[i],samples) : 0;
+    return identity + 0.44 * link + 0.12 * solo;
+  }));
+  const lanes = matchVoices(scores);
+  for (let i=0;i<lanes.length;i++) {
+    const lane=lanes[i], ref=profiles[lane], voice=sources[i].voice;
+    if (!voice) continue;
+    if (!ref) profiles[lane]=voice;
+    else if (dot(ref,voice)>0.42) {
+      for (let k=0;k<ref.length;k++) ref[k]=0.92*ref[k]+0.08*voice[k];
+      normalized(ref);
+    }
+  }
+  return lanes;
+}
+
+// Reuse a single immutable block for silent stretches. The output grows with
+// active speech rather than storing eight full PCM copies of long pauses.
+function writerBank(limit) {
+  const silence = new Blob([new Uint8Array(size*3)]);
+  const writers = Array.from({length:limit},()=>new WaveWriter(rate,1));
+  const energies = new Float64Array(limit);
+  return {
+    add(channels,n) {
+      for (let i=0; i<limit; i++) {
+        const writer=writers[i], x=channels[i]?.subarray(0,n);
+        const energy=x ? dot(x,x) : 0;
+        if (energy>0) {
+          writer.write([x]);
+          energies[i]+=energy;
+        } else {
+          writer.pieces.push(silence.slice(0,n*3));
+          writer.frames+=n;
+        }
+      }
+    },
+    finish() {
+      const used=writers.filter((_,i)=>energies[i]>1e-8);
+      if (!used.length) throw Error("No audible speech found. Check the recording.");
+      return used.map((w,i)=>({name:speakerName(i,used.length),blob:w.finish()}));
+    },
+  };
+}
+
+function sections(intervals) {
+  let cursor=0;
+  return (start,end)=>{
+    while (cursor<intervals.length && intervals[cursor].end<=start) cursor++;
+    const active=[];
+    for (let i=cursor;i<intervals.length && intervals[i].start<end;i++)
+      active.push(intervals[i]);
+    return active;
+  };
+}
+
+async function render(track, plan, retention, progress, checkpoint, split, encode, gpu) {
+  const { length, requested }=plan;
+  const profiles=plan.profiles.map(v=>v.slice());
+  const limit=requested || 8;
+  const simultaneous=Math.min(4,limit);
+  const bank=writerBank(limit);
+  const speech=sections(plan.turns), overlap=sections(plan.overlaps);
+  const count=1+Math.ceil(Math.max(0,length-size)/hop);
+  const position=i=>count===1 ? 0 : 16*Math.ceil(i*(length-size)/(16*(count-1)));
+  let pending=null, elapsed=0;
+  const missing=!profiles.length || (requested<=4 && requested>profiles.length);
+  const ceiling=requested || Math.max(4,profiles.length);
+  for (let w=0;w<count;w++) {
+    const fraction=0.36+0.64*w/count;
+    await checkpoint?.(fraction);
+    const now=performance.now(), start=position(w);
+    const remaining=w>1 ? elapsed*(count-w)/w : 0;
+    const eta=remaining>=60000 ? " · ~"+Math.ceil(remaining/60000)+" min left" : "";
+    progress((gpu?"WebGPU / WASM":"WASM")+" · matching voices · "+(w+1)+" / "+count+eta,fraction);
+    const x=await recording(track,start,size);
+    const turns=speech(start,start+size), mixed=overlap(start,start+size);
+    const channels=Array.from({length:limit},()=>new Float32Array(size));
+    for (const turn of turns) {
+      const a=Math.max(0,turn.start-start), b=Math.min(size,turn.end-start);
+      if (turn.channel!=null) channels[turn.channel].set(x.subarray(a,b),a);
+    }
+    if ((mixed.length || missing) && dot(x,x)>1e-8) {
+      const sources=await cascade(x,simultaneous,split,encode,retention);
+      const lanes=route(sources,profiles,pending,channels,ceiling);
+      // Preserve clean solo turns. Feather the transition into the acoustic
+      // separation, with a small margin around uncertain speech boundaries.
+      const gate=new Float32Array(size);
+      if (missing) gate.fill(1);
+      else for(const run of mixed) {
+        const a=run.start-start, b=run.end-start, fade=0.10*rate;
+        for(let i=Math.max(0,a-fade);i<Math.min(size,b+fade);i++)
+          gate[i]=Math.max(gate[i],Math.min(1,1+(i-a)/fade,1+(b-i)/fade));
+      }
+      for(const lane of channels)
+        for(let i=0;i<size;i++) lane[i]*=1-gate[i];
+      for(let j=0;j<sources.length;j++) {
+        const out=channels[lanes[j]], samples=sources[j].samples;
+        for(let i=0;i<size;i++) out[i]+=gate[i]*samples[i];
+      }
+    }
+    if(pending) crossfade(pending,channels);
+    const emit=(w+1===count ? length : position(w+1))-start;
+    bank.add(channels,emit);
+    pending=channels.map(x=>x.subarray(emit));
+    elapsed+=performance.now()-now;
+  }
+  return bank.finish();
+}
+
+export async function separateGroup(track,settings,progress,weights,checkpoint) {
+  const retention=clamp(settings?.soloRetention??0.75,0,1);
+  if (!Number.isFinite(retention)) throw Error("Choose a valid solo retention.");
+  const plan=await speechPlan(
+    track,settings?.count,
+    (msg,f)=>progress(msg,f==null?undefined:f*0.48),
+    weights,checkpoint && (f=>checkpoint(f*0.48)),true,
+  );
+  const probe=!plan.overlaps.length && !plan.requested && plan.profiles.length===1;
+  if (!probe && plan.profiles.length && (plan.requested===1 ||
+      (!plan.overlaps.length && plan.requested<=plan.profiles.length))) {
+    return exportSpeakers(track,plan.profiles.length,plan.turns,plan.length,progress,checkpoint);
+  }
+  return withSeparator(settings,progress,weights,async(split,encode,gpu)=>{
+    // Continuous crosstalk can look like one uninterrupted turn. Check the
+    // longest turn acoustically before treating it as one speaker.
+    if (probe) {
+      const turn=plan.turns.reduce((a,b)=>a.end-a.start>b.end-b.start?a:b);
+      const start=Math.max(0,Math.floor((turn.start+turn.end-size)/2));
+      const x=await recording(track,start,size);
+      if (evidence(await split(x))<0.05)
+        return exportSpeakers(track,1,plan.turns,plan.length,progress,checkpoint);
+      plan.overlaps=[{start:0,end:plan.length}];
+    }
+    return render(track,plan,retention,progress,checkpoint,split,encode,gpu);
+  });
+}

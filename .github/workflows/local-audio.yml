@@ -25,29 +25,16 @@ jobs:
           python3 packaging/build-web.py
           python3 -m venv "$RUNNER_TEMP/qa"
           "$RUNNER_TEMP/qa/bin/python" -m pip install -q websockets==15.0.1
-      - name: Check speech alignment in the multilingual Tiny export
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import subprocess,json,hashlib
-          p=Path('target/web/whisper-worker.js')
-          s=p.read_text()
-          files=json.loads(s.split('const files = ')[1].split(';')[0])
-          url='https://huggingface.co/Xenova/whisper-tiny/resolve/5332fcc35e32a33b86612b9a57a89be7906102b1/'
-          s=s.replace(s.split('const base = "')[1].split('"')[0],url)
-          for name,old in files.items():
-              data=subprocess.check_output(['curl','-fsSL','--retry','2',url+name])
-              sha=hashlib.sha256(data).hexdigest()
-              print(sha+'  '+name,data.count(b'cross_attentions'),flush=True)
-              s=s.replace(old,sha)
-          p.write_text(s)
-          PY
       - name: Validate the desktop and paired Hex Helper paths
-        continue-on-error: true
         run: |
           node tests/hex.cjs
           node tests/bridge.cjs
           node tests/stems.mjs target/web
+      - name: Measure four-voice separation with the public speech example
+        run: |
+          node tests/group.mjs target/web
+          curl -fsSL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav -o /tmp/voices.wav
+          node tests/real-group.mjs target/web /tmp/voices.wav
       - name: Transcribe a public speech fixture locally
         run: |
           curl -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.7.6/samples/jfk.wav -o /tmp/spoken.wav

@@ -1,0 +1,85 @@
+// node tests/real-group.mjs target/web /tmp/voices.wav
+// The same public sherpa-onnx four-speaker speech fixture used by engine_smoke.py.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
+
+const [web,fixture]=process.argv.slice(2);
+const studio=file=>import(pathToFileURL(join(web,file)));
+const {inspectWave,atRate,WaveWriter}=await studio("media.js");
+const {separateSpeakers,dot}=await studio("speakers.js");
+const {separateGroup,matchVoices}=await studio("group.js");
+const cache=new Map();
+async function weights(name,progress,[url,sha]) {
+  if(!cache.has(sha)) {
+    const response=await fetch(url,{signal:AbortSignal.timeout(120000)});
+    if(!response.ok) throw Error(name+" HTTP "+response.status);
+    const bytes=new Uint8Array(await response.arrayBuffer());
+    assert.equal(createHash("sha256").update(bytes).digest("hex"),sha);
+    cache.set(sha,bytes);
+  }
+  return cache.get(sha).slice();
+}
+const rate=16000;
+async function track(blob) { return {blob,meta:await inspectWave(blob)}; }
+const input=await track(new Blob([await readFile(fixture)]));
+const frames=Math.round(input.meta.frames*rate/input.meta.rate);
+const progress=msg=>console.log(msg);
+async function read(lanes,length) {
+  const output=[];
+  for(const {blob} of lanes) {
+    const meta=await inspectWave(blob);
+    assert.deepEqual([meta.frames,meta.rate,meta.channels,meta.bits],[length,rate,1,24]);
+    const [x]=await atRate(blob,meta,0,length,rate);
+    assert(dot(x,x)>1e-6,"Empty speaker lane");
+    output.push(x);
+  }
+  return output;
+}
+const turns=await separateSpeakers(input,"auto",()=>{},weights);
+console.log("Auto estimated "+turns.length+" speakers");
+const lanes=await read(turns,frames);
+const anchors=[0.6,7.3,32.2,45.8];
+const sources=[];
+const dominant=new Set();
+for (const seconds of anchors) {
+  const start=Math.round(seconds*rate),length=3*rate;
+  const [x]=await atRate(input.blob,input.meta,start,length,rate);
+  const energy=lanes.map(lane=>{
+    const segment=lane.subarray(start,start+length);
+    return dot(segment,segment);
+  });
+  dominant.add(energy.indexOf(Math.max(...energy)));
+  const scale=0.036/Math.sqrt(dot(x,x)/length);
+  sources.push(x.map(v=>v*scale));
+}
+console.log("Distinct dominant lanes across four reference excerpts",dominant.size);
+function similarity(x,y) {
+  return Math.abs(dot(x,y))/Math.sqrt(dot(x,x)*dot(y,y)+1e-14);
+}
+// The cascade is approximate. Log every source match including missed voices.
+// Do not count unassigned or duplicated lanes as evidence of good isolation.
+for (const count of [3,4]) {
+  const refs=sources.slice(0,count);
+  const mix=refs.reduce((a,b)=>a.map((v,i)=>v+b[i]));
+  const writer=new WaveWriter(rate,1);
+  writer.write([mix]);
+  const result=await separateGroup(await track(writer.finish()),{count,device:"wasm"},progress,weights);
+  const y=await read(result,mix.length);
+  assert(y.length<=count);
+  const scores=y.map(out=>refs.map(ref=>similarity(out,ref)));
+  const order=matchVoices(scores);
+  const recovered=refs.map((ref,i)=>{
+    const lane=order.indexOf(i);
+    return lane<0 ? null : +scores[lane][i].toFixed(3);
+  });
+  console.log(JSON.stringify({simultaneous:count,lanes:y.length,
+    baseline:refs.map(ref=>+similarity(mix,ref).toFixed(3)),recovered}));
+  for(let i=0;i<y.length;i++) for(let j=0;j<i;j++)
+    assert(similarity(y[i],y[j])<0.999,"Duplicate output channels");
+  assert(y.length>=2,"Failed to resolve overlap");
+}
+assert.equal(turns.length,4,"Unexpected speaker count on the public speech recording");
+assert.equal(dominant.size,4,"A reference speaker was mapped to the wrong lane");

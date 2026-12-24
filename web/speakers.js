@@ -134,7 +134,7 @@ export async function infer(session, input) {
 
 // The seven classes describe silence, three single speakers and three overlapping pairs.
 // Assign simultaneous speech once, staying with the prior voice where possible.
-function turnRegions(logits) {
+function turnRegions(logits, overlapping) {
   const masks = [0, 1, 2, 4, 3, 5, 6],
     shift = 270,
     firstEdge = Math.round((991 - shift) / 2);
@@ -151,6 +151,11 @@ function turnRegions(logits) {
     previous = voice;
     const start = firstEdge + t * shift,
       end = start + shift;
+    if (label > 3) {
+      const prior = overlapping.at(-1);
+      if (prior && prior.end === start) prior.end = end;
+      else overlapping.push({start,end});
+    }
     let last = regions.at(-1);
     if (!last || last.voice !== voice || start - last.end > 0.18 * rate) {
       last = { start, end, voice, solo: [] };
@@ -204,9 +209,10 @@ export function speakerEncoder(ort, identify) {
   };
 }
 
-async function detectTurns(track, length, ort, segment, encode, progress) {
-  const turns = [];
+async function detectTurns(track, length, ort, segment, encode, progress, checkpoint) {
+  const turns = [], overlaps=[];
   for (let pos = 0; pos < length; pos += stride) {
+    await checkpoint?.(0.03 + (0.7 * pos) / length);
     progress(
       "WASM · finding speakers · " + Math.floor(pos / rate / 60) + " min",
       0.03 + (0.7 * pos) / length,
@@ -223,8 +229,16 @@ async function detectTurns(track, length, ort, segment, encode, progress) {
       segment,
       new ort.Tensor("float32", x, [1, 1, windowSize]),
     );
-    const regions = turnRegions(scores),
+    const localOverlap=[];
+    const regions = turnRegions(scores,localOverlap),
       active = activeIntervals(x);
+    for(const run of localOverlap) {
+      const from=Math.max(pos,run.start+offset), to=Math.min(length,pos+stride,run.end+offset);
+      if(to<=from) continue;
+      const previous=overlaps.at(-1);
+      if(previous && from-previous.end<=rate*0.09) previous.end=to;
+      else overlaps.push({start:from,end:to});
+    }
     for (const region of regions) {
       const a = Math.max(pos, region.start + offset),
         b = Math.min(length, pos + stride, region.end + offset);
@@ -261,7 +275,7 @@ async function detectTurns(track, length, ort, segment, encode, progress) {
       });
     }
   }
-  return turns;
+  return {turns, overlaps:overlaps.filter(r=>r.end-r.start>=0.1*rate)};
 }
 
 // Ambient noise can be a strong outlier in a quiet section. A seed with at
@@ -330,6 +344,44 @@ function refine(turns, centers) {
   return { score, centers };
 }
 
+// Group a bounded, evenly spaced sample by average cosine similarity. Short
+// uncorroborated sounds do not count as additional people. All turns are
+// subsequently assigned using the full recording, including short replies.
+function sampleTurns(turns, limit) {
+  if (turns.length <= limit) return turns;
+  // Vary the position within each bin. A constant stride can keep choosing
+  // the same person in a conversation with a regular round-robin pattern.
+  return Array.from({length:limit},(_,i) => {
+    const fraction = (i * 0.61803398875) % 1;
+    return turns[Math.floor((i+fraction)*turns.length/limit)];
+  });
+}
+
+export function estimateCount(usable) {
+  if (!usable.length) return 0;
+  const sample=sampleTurns(usable,256);
+  const n=sample.length;
+  const weights=sample.map(t=>t.weight);
+  const scores=Array.from({length:n},()=>new Float32Array(n));
+  for(let i=0;i<n;i++) for(let j=0;j<i;j++)
+    scores[i][j]=scores[j][i]=dot(sample[i].vector,sample[j].vector);
+  while(true) {
+    let a=-1,b=-1,best=0.36;
+    for(let i=0;i<n;i++) if(weights[i])
+      for(let j=0;j<i;j++) if(weights[j] && scores[i][j]>best) {
+        best=scores[i][j];a=i;b=j;
+      }
+    if(a<0)break;
+    const total=weights[a]+weights[b];
+    for(let j=0;j<n;j++)if(weights[j]&&j!==a&&j!==b)
+      scores[j][a]=scores[a][j]=(scores[j][a]*weights[a]+scores[j][b]*weights[b])/total;
+    weights[a]=total;weights[b]=0;
+  }
+  const minimum = n<10 ? 0.39 : Math.min(1.7,0.65+n/160);
+  const clusters=weights.filter(x=>x>=minimum);
+  return Math.max(1,Math.min(8,clusters.length));
+}
+
 function identifyTurns(turns, count) {
   const usable = turns.filter((t) => t.vector);
   if (usable.length < count)
@@ -337,9 +389,7 @@ function identifyTurns(turns, count) {
       "Too few clear speech turns. Choose fewer speakers or use a longer conversation.",
     );
   // Evaluate several starts on a bounded sample, then refine once on every turn.
-  const sample = usable.filter(
-    (_, i) => i % Math.ceil(usable.length / 384) === 0,
-  );
+  const sample = sampleTurns(usable,384);
   const candidates = sample
     .slice()
     .sort((a, b) => b.weight - a.weight || b.end - b.start - (a.end - a.start));
@@ -384,6 +434,7 @@ function identifyTurns(turns, count) {
     }
     t.channel = order.indexOf(t.cluster);
   }
+  return order.map(c=>fit.centers[c]);
 }
 
 // Extend speech edges into nearby pauses without ever duplicating the input.
@@ -414,7 +465,11 @@ function paddedTurns(turns, length) {
 
 // Reuse one immutable silence blob across channels. A multi-hour conversation
 // only needs to store speech PCM once, with bounded blocks during encoding.
-async function exportSpeakers(track, count, turns, length, progress) {
+export function speakerName(i,count) {
+  return count === 1 ? "Speaker" : "Speaker " + (i+1) + " of " + count;
+}
+
+export async function exportSpeakers(track, count, turns, length, progress, checkpoint) {
   const block = 8 * rate,
     fade = Math.round(0.005 * rate);
   const silence = new Blob([new Uint8Array(block * 3)]),
@@ -434,6 +489,7 @@ async function exportSpeakers(track, count, turns, length, progress) {
     const out = channels[channel];
     pad(out, start);
     for (let p = start; p < end; p += block) {
+      await checkpoint?.(0.74 + (0.26 * p) / length);
       progress("Writing aligned speaker tracks", 0.74 + (0.26 * p) / length);
       const samples = await recording(track, p, Math.min(end - p, block));
       for (let j = 0; j < samples.length; j++)
@@ -451,56 +507,63 @@ async function exportSpeakers(track, count, turns, length, progress) {
   return channels.map((channel, i) => {
     pad(channel, length);
     return {
-      name: "Speaker " + (i + 1),
+      name: speakerName(i,count),
       blob: new Blob(channel.parts, { type: "audio/wav" }),
     };
   });
 }
 
-export async function separateSpeakers(track, count, progress, weights) {
-  if (!Number.isInteger(count) || count < 2 || count > 8)
-    throw Error("Choose 2–8 speakers.");
+export async function speechPlan(track, requested, progress, weights, checkpoint, group=false) {
+  const count = requested == null || requested === "auto" ? 0 : Number(requested);
+  if (!Number.isInteger(count) || count < 0 || count > 8)
+    throw Error("Choose Auto or 1–8 speakers.");
   const length = Math.round((track.meta.frames * rate) / track.meta.rate);
-  if (length < count * 0.35 * rate)
+  if (length < (group ? 0.4 : Math.max(1,count)*0.35) * rate)
     throw Error("Choose a longer conversation.");
   const ort = await import("./vendor/ort.wasm.min.mjs");
-  ort.env.wasm.numThreads = self.crossOriginIsolated
+  ort.env.wasm.numThreads = globalThis.crossOriginIsolated
     ? Math.min(4, navigator.hardwareConcurrency || 1)
     : 1;
   ort.env.wasm.wasmPaths = new URL("./vendor/", import.meta.url).href;
   ort.env.logLevel = "error";
   async function load(name) {
     progress("Preparing " + name);
-    return ort.InferenceSession.create(await weights(name, progress), {
+    return ort.InferenceSession.create(await weights(name, progress, speakerModels[name]), {
       executionProviders: ["wasm"],
       graphOptimizationLevel: "basic",
       enableCpuMemArena: false,
       enableMemPattern: false,
     });
   }
-  let segment, identify, turns;
+  let segment, identify, result;
   try {
     segment = await load("Reverb");
     identify = await load("WeSpeaker");
-    turns = await detectTurns(
+    result = await detectTurns(
       track,
       length,
       ort,
       segment,
       speakerEncoder(ort, identify),
       progress,
+      checkpoint,
     );
   } finally {
     await segment?.release();
     await identify?.release();
   }
   progress("Matching speakers across the recording", 0.73);
-  identifyTurns(turns, count);
-  return exportSpeakers(
-    track,
-    count,
-    paddedTurns(turns, length),
-    length,
-    progress,
-  );
+  const {turns,overlaps}=result;
+  const usable=turns.filter(t=>t.vector);
+  const estimated=estimateCount(usable);
+  if (!group && !usable.length)
+    throw Error("No clear speech turns found. Try group separation for overlapping voices.");
+  const number=group && count > usable.length ? estimated : count || estimated;
+  const profiles=number ? identifyTurns(turns,number) : [];
+  return {turns:paddedTurns(turns,length), overlaps, profiles, length, requested:count};
+}
+
+export async function separateSpeakers(track,count,progress,weights,checkpoint) {
+  const {turns,profiles,length}=await speechPlan(track,count,progress,weights,checkpoint);
+  return exportSpeakers(track,profiles.length,turns,length,progress,checkpoint);
 }
