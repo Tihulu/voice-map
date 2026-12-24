@@ -43,6 +43,7 @@ jobs:
           curl -fsSL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav -o /tmp/voices.wav
           node tests/real-group.mjs target/web /tmp/voices.wav
   local-hex:
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[speaker test]')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:

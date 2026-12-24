@@ -83,3 +83,26 @@ for (const count of [3,4]) {
 }
 assert.equal(turns.length,4,"Unexpected speaker count on the public speech recording");
 assert.equal(dominant.size,4,"A reference speaker was mapped to the wrong lane");
+
+for (const n of [1,2,3,4]) {
+  const x=sources.slice(0,n).reduce((a,b)=>a.map((v,i)=>v+b[i]));
+  const writer=new WaveWriter(rate,1);
+  writer.write([x]);
+  const input=await track(writer.finish());
+  const a=await separateGroup(input,{count:0,device:'wasm'},()=>{},weights);
+  const detected=await read(a,x.length);
+  console.log("Blind count on a short excerpt · sources",n,"outputs",detected.length);
+}
+// A longer reference with all four alternating and a final overlapped passage.
+const timed=new WaveWriter(rate,1);
+for(const x of sources) {
+  timed.write([x]);
+  timed.write([new Float32Array(4000)]);
+}
+const final=sources.reduce((a,b)=>a.map((v,i)=>v+b[i]));
+timed.write([final]);
+const composite=await track(timed.finish());
+const outputs=await separateGroup(composite,{count:0,device:'wasm'},()=>{},weights);
+const used=await read(outputs,composite.meta.frames);
+console.log("Blind count on alternating and overlapping speech",used.length);
+console.log("Active lanes during the final 3 s",used.filter(x=>{const t=x.subarray(-48000);return dot(t,t)>0.1}).length);
