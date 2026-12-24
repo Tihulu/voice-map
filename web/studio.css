@@ -709,3 +709,73 @@ details summary {
 .laneSelect:hover {
   color: var(--track);
 }
+
+.projectTitle {
+  flex: 1;
+  min-width: 0;
+}
+.projectTitle input {
+  max-width: min(100%, 36ch);
+}
+.arrangeTools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#speakerImport {
+  font-size: 12px;
+}
+#play,
+#rewind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  min-width: 36px;
+  font-size: 0;
+}
+#play::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-top: 6px solid transparent;
+  border-bottom: 6px solid transparent;
+  border-left: 9px solid #16372b;
+}
+#play[aria-label="Pause"]::before {
+  width: 9px;
+  height: 12px;
+  border: 0;
+  border-inline: 3px solid #16372b;
+}
+#rewind::before {
+  content: "";
+  width: 2px;
+  height: 11px;
+  background: currentColor;
+}
+#rewind::after {
+  content: "";
+  width: 0;
+  height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-right: 7px solid currentColor;
+}
+@media (max-width: 670px) {
+  .projectTitle {
+    flex-basis: 100%;
+  }
+  .projectTitle input {
+    max-width: 100%;
+  }
+  .arrangeTools {
+    gap: 4px;
+  }
+  .arrangeTools button {
+    font-size: 11px;
+    padding: 5px 7px;
+  }
+}

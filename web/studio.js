@@ -182,6 +182,7 @@ function lock() {
   for (const id of [
     "add",
     "choose",
+    "speakerImport",
     "openProject",
     "saveProject",
     "exportMix",
@@ -252,7 +253,7 @@ async function processAudio(data, signal) {
   });
 }
 const media = (t) => ({ blob: t.blob, meta: t.meta });
-async function makeTrack(blob, meta, name, index) {
+async function makeTrack(blob, meta, name, index, signal) {
   return {
     id: crypto.randomUUID(),
     name,
@@ -261,7 +262,7 @@ async function makeTrack(blob, meta, name, index) {
     originalMeta: meta,
     blob,
     meta,
-    peaks: await peakEnvelope(blob, meta),
+    peaks: await peakEnvelope(blob, meta, signal),
     start: 0,
     gain: 0,
     pan: 0,
@@ -291,6 +292,7 @@ async function importFiles(files) {
           meta,
           f.name.replace(/\.[^.]+$/, ""),
           tracks.length + incoming.length,
+          signal,
         ),
       );
     }
@@ -320,10 +322,15 @@ async function openSession(file) {
     const p = await unpackProject(file);
     for (const t of p.tracks) {
       signal.throwIfAborted();
-      t.peaks = await peakEnvelope(t.blob, t.meta);
+      t.peaks = await peakEnvelope(t.blob, t.meta, signal);
     }
     signal.throwIfAborted();
     references.clear();
+    for (const t of p.tracks)
+      if (t.reference) {
+        references.set(t.id, t.reference);
+        delete t.reference;
+      }
     tracks = p.tracks;
     selected = tracks[0]?.id;
     $("title").value = p.title;
@@ -545,7 +552,7 @@ function channel(p, t) {
             signal,
           );
           const meta = await inspectWave(res.blob),
-            peaks = await peakEnvelope(res.blob, meta);
+            peaks = await peakEnvelope(res.blob, meta, signal);
           signal.throwIfAborted();
           Object.assign(t, {
             blob: res.blob,
@@ -757,7 +764,7 @@ function voice(p, t) {
   );
   p.append(b, textLine("OpenVoice downloads about 34 MB on first use."));
   if (!desktop) {
-    const a = node("a", "Use an RVC .pth weight in the desktop app ↗");
+    const a = node("a", "Use an RVC .pth weight in the desktop app");
     a.href = $("desktopLink").href;
     a.target = "_blank";
     a.rel = "noreferrer";
@@ -988,7 +995,7 @@ $("add").onclick = $("choose").onclick = () => $("audioFiles").click();
 $("openProject").onclick = () => $("projectFile").click();
 $("saveProject").onclick = () => {
   const title = $("title").value.trim() || "Untitled session";
-  download(packProject(title, tracks), title + ".vmap");
+  download(packProject(title, tracks, references), title + ".vmap");
   dirty = false;
   status("Portable project saved with its audio.");
 };
@@ -1034,8 +1041,61 @@ drop.ondrop = (e) => {
   if (!task) importFiles([...e.dataTransfer.files]).catch(showError);
 };
 new ResizeObserver(drawAll).observe($("timeline"));
+async function loadSpeakerTracks() {
+  if (!(await desktop.speakerCount())) return desktop.openProduction("studio");
+  await work("Loading aligned speaker tracks…", async (signal) => {
+    const incoming = [];
+    try {
+      const files = await desktop.speakerFiles();
+      if (!files.length)
+        throw Error("Open Conversation and separate a recording first.");
+      if (files.length + tracks.length > 256)
+        throw Error("A session supports up to 256 tracks.");
+      for (const row of files) {
+        signal.throwIfAborted();
+        status("Loading " + row.name + "…");
+        const response = await fetch(row.url, { signal });
+        if (!response.ok) throw Error("Could not read " + row.name + ".");
+        const file = await response.blob(),
+          meta = await inspectWave(file);
+        if (!meta) throw Error(row.name + " is not a supported WAV.");
+        const t = await makeTrack(
+          file,
+          meta,
+          row.name,
+          tracks.length + incoming.length,
+          signal,
+        );
+        t.rvc = { ...row.settings, model: row.model, mode: "rvc" };
+        t.character = row.settings.character ?? 1;
+        incoming.push(t);
+      }
+      signal.throwIfAborted();
+      tracks.push(...incoming);
+      selected = incoming[0].id;
+      mark();
+      render();
+      return incoming.length + " speaker tracks loaded at time zero.";
+    } finally {
+      await desktop.releaseSpeakerFiles();
+    }
+  });
+}
 if (desktop) {
   $("platform").textContent = "Desktop studio";
+  $("speakerImport").hidden = false;
+  $("speakerImport").onclick = () => loadSpeakerTracks().catch(showError);
+  const refreshSpeakers = () =>
+    desktop
+      .speakerCount()
+      .then((n) => {
+        $("speakerImport").textContent = n
+          ? "Load " + n + " speaker tracks"
+          : "Separate speakers";
+      })
+      .catch(() => {});
+  window.addEventListener("focus", refreshSpeakers);
+  refreshSpeakers();
   $("desktopLink").hidden = true;
   $("native").hidden = false;
   $("native").onclick = () => desktop.openProduction("home").catch(showError);

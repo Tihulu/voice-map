@@ -1,6 +1,9 @@
 const { contextBridge, ipcRenderer } = require("electron");
 const invoke = (name, ...args) => ipcRenderer.invoke("studio:" + name, ...args);
 contextBridge.exposeInMainWorld("voiceMapDesktop", {
+  speakerCount: () => invoke("speaker-count"),
+  speakerFiles: () => invoke("speaker-files"),
+  releaseSpeakerFiles: () => invoke("release-speakers"),
   listVoices: () => invoke("voices"),
   openProduction: (view) => invoke("production", view),
   beginMap: (options) => invoke("begin", options),

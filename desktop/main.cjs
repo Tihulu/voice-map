@@ -219,6 +219,64 @@ const fields = [
   "formantTone",
   "formantQuefrency",
 ];
+const speakerImports = new Map();
+async function speakerRows() {
+  const [sessionInfo, job] = await Promise.all([api("session"), api("status")]);
+  const saved = Array.isArray(sessionInfo.saved?.channels)
+    ? sessionInfo.saved.channels
+    : [];
+  const paths =
+    job.phase === "done" && ["split", "pixit"].includes(job.action)
+      ? job.result?.tracks
+      : null;
+  const rows = Array.isArray(paths)
+    ? paths.map(
+        (file) => saved.find((row) => row.path === file) || { path: file },
+      )
+    : saved;
+  return rows
+    .filter(
+      (row) =>
+        typeof row?.path === "string" &&
+        path.isAbsolute(row.path) &&
+        /\.wav$/i.test(row.path),
+    )
+    .slice(0, 256);
+}
+register("speaker-count", async () => (await speakerRows()).length);
+register("release-speakers", () => {
+  speakerImports.clear();
+});
+register("speaker-files", async () => {
+  const rows = await speakerRows();
+  const valid = await Promise.all(
+    rows.map(async (row, i) => {
+      const file = await fs.realpath(row.path);
+      if (!(await fs.stat(file)).isFile())
+        throw Error(
+          "A speaker WAV is missing. Open Conversation to select its recording.",
+        );
+      const id = randomUUID();
+      const settings = Object.fromEntries(
+        fields
+          .filter((key) => Object.hasOwn(row, key))
+          .map((key) => [key, row[key]]),
+      );
+      return {
+        id,
+        file,
+        name: "Speaker " + (i + 1),
+        settings,
+        model: row.model || "",
+      };
+    }),
+  );
+  speakerImports.clear();
+  return valid.map(({ id, file, ...info }) => {
+    speakerImports.set(id, file);
+    return { ...info, url: studio + "clips/" + id };
+  });
+});
 register("voices", async () =>
   (await api("session")).models.map(({ id, name, index }) => ({
     id,
@@ -342,6 +400,23 @@ function setupProtocol() {
   };
   protocol.handle("studio", async (req) => {
     const u = new URL(req.url);
+    if (
+      u.hostname === "local" &&
+      req.method === "GET" &&
+      u.pathname.startsWith("/clips/")
+    ) {
+      const file = speakerImports.get(u.pathname.slice(7));
+      if (!file) return new Response(null, { status: 404 });
+      try {
+        const r = await net.fetch(pathToFileURL(file).href);
+        return new Response(r.body, {
+          status: r.status,
+          headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store" },
+        });
+      } catch {
+        return new Response(null, { status: 404 });
+      }
+    }
     let rel;
     try {
       rel = decodeURIComponent(u.pathname).slice(1) || "index.html";
