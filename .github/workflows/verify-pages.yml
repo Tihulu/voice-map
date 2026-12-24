@@ -15,15 +15,26 @@ jobs:
       - name: Check that the release has reached GitHub Pages
         run: |
           for i in {1..25}; do
-            if curl -fsSL "https://tihulu.github.io/voice-map/sw.js?v=0.7.1-$i" -o "$RUNNER_TEMP/live-sw.js" && cmp -s web/sw.js "$RUNNER_TEMP/live-sw.js"; then exit 0; fi
+            if curl -fsSL "https://tihulu.github.io/voice-map/sw.js?v=0.7.2-$i" -o "$RUNNER_TEMP/live-sw.js" && cmp -s web/sw.js "$RUNNER_TEMP/live-sw.js"; then exit 0; fi
             sleep 10
           done
           exit 1
-      - name: Put speech in the last twelve seconds of a 200-minute AIFF
+      - name: Put overlapping and solo speech near the end of a 200-minute AIFF
         run: |
           curl -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.7.6/samples/jfk.wav -o /tmp/spoken.wav
+          curl -fsSL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav -o /tmp/voices.wav
           python3 - <<'PY'
-          import wave,struct
+          import wave,struct,math
+          with wave.open('/tmp/voices.wav') as w:
+              assert w.getnchannels()==1 and w.getsampwidth()==2
+              sr=w.getframerate()
+              mix=[0.]*(3*sr)
+              for a in [0.6,7.3,32.2,45.8]:
+                  w.setpos(round(a*sr))
+                  clip=memoryview(w.readframes(3*sr)).cast('h')
+                  gain=0.036/math.sqrt(sum(x*x for x in clip)/len(clip))
+                  for i,x in enumerate(clip):
+                      mix[i]+=gain*x
           with wave.open('/tmp/spoken.wav') as w:
               assert w.getnchannels()==1 and w.getsampwidth()==2
               hz=w.getframerate()
@@ -33,6 +44,11 @@ jobs:
           header=b'FORM'+struct.pack('>I',data+46)+b'AIFFCOMM'+struct.pack('>IHIH',18,1,frames,24)+bytes.fromhex('400eac44000000000000')+b'SSND'+struct.pack('>III',data+8,0,0)
           with open('/tmp/spoken.aiff','wb') as f:
               f.write(header)
+              f.seek(len(header)+12038*44100*3)
+              for i in range(3*44100):
+                  j,t=divmod(i*sr,44100)
+                  v=mix[j]+t/44100*(mix[min(j+1,len(mix)-1)]-mix[j])
+                  f.write(max(-8388608,min(8388607,round(v*8388608))).to_bytes(3,'big',signed=True))
               f.seek(len(header)+12044*44100*3)
               for i in range(len(samples)*44100//hz):
                   f.write((samples[i*hz//44100]*256).to_bytes(3,'big',signed=True))
