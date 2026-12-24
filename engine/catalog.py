@@ -10,7 +10,19 @@ import tempfile
 from urllib.parse import quote, urlencode
 from zipfile import ZipFile
 
-from common import MODELS, atomic_json, digest, fetch, key, paths, result, status
+from common import (
+    EXTERNAL,
+    MODELS,
+    atomic_json,
+    digest,
+    fetch,
+    key,
+    model_dir,
+    model_file,
+    paths,
+    result,
+    status,
+)
 
 HUB = "https://huggingface.co"
 LIMIT = 2 * 1024**3
@@ -144,6 +156,40 @@ def check_checkpoint(path):
         )
 
 
+def verify_model(ident):
+    """Rebuild the library entry from fixed, content-addressed paths on disk."""
+    if not isinstance(ident, str) or not re.fullmatch("[0-9a-f]{16}", ident):
+        raise ValueError("Invalid voice ID.")
+    folder = MODELS / ident
+    meta = model_file(folder / "model.json")
+    weight = model_file(folder / "voice.pth")
+    index = model_file(folder / "voice.index")
+    has_index = index.exists()
+    if (
+        not 0 < meta.stat().st_size <= 32768
+        or not 0 < weight.stat().st_size <= LIMIT
+        or (has_index and not 0 < index.stat().st_size <= LIMIT)
+    ):
+        raise ValueError("Invalid voice library file size.")
+    data = json.loads(meta.read_text(encoding="utf-8"))
+    if (
+        not isinstance(data, dict)
+        or data.get("id") != ident
+        or data.get("type") != "RVC"
+        or data.get("index") is not has_index
+        or not isinstance(data.get("name"), str)
+        or not data["name"].strip()
+        or len(data["name"]) > 100
+        or not isinstance(data.get("origin"), str)
+        or len(data["origin"]) > 1024
+    ):
+        raise ValueError("Invalid voice library entry.")
+    check_checkpoint(weight)
+    if key([digest(weight), digest(index) if has_index else None]) != ident:
+        raise ValueError("Voice files have changed. Import the original model again.")
+    return {k: data[k] for k in ("id", "name", "type", "index", "origin")}
+
+
 def add_model(weight, index=None, name=None, origin=None):
     if weight.suffix.lower() != ".pth" or weight.name.lower().startswith(("g_", "d_")):
         raise ValueError(
@@ -155,13 +201,14 @@ def add_model(weight, index=None, name=None, origin=None):
         index.suffix.lower() != ".index"
         or not index.is_file()
         or index.stat().st_size > LIMIT
+        or (EXTERNAL and not index.stat().st_size)
     ):
         raise ValueError("Choose a valid companion .index file.")
     check_checkpoint(weight)
     model_id = key([digest(weight), digest(index) if index else None])
     folder = MODELS / model_id
-    if not (folder / "model.json").exists():
-        MODELS.mkdir(parents=True, exist_ok=True)
+    if not model_file(folder / "model.json").exists():
+        model_dir(MODELS, create=True)
         with tempfile.TemporaryDirectory(dir=MODELS) as tmp:
             new = Path(tmp) / "item"
             new.mkdir()
@@ -178,7 +225,9 @@ def add_model(weight, index=None, name=None, origin=None):
                     "origin": origin or "Local file",
                 },
             )
-            new.rename(folder)
+            new.rename(model_dir(folder))
+    if EXTERNAL:
+        return verify_model(model_id)
     return json.loads((folder / "model.json").read_text())
 
 
@@ -207,7 +256,7 @@ def install(args):
         or (len(chosen) > 1 and PurePosixPath(chosen[1]).suffix.lower() != ".index")
     ):
         raise ValueError("Choose a weight or archive from this model revision.")
-    MODELS.mkdir(parents=True, exist_ok=True)
+    model_dir(MODELS, create=True)
     with tempfile.TemporaryDirectory(dir=MODELS) as tmp:
         base = Path(tmp)
         files = []
@@ -237,7 +286,7 @@ def install(args):
                     dest = (
                         base / "unpacked" / str(i) / PurePosixPath(item.filename).name
                     )
-                    dest.parent.mkdir(parents=True)
+                    model_dir(dest.parent, create=True)
                     with z.open(item) as src, dest.open("wb") as out:
                         shutil.copyfileobj(src, out)
                     extracted.append(dest)

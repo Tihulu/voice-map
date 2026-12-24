@@ -6,7 +6,7 @@ use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -27,6 +27,7 @@ struct Job {
 }
 struct App {
     home: PathBuf,
+    model_home: Option<ModelHome>,
     engine: PathBuf,
     job: Mutex<Job>,
     token: String,
@@ -144,9 +145,103 @@ fn picker(kind: &str) -> Res<Vec<String>> {
         .map(str::to_owned)
         .collect())
 }
-fn models(home: &Path) -> Vec<Value> {
+struct ModelHome {
+    path: PathBuf,
+    identity: String,
+}
+impl ModelHome {
+    fn identity(path: &Path) -> Res<String> {
+        let meta = fs::symlink_metadata(path)?;
+        if !path.is_absolute()
+            || path.parent().is_none()
+            || !meta.is_dir()
+            || meta.permissions().readonly()
+            || path.canonicalize()? != path
+        {
+            return Err("Choose a writable model folder without symbolic links.".into());
+        }
+        fs::read_dir(path)?;
+        for dir in ["models", "assets"] {
+            match fs::symlink_metadata(path.join(dir)) {
+                Ok(m) if m.is_dir() => (),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                _ => return Err("Invalid model storage directory.".into()),
+            }
+        }
+        Ok(format!("{}:{}", meta.dev(), meta.ino()))
+    }
+
+    fn check(&self) -> Res<()> {
+        if Self::identity(&self.path).ok().as_ref() != Some(&self.identity) {
+            return Err("Reconnect the selected model drive or choose a new folder.".into());
+        }
+        Ok(())
+    }
+}
+
+// Only expose the fixed RVC schema from a removable volume. The worker rechecks
+// the checkpoint and its content-derived ID before loading the voice.
+fn external_voice(entry: &fs::DirEntry) -> Option<Value> {
+    let id = entry.file_name().into_string().ok()?;
+    if id.len() != 16
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || !entry.file_type().ok()?.is_dir()
+    {
+        return None;
+    }
+    let folder = entry.path();
+    const LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+    let weight = fs::symlink_metadata(folder.join("voice.pth")).ok()?;
+    if !weight.is_file() || !(1..=LIMIT).contains(&weight.len()) {
+        return None;
+    }
+    let index = match fs::symlink_metadata(folder.join("voice.index")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Ok(m) if m.is_file() && (1..=LIMIT).contains(&m.len()) => true,
+        _ => return None,
+    };
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(folder.join("model.json"))
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > 32768 {
+        return None;
+    }
+    let data: Value = serde_json::from_reader(BufReader::new(file).take(32768)).ok()?;
+    let name = data["name"].as_str()?;
+    let origin = data["origin"].as_str()?;
+    if data["id"].as_str()? != id
+        || data["type"] != "RVC"
+        || data["index"].as_bool()? != index
+        || name.trim().is_empty()
+        || name.chars().count() > 100
+        || origin.chars().count() > 1024
+    {
+        return None;
+    }
+    Some(json!({"id":id,"type":"RVC","name":name,"index":index,"origin":origin}))
+}
+
+fn models(app: &App) -> Res<Vec<Value>> {
     let mut v = Vec::new();
-    if let Ok(entries) = fs::read_dir(home.join("models")) {
+    if let Some(root) = &app.model_home {
+        root.check()?;
+        match fs::read_dir(root.path.join("models")) {
+            Ok(entries) => {
+                for entry in entries {
+                    if let Some(voice) = external_voice(&entry?) {
+                        v.push(voice);
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+    } else if let Ok(entries) = fs::read_dir(app.home.join("models")) {
         for entry in entries.flatten() {
             if let Ok(bytes) = fs::read(entry.path().join("model.json")) {
                 if let Ok(data) = serde_json::from_slice(&bytes) {
@@ -156,7 +251,7 @@ fn models(home: &Path) -> Vec<Value> {
         }
     }
     v.sort_by_key(|x: &Value| x["name"].as_str().unwrap_or("").to_lowercase());
-    v
+    Ok(v)
 }
 fn job_snapshot(app: &App) -> Value {
     let j = app.job.lock().unwrap();
@@ -247,6 +342,11 @@ fn start(app: Arc<App>, mut val: Value) -> Res<Value> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
+    if let Some(root) = &app.model_home {
+        root.check()?;
+        cmd.env("VM_MODEL_HOME", &root.path)
+            .env("VM_MODEL_ID", &root.identity);
+    }
     if let Some(t) = token.filter(|x| !x.is_empty()) {
         cmd.env("HF_TOKEN", t);
     }
@@ -484,13 +584,26 @@ fn handle(app: Arc<App>, mut req: Request) {
         return;
     }
     if req.method() == &Method::Get && path == "/api/session" {
+        let voices = match models(&app) {
+            Ok(voices) => voices,
+            Err(e) => {
+                answer(
+                    req,
+                    400,
+                    "application/json",
+                    serde_json::to_vec(&json!({"error":e.to_string()})).unwrap(),
+                );
+                return;
+            }
+        };
         let saved = fs::read(app.home.join("session.json"))
             .ok()
             .and_then(|x| serde_json::from_slice::<Value>(&x).ok());
         json_resp(
             req,
             json!({"version":env!("CARGO_PKG_VERSION"),"platform":env::consts::OS,"arch":env::consts::ARCH,"home":app.home,
-            "project":app.home.join("Projects").join("VoiceMap"),"models":models(&app.home),"saved":saved}),
+            "modelHome":app.model_home.as_ref().map(|root| &root.path),
+            "project":app.home.join("Projects").join("VoiceMap"),"models":voices,"saved":saved}),
         );
         return;
     }
@@ -575,6 +688,14 @@ fn main() -> Res<()> {
         _=>return Err("voice-map [--headless | --version | --mix OUT.wav TRACK... | --collect SOURCE.wav DIR]".into())
     }
     let home = local_data();
+    let model_home = match env::var_os("VM_MODEL_HOME") {
+        Some(value) => {
+            let path = PathBuf::from(value);
+            let identity = ModelHome::identity(&path)?;
+            Some(ModelHome { path, identity })
+        }
+        None => None,
+    };
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -613,6 +734,7 @@ fn main() -> Res<()> {
     fs::set_permissions(file, fs::Permissions::from_mode(0o600))?;
     let app = Arc::new(App {
         home,
+        model_home,
         origin,
         engine: engine_path()?,
         token,

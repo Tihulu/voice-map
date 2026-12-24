@@ -5,10 +5,10 @@ import shutil
 import tarfile
 import tempfile
 from pathlib import Path
-from common import ASSETS, fetch, status
+from common import ASSETS, EXTERNAL, fetch, model_dir, model_file, status
 
 ROOT = ASSETS / "production"
-ACE = ROOT / "ace-step"
+ACE = model_dir(ROOT / "ace-step")
 SONG_PLANNER = "acestep-5Hz-lm-0.6B-Q8_0"
 SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
 VOICES = {
@@ -40,12 +40,21 @@ GGUF = {
     "acestep-v15-turbo-Q4_K_M": "55b4d8514850f3d0f82536f37e99673aaf48df802b5ae5b153eea32a2e2daa5e",
     "acestep-v15-base-Q4_K_M": "942ec6a7bc11a40809af5f337063f2af2acc63e4fcd4a92b0cb42dc2bc7c41e8",
 }
-DENOISE = ROOT / "gtcrn.onnx"
-UVR = ROOT / "uvr.onnx"
+DENOISE = model_file(ROOT / "gtcrn.onnx")
+UVR = model_file(ROOT / "uvr.onnx")
+
+
+def narrator_folder(voice):
+    folder = model_dir(ROOT / ("vits-piper-" + voice))
+    if EXTERNAL and folder.is_dir():
+        for item in folder.rglob("*"):
+            if item.is_symlink() or not (item.is_dir() or item.is_file()):
+                raise ValueError("Invalid entry in the narration model folder.")
+    return folder
 
 
 def prepare(action):
-    ROOT.mkdir(parents=True, exist_ok=True)
+    model_dir(ROOT, create=True)
     if action == "isolate":
         fetch(
             SHERPA + "source-separation-models/UVR-MDX-NET-Voc_FT.onnx",
@@ -61,7 +70,7 @@ def prepare(action):
     elif action == "narrate":
         voice, sha = VOICES[os.environ.get("VM_NARRATOR", "en")]
         folder = "vits-piper-" + voice
-        if (ROOT / folder / (voice + ".onnx")).is_file():
+        if (narrator_folder(voice) / (voice + ".onnx")).is_file():
             return
         archive = fetch(
             SHERPA + "tts-models/" + folder + ".tar.bz2",
@@ -83,9 +92,9 @@ def prepare(action):
                     raise ValueError("Invalid voice archive path.")
                 out = Path(temp) / path
                 if m.isdir():
-                    out.mkdir(parents=True, exist_ok=True)
+                    model_dir(out, create=True)
                 elif m.isfile():
-                    out.parent.mkdir(parents=True, exist_ok=True)
+                    model_dir(out.parent, create=True)
                     with arc.extractfile(m) as src, out.open("wb") as dst:
                         shutil.copyfileobj(src, dst)
             (Path(temp) / folder).rename(ROOT / folder)

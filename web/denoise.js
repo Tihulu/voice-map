@@ -191,7 +191,25 @@ function stream(ort, session) {
   };
 }
 
-export async function* speechBlocks(track, progress) {
+// GTCRN processes audio at 16 kHz. Use the same resampling kernels on the
+// unprocessed input to isolate real detail above the model band. Restore it
+// only while the model retains speech, with smooth gains across block edges.
+function upperBand(sampleRate) {
+  const attack = 1 - Math.exp(-1 / (0.008 * sampleRate));
+  const release = 1 - Math.exp(-1 / (0.035 * sampleRate));
+  let original = 0, speech = 0, mix = 0;
+  return (dry, low, wet) => {
+    for (let i=0; i<wet.length; i++) {
+      original += attack * (low[i]*low[i] - original);
+      speech += attack * (wet[i]*wet[i] - speech);
+      const keep = 0.82 * Math.min(1, speech / (0.55 * original + 1e-6));
+      mix += (keep > mix ? attack : release) * (keep - mix);
+      wet[i] += mix * (dry[i] - low[i]);
+    }
+  };
+}
+
+export async function* speechBlocks(track, progress, studio = false) {
   const { blob, meta } = track;
   const toModel = resampler(meta.rate, rate),
     toSource = resampler(rate, meta.rate);
@@ -203,7 +221,9 @@ export async function* speechBlocks(track, progress) {
   progress("Preparing the GTCRN speech model", 0);
   const bytes = await weights("GTCRN", progress, model).catch((error) => {
     throw Error(
-      `GTCRN could not load. ${error.message} Choose spectral repair to work offline.`,
+      `GTCRN could not load. ${error.message} ` +
+        (studio ? "Set Noise reduction to 0% to use Studio Voice offline." :
+          "Choose spectral repair to work offline."),
     );
   });
   const session = await ort.InferenceSession.create(bytes, {
@@ -213,6 +233,8 @@ export async function* speechBlocks(track, progress) {
   const channels = Array.from({ length: meta.channels }, () =>
     stream(ort, session),
   );
+  const details = studio && meta.rate > rate
+    ? channels.map(() => upperBand(meta.rate)) : null;
   try {
     for (let start = 0; start < count; start += block) {
       const n = Math.min(block, Math.ceil((count - start) / hop) * hop);
@@ -246,9 +268,14 @@ export async function* speechBlocks(track, progress) {
         );
         const cleaned = await channels[c].render(samples, start === 0, n);
         const output = toSource.convert(cleaned, start - hop, from, end - from);
+        const source = data[c].subarray(from - inputStart, end - inputStart);
+        if (details) {
+          const low = toSource.convert(samples, start - hop, from, end - from);
+          details[c](source, low, output);
+        }
         if (!output.every(Number.isFinite))
           throw Error("Invalid speech model output. Try spectral repair.");
-        dry.push(data[c].subarray(from - inputStart, end - inputStart));
+        dry.push(source);
         wet.push(output);
       }
       yield { dry, wet, end };

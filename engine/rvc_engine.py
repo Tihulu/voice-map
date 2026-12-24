@@ -15,6 +15,7 @@ from common import (
     APPLIO_REV,
     BINARY,
     DATA,
+    EXTERNAL,
     MODELS,
     decode,
     digest,
@@ -612,10 +613,16 @@ def render(args):
     sources = paths([r["path"] for r in rows])
     hashes = [digest(p) for p in sources]
     mapping = []
+    checked = set()
     for r in rows:
         ident = r.get("model", "")
         params = controls(r)
-        if ident and (
+        if ident and EXTERNAL and ident not in checked:
+            from catalog import verify_model
+
+            verify_model(ident)
+            checked.add(ident)
+        elif ident and not EXTERNAL and (
             not re.fullmatch("[0-9a-f]{16}", ident)
             or not (MODELS / ident / "voice.pth").is_file()
         ):

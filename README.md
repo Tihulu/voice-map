@@ -24,6 +24,23 @@ The installer verifies the download and app signature, updates `~/Applications/V
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
 
+## Studio Voice
+
+In 0.7.3, select a speech track and open **Studio Voice**. Pick **Natural**, **Bright**, **Full** or **Warm**, then use **Preview 6 s** to compare the original and processed sound at the playhead. **Studio mix** blends the two. Open **Tone and dynamics** to adjust room reduction, sibilance, leveling, warmth, clarity, compression, low cut, gate and output gain.
+
+**Enhance voice** creates a new track and mutes the original. Select a passage to work in place, or choose **Enhance all** on separated speakers to process the group together. Undo restores the previous version. For overlapping voices, separate the speakers first and listen for bleed.
+
+This is local processing for recordings. It uses GTCRN noise reduction and adaptive filters, independent of NVIDIA hardware or software. Set **Noise reduction** to zero for a model-free pass. Heavy echo, clipping and microphone distortion may remain. Start with Natural and reduce the mix if the result sounds too processed.
+
+## Save to an external drive
+
+In the mixer, open **Engine settings → Storage**. You can set either folder independently, including on an external SSD or USB drive.
+
+- **Projects and exports → Choose folder** sends future project saves and mixer exports there. Open existing projects with **Open**. Duplicate names get a suffix. The separate Production workspace retains its own **Project folder** setting.
+- **Models → Choose folder** creates or reuses **Voice Map Models** inside the selected folder. On another machine choose the same parent folder. Studio weights are checked before use. Missing weights are copied from the verified internal cache if available, or downloaded on demand. **Copy cached models** copies the mixer's verified cache without deleting it. Keep the drive connected until operations finish.
+- In the desktop app the folder also holds imported and trained RVC voices and supported production model assets. Existing internal voice libraries and production caches stay in place. Switch back with **Use internal storage** to access them. Close Production and disconnect paired sessions before changing model folders. Installed runtimes, helper-specific files and Hex Helper's own models stay in their original locations.
+- Browser folder selection requires a directory picker and permission to read and write files. Unsupported browsers keep downloads and browser storage. A paired browser uses its own folder permissions. If access lapses, reconnect the disk and grant access in Storage. The app reports an unavailable folder instead of silently saving elsewhere.
+
 ## Group conversations and background music
 
 1. Open **Speakers → Group conversation**. Leave **Number of speakers** on **Auto detect** for one to eight people. If short replies, similar voices or noise lead to an incorrect estimate, select a count. The count guides the model and does not guarantee that many audible channels. For constant overlapping speech with no solo examples, choose the actual number manually. Auto needs distinct voices to learn a profile for each person. With too few clear examples it may estimate only two people.
@@ -173,4 +190,4 @@ The release workflow launches the packaged Electron app, verifies its Rust IPC a
 
 ### Editor checks
 
-After building the site, run `python3 tests/web_studio.py target/web`, `python3 tests/tune_smoke.py target/web`, `node tests/repair_smoke.mjs target/web` and `node tests/aiff.mjs target/web` with Chromium and Node 22.7 or later. These offline checks include selection boundaries, paired undo, stereo alignment, pitch tracking, gating and dry/wet mixing. For an optional speech separation check with your own recordings, supply the two verified model files named `ConvTasNet.onnx` and `WeSpeaker.onnx` in a directory and run `node tests/duet.mjs target/web /path/to/models speaker-a.wav speaker-b.wav`. The two speech recordings should feature distinct voices.
+Run `node tests/storage.cjs`, `node tests/model_store.mjs web`, `node tests/browser-folders.mjs web`, `node tests/studio_voice.mjs web` and `python3 tests/model_home.py target/debug/voice-map` for storage and speech processing checks. After building the site, run `python3 tests/web_studio.py target/web`, `python3 tests/tune_smoke.py target/web`, `node tests/repair_smoke.mjs target/web` and `node tests/aiff.mjs target/web` with Chromium and Node 22.7 or later. These offline checks include selection boundaries, paired undo, stereo alignment, pitch tracking, gating and dry/wet mixing. For an optional speech separation check with your own recordings, supply the two verified model files named `ConvTasNet.onnx` and `WeSpeaker.onnx` in a directory and run `node tests/duet.mjs target/web /path/to/models speaker-a.wav speaker-b.wav`. The two speech recordings should feature distinct voices.

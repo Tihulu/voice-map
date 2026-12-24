@@ -55,6 +55,14 @@ tool('channel');const ruler=get('ruler'),box=ruler.getBoundingClientRect();ruler
 press('Split at playhead');await sleep(50);await interact();ok(lanes()===2,'split');get('undo').click();ok(lanes()===1,'undo');get('redo').click();ok(lanes()===2,'redo');get('undo').click();
 tool('repair');adjust('Cleaning method','change','spectral');press('Render cleaned track');await sleep(50);await interact();ok(lanes()===2,'repair');get('undo').click();ok(lanes()===1,'repair undo');
 tool('midi');press('Transcribe track');await sleep(50);await interact();press('Save MID');await until(()=>captures.length===1,'MIDI');ok((await (await fetch(captures.pop()[1])).text()).startsWith('MThd'),'MIDI header');
+tool('studioVoice');const mic=d.querySelectorAll('.micProfiles button');
+ok(mic.length===4,'studio mic profiles');mic[1].click();await sleep(25);
+ok(d.querySelector('.micProfiles button[aria-pressed=true] strong').textContent==='Bright','mic tone');
+adjust("Noise reduction","input","0");press("Preview 6 s");await sleep(50);await interact();
+ok([...d.querySelectorAll('.audition button')].slice(1).map(b=>b.textContent).join()==='Original,Studio Voice','studio comparison');
+press('Enhance voice');await sleep(50);await interact();
+ok(lanes()===2 && d.querySelector('.lane').classList.contains('muted'),'studio kept and muted original');
+get('undo').click();await sleep(30);ok(lanes()===1,'studio undo');
 tool('speakers');ok(d.querySelector('[data-mode=group]').getAttribute('aria-pressed')==='true','automatic group is default');
 const mode=async name=>{d.querySelector('[data-mode='+name+']').click();await sleep(20);};
 await mode('overlap');
@@ -81,7 +89,11 @@ try {
   press('Separate 4 voices');await sleep(40);await interact();
   ok(lanes()===5&&d.querySelectorAll('.batchNames button').length===4,'four voice review');
   ok(requested.map(r=>r.join()).join('|')==='overlap,2|overlap,3|overlap,4|overlap,4','overlap worker count');
-  get('undo').click();await sleep(20);ok(lanes()===1,'undo all four voices');
+  w.Worker=Worker;
+  tool('studioVoice');ok(control("Noise reduction").value==="0","speaker studio settings");press("Enhance all 4 voices");
+  await sleep(50);await interact();ok(lanes()===5,'whole group enhancement');
+  get('undo').click();await sleep(30);ok(lanes()===5,'undo enhancement');
+  get('undo').click();await sleep(20);ok(lanes()===1,'undo all four voices');tool('speakers');
 } finally {w.Worker=Worker;}
 await mode('speakers');ok(control('Number of speakers').value==='0','detect speaker count');
 await mode('overlap');ok(picked()==='4 voices','remember overlap choice');
@@ -95,7 +107,7 @@ d.querySelector('[data-tab=stems]').click();ok(d.querySelector('.stemlist').chil
 d.querySelector('[data-tab=voice]').click();fileInput('referenceFile',new w.File([wav],'Target reference.wav'));await interact();const character=control('Voice character');character.value=0;character.dispatchEvent(new w.Event('input'));press('Preview 6 s');await sleep(50);await interact();press('Update preview');await sleep(50);await interact();press('Render mapped track');await sleep(50);await interact();ok(d.querySelectorAll('.lane').length===2,'mapped channel missing');ok(d.querySelector('.lane').classList.contains('muted'),'original plays twice');
 d.querySelector('[data-tab=channel]').click();adjust('Start on timeline (seconds)','change',.5);adjust('Pan','input',1);get('title').value='Stereo test';
 get('exportMix').click();await sleep(50);await interact();const mix=await(await fetch(captures.pop()[1])).blob(),mm=await inspectWave(mix);ok(mm.channels===2&&mm.bits===24&&mm.frames===110250,'mix layout or alignment');const [left,right]=await readFrames(mix,mm,35000,4096);ok(left.every(x=>Math.abs(x)<1e-6)&&right.some(x=>Math.abs(x)>.02),'pan or mute ignored');
-get('saveProject').click();const [name,url]=captures.pop();ok(name==='Stereo test.vmap','project title');const project=await(await fetch(url)).blob();w.confirm=()=>true;
+get('saveProject').click();await until(()=>captures.length===1,'project export');await interact();const [name,url]=captures.pop();ok(name==='Stereo test.vmap','project title');const project=await(await fetch(url)).blob();w.confirm=()=>true;
 fileInput('projectFile',new w.File([project],name));await interact();ok(d.querySelectorAll('.lane').length===2&&get('title').value==='Stereo test','project reopen');
 d.querySelector('[data-tab=voice]').click();ok(get('panel').textContent.includes('Target reference.wav'),'reference missing after reopening');const solo=d.querySelectorAll('.ms')[3];solo.click();await until(()=>d.querySelectorAll('.ms')[3].getAttribute('aria-pressed')==='true','solo');
 const sw=new WaveWriter(44100,2),dry=(await readFrames(wav,await inspectWave(wav),0,88200))[0];
