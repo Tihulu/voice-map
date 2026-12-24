@@ -1,6 +1,7 @@
-export function recorder({ onTake, report, pause, busy }) {
-  const button = document.getElementById("record"),
-    other = document.getElementById("recordTake");
+export function recorder({ onTake, report, pause, busy,
+  button = document.getElementById("record"),
+  other = document.getElementById("recordTake"),
+}) {
   let recorder,
     stream,
     timer,
@@ -13,7 +14,7 @@ export function recorder({ onTake, report, pause, busy }) {
     button.classList.remove("recording");
     button.setAttribute("aria-label", "Record microphone");
     button.title = "Record microphone";
-    other.lastChild.textContent = "Record";
+    if (other) other.lastChild.textContent = "Record";
   }
   async function toggle() {
     if (recorder) {
@@ -64,7 +65,7 @@ export function recorder({ onTake, report, pause, busy }) {
       button.classList.add("recording");
       button.setAttribute("aria-label", "Stop recording");
       button.title = "Stop recording";
-      other.lastChild.textContent = "Stop recording";
+      if (other) other.lastChild.textContent = "Stop recording";
       const tick = () => {
         const s = Math.floor((performance.now() - start) / 1000);
         report(
@@ -84,7 +85,8 @@ export function recorder({ onTake, report, pause, busy }) {
       waiting = false;
     }
   }
-  button.onclick = other.onclick = toggle;
+  button.onclick = toggle;
+  if (other) other.onclick = toggle;
   window.addEventListener("pagehide", reset);
   return () => waiting || !!recorder;
 }
