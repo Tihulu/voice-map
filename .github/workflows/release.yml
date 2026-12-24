@@ -76,7 +76,7 @@ jobs:
           node-version: '22'
       - name: Verify the optional browser connection
         if: runner.os == 'Linux'
-        run: node tests/bridge.cjs
+        run: node tests/bridge.cjs && node tests/hex.cjs
       - name: Test the interactive studio in Chrome
         if: runner.os == 'Linux'
         env:
@@ -127,7 +127,7 @@ jobs:
             echo "Version $tag is already published; bump the version for a new immutable package."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Open long AIFF recordings in Web Studio and the desktop apps. The editor reads mono and stereo PCM in blocks, shows waveform progress and supports sample-preserving WAV conversion. Compressed AIFF-C requires conversion before import." *.deb *.dmg SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Find speakers automatically, try up to four overlapping voices, keep only speech or select multiple stems. Search timed transcripts with local Whisper or a compatible Hex Helper installation. Click a word to move the playhead. Three- and four-voice isolation is experimental." *.deb *.dmg SHA256SUMS
   verify-installers:
     needs: publish
     uses: ./.github/workflows/validate-install.yml

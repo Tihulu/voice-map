@@ -72,7 +72,12 @@ See inter-license.txt in the web vendor directory.
 Lucide 0.544.0 · https://lucide.dev · see lucide-license.txt.
 Piper phonemization and eSpeak NG · see PIPER-NOTICES.txt.
 
+Transformers.js 3.8.1 · https://github.com/huggingface/transformers.js · Apache-2.0
+The browser module imports the bundled ONNX Runtime. See the accompanying Transformers license in vendor.
+
 Models downloaded on demand
+Whisper Tiny multilingual · https://huggingface.co/Xenova/whisper-tiny · OpenAI Whisper, ONNX export by Xenova
+ConvTasNet · https://huggingface.co/iamdgarcia/ConvTasNet_Libri2Mix_sepnoisy_16k-onnx
 Reverb segmentation · https://huggingface.co/csukuangfj/sherpa-onnx-reverb-diarization-v1
 WeSpeaker · https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34
 Refer to each model card for its terms.
