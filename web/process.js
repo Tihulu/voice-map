@@ -327,6 +327,7 @@ self.onmessage = async ({ data }) => {
           count: data.count ?? data.settings?.count,
           device: data.device,
           soloRetention: data.settings?.soloRetention,
+          scan: data.settings?.scan,
         },
         progress,
         weights,

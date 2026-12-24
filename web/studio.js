@@ -669,6 +669,7 @@ function strategy(options, active, set) {
 const conversation = {
   mode: "group",
   count: 0,
+  scan: true,
   soloRetention: 0.75,
   clean: false,
 };
@@ -787,11 +788,14 @@ function speakers(p, t) {
       ),
       textLine(
         mode==="group"
-          ? "Up to four simultaneous voices · experimental. Similar voices can bleed or switch. Try a busy passage first."
+          ? "Up to four voices at once · experimental. For constant overlap, set the count yourself. Voices can bleed or switch."
           : "Groups speech by person. Overlapping voices may share a track. About 36 MB on first use.",
       ),
     );
-    if(mode==="group")p.append(tweaks("Separation settings",
+    if(mode==="group")p.append(
+      check("Scan for missed overlap", conversation.scan, (value)=>conversation.scan=value),
+      textLine("Checks every active window. For faster processing on long interviews turn this off."),
+      tweaks("Separation settings",
       slider("Keep solo speech · two voices",conversation.soloRetention,0,1,.05,v=>conversation.soloRetention=v,pct),
       textLine("First use downloads speech models. A short preview estimates only the people in that excerpt.")));
   } else if (mode === "twoVoices") {
@@ -835,7 +839,7 @@ function speakers(p, t) {
       {
         op: mode,
         track: source,
-        settings: { soloRetention: conversation.soloRetention },
+        settings: { soloRetention: conversation.soloRetention, scan: conversation.scan },
         count: conversation.count,
       },
       signal,
