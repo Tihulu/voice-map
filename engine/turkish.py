@@ -17,10 +17,23 @@ _NUMBER = re.compile(
     r"(?<![\w%/])(?<![0-9][.,:+-])([+-]?)(%[ \t]*)?"
     r"([0-9]{1,2}:[0-9]{2}|[0-9]{1,12}(?:,[0-9]{1,12})?)(%?)(?![\w%/]|[.,:+-][0-9])"
 )
-_SUFFIX = re.compile(
-    r"(?<=[a-zçğıöşüâîû])['’ʼ](?=(?:[yns]?[aeıiuü]|n?[ıiuü]n|n?[dt][ae](?:n|ki|y[ıi][mz])?"
-    r"|y?l[ae]|l[ıiuü]|[ıiuü]nc[ıiuü]|[dt][ıiuü]r)(?!\w))"
-)
+# Join only complete Turkish endings. Keep spelling (including final
+# consonants) unless the user's dictionary gives an explicit pronunciation.
+_SUFFIX = re.compile(r"(?<=[a-zçğıöşüâîû]{2})['’ʼ‘]([a-zçğıöşü]{1,14})(?!\w)")
+_ENDINGS = set((
+    "a e ı i u ü ya ye yı yi yu yü na ne nı ni nu nü sı si su sü "
+    "ın in un ün nın nin nun nün la le yla yle lı li lu lü "
+    "ıncı inci uncu üncü ncı nci ncu ncü dır dir dur dür tır tir tur tür"
+).split())
+for _roots, _tails in (
+    ("da ta nda", "yım yız sın sınız lar dır ydı ydım ydın ydık ydınız ydılar ymış ymışım ymışız ymışlar"),
+    ("de te nde", "yim yiz sin siniz ler dir ydi ydim ydin ydik ydiniz ydiler ymiş ymişim ymişiz ymişler"),
+):
+    for _root in _roots.split():
+        _ENDINGS.add(_root)
+        _ENDINGS.update(_root + tail for tail in _tails.split())
+        _ENDINGS.update(_root + tail for tail in "n ki kini kine kinin kiler kileri kilerin kilerden kilerle yken".split())
+_QUOTES = str.maketrans({"’": "'", "ʼ": "'", "‘": "'"})
 
 
 def _lower(s):
@@ -39,7 +52,7 @@ def _terms(text, dictionary):
         left, right = left.strip(), right.strip()
         if not (1 <= len(left) <= 80 and 1 <= len(right) <= 160):
             raise ValueError("Use word = reading on each line (up to 80 and 160 characters).")
-        terms[left] = right
+        terms[left.translate(_QUOTES)] = right
 
     # Whole terms, longest first. Neither side is interpreted as a pattern
     # or a substitution expression. Never reprocess a dictionary expansion.
@@ -47,12 +60,17 @@ def _terms(text, dictionary):
     for key in sorted(terms, key=len, reverse=True):
         groups.setdefault(key[0], []).append(key)
     parts, last, size = [], 0, len(text)
-    for i, char in enumerate(text):
-        if i < last or char not in groups or (i and (text[i-1].isalnum() or text[i-1] == "_")):
+    # Match the user's typed apostrophe against typographic variants without
+    # rewriting surrounding quotes or treating a suffix as another term.
+    lookup = text.translate(_QUOTES)
+    for i, char in enumerate(lookup):
+        if i < last or char not in groups or (i and (lookup[i-1].isalnum() or lookup[i-1] == "_")):
+            continue
+        if i >= 2 and lookup[i-1] == "'" and lookup[i-2].isalpha():
             continue
         for key in groups[char]:
             end = i + len(key)
-            if not text.startswith(key, i) or (end < len(text) and (text[end].isalnum() or text[end] == "_")):
+            if not lookup.startswith(key, i) or (end < len(lookup) and (lookup[end].isalnum() or lookup[end] == "_")):
                 continue
             size += len(terms[key]) - len(key)
             if size > _MAX:
@@ -106,7 +124,8 @@ def turkish_reading(text, dictionary=""):
     if not isinstance(text, str) or len(text) > 80000:
         raise ValueError("Use a script of up to 80,000 characters.")
     text = _terms(_lower(text), dictionary)
-    text = _SUFFIX.sub("", _NUMBER.sub(_number, text))
+    text = _NUMBER.sub(_number, text)
+    text = _SUFFIX.sub(lambda m: m[1] if m[1] in _ENDINGS else m[0], text)
     if len(text) > _MAX:
         raise ValueError("Split this expanded script into shorter sections.")
     return text

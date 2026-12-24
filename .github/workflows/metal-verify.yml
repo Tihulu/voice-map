@@ -1,0 +1,38 @@
+name: Verify Metal selection and local speech edits
+on:
+  push:
+    branches: [studio-0.7]
+    paths: ['.github/workflows/metal-verify.yml','engine/music_device.py','packaging/build-metal-check.sh','packaging/metal-check.m','tests/device_routing.py']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/device_routing.py
+      - name: Restore pinned engine
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: target/native-music
+          key: studio-music-macos-15-aarch64-apple-darwin-${{ hashFiles('packaging/build-music.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: bash packaging/build-music.sh metal
+      - name: Probe actual GPU features
+        run: |
+          set -eo pipefail
+          bash packaging/build-metal-check.sh
+          target/native-music/vm-metal-check
+          GGML_METAL_BF16_DISABLE=1 target/native-music/vm-metal-check | grep '^CPU'
+          cargo build --locked
+      - name: Verify the native speech edit avoids a GPU failure
+        env:
+          VM_TEST_AUDIO_EDIT: '1'
+          VM_TEST_MUSIC: '0'
+        run: |
+          set -eo pipefail
+          python3 tests/production_smoke.py target/debug/voice-map engine target/native-music/ace-synth 2>&1 | tee /tmp/edit.log
+          grep -E 'ACE-Step · (Metal|CPU)' /tmp/edit.log
+          if grep -E 'Retrying locally|cannot run the operation|GGML_ASSERT' /tmp/edit.log; then exit 1; fi

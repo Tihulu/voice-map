@@ -9,6 +9,8 @@ app="$stage/mount/Voice Map.app"
 bash packaging/build-electron.sh "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/engine" dist
 install -m 755 "$binary" "$app/Contents/MacOS/voice-map"
+bash packaging/build-metal-check.sh
+install -m 755 target/native-music/vm-metal-check "$app/Contents/Resources/engine/"
 install -m 755 target/native-music/ace-synth target/native-music/ace-lm "$app/Contents/Resources/engine/"
 install -m 644 target/native-music/music-notices.txt "$app/Contents/Resources/"
 codesign --force --sign - "$app/Contents/Resources/engine/ace-synth"

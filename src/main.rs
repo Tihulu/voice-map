@@ -332,7 +332,7 @@ fn store_log(app: &App, id: u64, text: String) {
         j.logs.push_back(line.chars().take(1000).collect());
     }
 }
-fn compute_devices() -> Value {
+fn compute_devices(engine: &Path) -> Value {
     fn command(program: &str, args: &[&str]) -> Option<String> {
         let output = Command::new(program).args(args).output().ok()?;
         let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
@@ -351,7 +351,11 @@ fn compute_devices() -> Value {
     }
     .unwrap_or_else(|| std::env::consts::ARCH.to_string());
     let gpu = if apple {
-        "Apple GPU · Metal for synthesis and RVC".to_string()
+        let route = engine.join("vm-metal-check");
+        let device = route.to_str()
+            .and_then(|path| command(path, &[]))
+            .unwrap_or_else(|| "CPU · could not verify Metal support".into());
+        format!("AI Fill and music · {device}. RVC uses its own Metal settings.")
     } else if let Some(name) = command("nvidia-smi", &["--query-gpu=name", "--format=csv,noheader"])
     {
         format!("{name} · CUDA for RVC and compatible ONNX models, Vulkan for music synthesis")
@@ -751,7 +755,7 @@ fn handle(app: Arc<App>, mut req: Request) {
         return;
     }
     if req.method() == &Method::Get && path == "/api/compute" {
-        json_resp(req, compute_devices());
+        json_resp(req, compute_devices(&app.engine));
         return;
     }
     if req.method() == &Method::Get && path == "/api/status" {
