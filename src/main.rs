@@ -668,6 +668,14 @@ fn handle(app: Arc<App>, mut req: Request) {
                     include_str!("../web/arranger.css"),
                 ).as_bytes(),
             )),
+            "/turkish.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/turkish.js"),
+            )),
+            "/narrator-tools.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/narrator-tools.js"),
+            )),
             "/arranger.js" => Some((
                 "text/javascript; charset=utf-8",
                 include_bytes!("../web/arranger.js"),

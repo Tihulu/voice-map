@@ -912,3 +912,5 @@ summary::marker {
 .dryAudition { width:100%; color:#b9c9de; display:grid; gap:5px; }
 .dryAudition:empty { display:none; }
 .dryAudition audio { width:100%; height:33px; }
+.speechPresets { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
+.previewReading { font-size:13px; overflow-wrap:anywhere; color:#e4ebf6; }

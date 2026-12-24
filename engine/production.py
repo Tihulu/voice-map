@@ -571,7 +571,7 @@ def run(action, args):
     src = sources[0] if sources else None
     inputs = {k: v for k, v in args.items() if k not in ("source", "layer", "project")}
     if action == "narrate" and args.get("language") in ("tr", "tr-fahrettin", "tr-cem"):
-        inputs["readingRevision"] = 2
+        inputs["readingRevision"] = 3
     # Random takes are intentionally separate; fixed seeds and deterministic restoration can resume.
     if action == "music" and int(args.get("seed", -1)) < 0:
         import secrets

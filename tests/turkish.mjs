@@ -64,3 +64,17 @@ const native = JSON.parse(run.stdout);
 assert.equal(native.length,cases.length);
 cases.forEach(([,expected],i)=>assert.equal(native[i],expected,"Desktop case " + i));
 console.log("PASS · Turkish reading parity, casing, numbers, times, suffixes, literal pronunciation overrides and expansion limits");
+
+const {excerpt,delivery} = await import(pathToFileURL(join(process.argv[2] || "web","narrator-tools.js")));
+const settings = { language:"tr-cem", pronunciations:"Cagil = Çağıl" };
+const input = {value:"Dr. Cagil geldi. Ege’deyiz.",selectionStart:0,selectionEnd:0};
+assert.deepEqual(excerpt(input, settings),{text:"Dr. Cagil geldi.",reading:"doktor çağıl geldi."});
+input.selectionStart = input.value.indexOf("Ege");
+input.selectionEnd = input.value.length;
+assert.deepEqual(excerpt(input, settings),{text:"Ege’deyiz.",reading:"egedeyiz."});
+assert.equal(excerpt(input,{language:"en"}).reading,"Ege’deyiz.");
+assert.throws(()=>excerpt({value:"   ",selectionStart:0,selectionEnd:0},settings));
+assert.equal(excerpt({value:"a".repeat(300),selectionStart:0,selectionEnd:300},settings).text.length,240);
+assert.equal(delivery.steady.speed,0.95);
+assert.equal(delivery.standard.rhythmVariation,0.8);
+console.log("PASS · Selected words, Turkish titles and bounded preview length");

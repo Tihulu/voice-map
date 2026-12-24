@@ -483,6 +483,13 @@ async function run() {
   await setField("p_pronunciations", "DAW = dav");
   assert.equal(await evaluate("currentRecipe().pronunciations"),"DAW = dav");
   assert(await evaluate("document.querySelector('.narratorCheck button') !== null"));
+  await evaluate("document.querySelector('[data-delivery=steady]').click()");
+  await waitFor("document.querySelector('#p_speed').value==='0.95'");
+  assert.equal(await evaluate("currentRecipe().timbreVariation"),0.5);
+  assert.equal(await evaluate("currentRecipe().rhythmVariation"),0.25);
+  await evaluate("document.querySelector('[data-delivery=standard]').click()");
+  await waitFor("document.querySelector('#p_speed').value==='1'");
+  assert.equal(await evaluate("currentRecipe().pronunciations"),"DAW = dav");
   await setField("p_language", "en");
   assert.equal(await evaluate("document.querySelector('#p_pronunciations')"),null);
   await setField("p_mode", "dialogue");

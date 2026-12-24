@@ -34,6 +34,7 @@ import { repairPresets } from "./repair.js";
 import { studioProfiles, studioDefaults } from "./studio-voice.js";
 import { connectModelStore, folders, saveToFolder } from "./storage.js";
 import { narrators } from "./narration.js";
+import { delivery, excerpt } from "./narrator-tools.js";
 decorate();
 let previewURLs = [],
   comparison;
@@ -1339,15 +1340,52 @@ function narrationPanel(p) {
   aliases.maxLength = 4000;
   aliases.rows = 2;
   aliases.value = draft.pronunciations ?? "";
-  aliases.placeholder = "DAW = dav";
+  aliases.placeholder = "Cagil = Çağıl";
   aliases.oninput = () => { draft.pronunciations = aliases.value; };
-  reading.append(legend, aliases, textLine("Use Turkish letters, including ı, ş and ğ. Optional, one word = reading per line."));
+  const presets = node("div",null,"speechPresets");
+  for (const [key,caption] of [["steady","Steady reading"],["standard","Standard reading"]]) {
+    const preset = button(caption, () => {
+      const {selectionStart,selectionEnd,scrollTop} = script;
+      Object.assign(draft,delivery[key]);
+      inspector();
+      const next = $("panel").querySelector('[aria-label="Narration script"]');
+      next.setSelectionRange(selectionStart,selectionEnd);
+      next.scrollTop = scrollTop;
+      status(caption+" · Speed and voice variations updated.");
+    },"compact");
+    preset.dataset.delivery = key;
+    presets.append(preset);
+  }
+  reading.append(legend, aliases, textLine("One spelling = reading per line. Include the suffix for exceptions like Ahmet’i = ahmedi."),presets);
   reading.hidden = !draft.language.startsWith("tr");
   const script = node("textarea");
   script.value = draft.text;
   script.placeholder = "Write or paste the script…";
   script.setAttribute("aria-label", "Narration script");
   script.oninput = () => (draft.text = script.value);
+  const audition = node("div",null,"narratorAudition");
+  let generation = 0;
+  const listen = button("Preview narrator", () => {
+    const {text,reading} = excerpt(script,draft);
+    const token = ++generation;
+    return work("Previewing narrator…", async(signal,{settings}) => {
+      const [x] = await processAudio({op:"narrate",settings},signal);
+      signal.throwIfAborted();
+      if (!audition.isConnected || token !== generation) return "Preview superseded.";
+      clearAudition();
+      const sound = node("audio");
+      sound.controls = true;
+      sound.src = URL.createObjectURL(x.blob);
+      previewURLs.push(sound.src);
+      sound.onplay = () => {
+        if (recording()) return sound.pause();
+        transport.pause();
+        comparison = sound;
+      };
+      audition.replaceChildren(textLine(narrators[settings.language]+" · "+reading),sound);
+      return "Narrator preview ready.";
+    }, {settings:{...draft,text},targets:[],name:"Narration",resources:["narrator-preview"]});
+  },"compact");
   const details = node("details");
   details.append(
     node("summary", "Performance settings"),
@@ -1365,7 +1403,7 @@ function narrationPanel(p) {
       draft.timbreVariation,
       0,
       1.4,
-      0.01,
+      0.001,
       (v) => (draft.timbreVariation = v),
       (v) => v.toFixed(2),
     ),
@@ -1387,6 +1425,9 @@ function narrationPanel(p) {
       Object.entries(narrators),
       draft.language,
       (v) => {
+        generation++;
+        clearAudition();
+        audition.replaceChildren();
         draft.language = v;
         reading.hidden = !v.startsWith("tr");
       },
@@ -1402,6 +1443,9 @@ function narrationPanel(p) {
       (v) => v.toFixed(2) + "×",
     ),
     details,
+    listen,
+    textLine("Select words in the script or preview the first sentence, up to 240 characters."),
+    audition,
     button(
       "Create narration",
       () =>
