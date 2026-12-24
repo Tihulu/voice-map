@@ -20,7 +20,7 @@ async function run(){
   const pageErrors=[];
   page.on("pageerror",e=>{pageErrors.push(e.message);console.log("Page error",e.message);});
   page.setDefaultTimeout(75000);
-  await page.goto(site+"?v=0.7.10");
+  await page.goto(site+"?v=0.7.11");
   await page.waitForFunction(()=>window.studioReady);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
   const click=name=>page.getByRole("button",{name,exact:true}).click();
@@ -218,6 +218,34 @@ async function run(){
   await page.keyboard.press("Escape");
   assert.ok(await production.locator(".daw-track-menu").isHidden());
   await production.locator("[data-mute]").first().click();
+  // Split a separate, short speech fixture. The 200-minute background
+  // channel must stay muted and must never be rendered into the input.
+  await context.setOffline(false);
+  await production.locator("[data-files]").setInputFiles("/tmp/spoken.wav");
+  await page.waitForFunction(()=>document.querySelectorAll(".daw-track").length===2);
+  const rows=production.locator(".daw-track");
+  for (const offline of [false,true]) {
+    if (offline) await context.setOffline(true);
+    await rows.nth(1).locator(".daw-name").click();
+    await production.locator('[data-track-action="stems"]').click();
+    const picker=production.locator(".daw-stems");
+    if (offline) {
+      await picker.locator('[data-stem-preset="all"]').click();
+      for (const part of ["Vocals","Other"]) await picker.getByRole("button",{name:part,exact:true}).click();
+    }
+    await picker.locator("[data-stem-run]").click();
+    await page.waitForFunction(()=>document.querySelectorAll(".daw-track").length===4 ||
+      document.querySelector(".daw-status.error"),null,{timeout:160000});
+    assert.equal(await rows.count(),4,await production.locator(".daw-status").textContent());
+    assert.equal(await rows.nth(0).locator("[data-mute]").getAttribute("aria-pressed"),"true");
+    assert.equal(await rows.nth(1).locator("[data-mute]").getAttribute("aria-pressed"),"true");
+    const names=await rows.evaluateAll(rr=>rr.slice(2).map(r=>r.querySelector(".daw-name").value.split(" · ").at(-1)));
+    assert.deepEqual(names,offline?["Drums","Bass"]:["Vocals","Instrumental"]);
+    await production.locator("[data-undo]").click();
+    assert.equal(await rows.count(),2);
+    assert.equal(await rows.nth(1).locator("[data-mute]").getAttribute("aria-pressed"),"false");
+    console.log("PASS · Published channel split and undo",offline?"offline":"online",names);
+  }
   await production.locator("[data-close]").click();
   assert.equal(await page.locator(".lane.muted").count(),0);
   console.log("PASS · Offline Music production, 200-minute editor copy, 2048x bounded waveform, isolated mute");
@@ -230,6 +258,10 @@ async function run(){
   assert.equal(await page.locator(".lane").count(),laneCount);
   console.log("PASS · Offline long-track duplication and undo");
   await context.setOffline(false);
+  await page.locator(".lane .laneSelect").first().click();
+  await page.locator('[data-channel-action="stems"]').click();
+  assert.equal(await page.locator('#panel [data-stem-mode="pair"]').getAttribute("aria-pressed"),"true");
+  assert.equal(await page.locator('#panel .stemSummary').innerText(),"2 aligned tracks");
   await page.locator('[data-tab="narrate"]').click();
   await page.getByLabel("Narration script").fill("İzmir'de bugün saat 15:30. Hoş geldiniz.");
   await page.locator("#panel select").first().selectOption("tr-cem");
