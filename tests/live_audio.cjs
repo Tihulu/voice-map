@@ -231,7 +231,7 @@ async function run(){
     const picker=production.locator(".daw-stems");
     if (offline) {
       await picker.locator('[data-stem-preset="all"]').click();
-      for (const part of ["Vocals","Other"]) await picker.getByRole("button",{name:part,exact:true}).click();
+      for (const part of ["Vocals","Other"]) await picker.locator(".stem-choices button").filter({hasText:new RegExp("^"+part+"$")}).click();
     }
     await picker.locator("[data-stem-run]").click();
     await page.waitForFunction(()=>document.querySelectorAll(".daw-track").length===4 ||
