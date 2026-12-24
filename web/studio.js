@@ -792,7 +792,7 @@ function speakers(p, t) {
       ),
     );
     if(mode==="group")p.append(tweaks("Separation settings",
-      slider("Keep solo speech",conversation.soloRetention,0,1,.05,v=>conversation.soloRetention=v,pct),
+      slider("Keep solo speech · two voices",conversation.soloRetention,0,1,.05,v=>conversation.soloRetention=v,pct),
       textLine("First use downloads speech models. A short preview estimates only the people in that excerpt.")));
   } else if (mode === "twoVoices") {
     p.append(

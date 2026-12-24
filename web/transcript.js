@@ -138,6 +138,11 @@ export function transcriptPanel(panel,track,ui) {
       ui.refreshRange();
     }
     await transport.seek(time);
+    const scroller=document.getElementById("timeline"), ruler=document.getElementById("ruler");
+    const cursor=document.getElementById("playhead").offsetLeft;
+    const visible=scroller.clientWidth-ruler.offsetLeft;
+    if(visible>0 && (cursor<scroller.scrollLeft+ruler.offsetLeft || cursor>scroller.scrollLeft+scroller.clientWidth-16))
+      scroller.scrollLeft=Math.max(0,cursor-ruler.offsetLeft-visible*.33);
     if(autoPlay && !transport.playing)await transport.play();
   };
   const fold=s=>s.toLocaleLowerCase(language==="tr"?"tr":"en");

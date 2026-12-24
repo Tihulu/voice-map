@@ -33,6 +33,7 @@ jobs:
       - name: Check media and align the words to the playhead
         run: |
           for f in web/*.js; do node --check "$f"; done
+          python3 tests/web_studio.py target/web
           node tests/aiff.mjs target/web
           curl -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.7.6/samples/jfk.wav -o /tmp/spoken.wav
           python3 tests/transcript_studio.py target/web /tmp/spoken.wav
@@ -41,4 +42,3 @@ jobs:
           node tests/group.mjs target/web
           curl -fsSL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav -o /tmp/voices.wav
           node tests/real-group.mjs target/web /tmp/voices.wav
-      - run: python3 tests/web_studio.py target/web
