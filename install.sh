@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
-version=0.7.1
-base="https://github.com/Tihulu/voice-map/releases/download/v$version"
+version=0.7.2
+releases="https://github.com/Tihulu/voice-map/releases"
 fail() { echo "$*" >&2; exit 1; }
 remove_old=0
 case "$#:${1:-}" in
@@ -10,11 +10,11 @@ case "$#:${1:-}" in
   *) fail "Usage: sh install.sh [--remove-old]" ;;
 esac
 case "$(uname -s):$(uname -m)" in
-  Linux:x86_64) kind=linux; asset="voice-map_${version}_amd64.deb";;
+  Linux:x86_64) kind=linux; prefix=voice-map_; suffix=_amd64.deb;;
   Darwin:arm64|Darwin:x86_64)
     # A Terminal running under Rosetta reports x86_64 on an Apple Silicon Mac.
     [ "$(uname -m)" = arm64 ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || fail "Voice Map requires Apple Silicon."
-    kind=mac; asset="Voice-Map-${version}-arm64.dmg";;
+    kind=mac; prefix=Voice-Map-; suffix=-arm64.dmg;;
   *) echo "Voice Map supports Debian/Ubuntu amd64 and Apple Silicon macOS." >&2; exit 1;;
 esac
 
@@ -134,10 +134,39 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-curl -fsSL --retry 2 -o "$stage/$asset" "$base/$asset"
-curl -fsSL --retry 2 -o "$stage/SHA256SUMS" "$base/SHA256SUMS"
-expected="$(awk -v file="$asset" '$2==file {print $1}' "$stage/SHA256SUMS")"
-[ -n "$expected" ] || { echo "Package checksum is missing." >&2; exit 1; }
+# main can advance while GitHub Actions is still building the next release.
+# Only a missing release manifest permits fallback. Never retry a bad checksum
+# against another version, or mix a moving download URL with a pinned digest.
+sums="$stage/SHA256SUMS"
+status=$(curl -sSL --retry 2 -o "$sums" -w '%{http_code}' "$releases/download/v$version/SHA256SUMS") ||
+  fail "Could not download checksums for Voice Map $version."
+case "$status" in
+  200) ;;
+  404)
+    curl -fsSL --retry 2 -o "$sums" "$releases/latest/download/SHA256SUMS" ||
+      fail "Could not download the latest Voice Map checksums. Try again later."
+    [ -s "$sums" ] || fail "No published Voice Map checksums found."
+    published=$(awk -v pre="$prefix" -v post="$suffix" '
+      index($2, pre) == 1 && substr($2, length($2)-length(post)+1) == post {
+        v = substr($2, length(pre)+1, length($2)-length(pre)-length(post))
+        count++
+      }
+      END { if (count != 1 || v !~ /^[0-9]+[.][0-9]+[.][0-9]+$/) exit 1; print v }
+    ' "$sums") || fail "Cannot identify a unique published Voice Map package."
+    echo "Voice Map $version is unavailable. Using published version $published." >&2
+    version=$published
+    if [ "$kind" = mac ]; then validate_destination; fi
+    ;;
+  *) fail "Could not download checksums for Voice Map $version (HTTP $status)." ;;
+esac
+asset="$prefix$version$suffix"
+[ -s "$sums" ] || fail "No Voice Map checksums found."
+expected=$(awk -v file="$asset" '
+  $2 == file { count++; hash = $1 }
+  END { if (count != 1 || length(hash) != 64 || hash !~ /^[0-9a-f]+$/) exit 1; print hash }
+' "$sums") || fail "Package checksum is missing or invalid for $asset."
+curl -fsSL --retry 2 -o "$stage/$asset" "$releases/download/v$version/$asset" ||
+  fail "Could not download $asset. Try again later."
 if [ "$kind" = linux ]; then actual="$(sha256sum "$stage/$asset" | cut -d' ' -f1)"; else actual="$(shasum -a 256 "$stage/$asset" | cut -d' ' -f1)"; fi
 [ "$expected" = "$actual" ] || { echo "Package checksum mismatch." >&2; exit 1; }
 if [ "$kind" = linux ]; then

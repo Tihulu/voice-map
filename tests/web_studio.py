@@ -55,7 +55,37 @@ tool('channel');const ruler=get('ruler'),box=ruler.getBoundingClientRect();ruler
 press('Split at playhead');await sleep(50);await interact();ok(lanes()===2,'split');get('undo').click();ok(lanes()===1,'undo');get('redo').click();ok(lanes()===2,'redo');get('undo').click();
 tool('repair');adjust('Cleaning method','change','spectral');press('Render cleaned track');await sleep(50);await interact();ok(lanes()===2,'repair');get('undo').click();ok(lanes()===1,'repair undo');
 tool('midi');press('Transcribe track');await sleep(50);await interact();press('Save MID');await until(()=>captures.length===1,'MIDI');ok((await (await fetch(captures.pop()[1])).text()).startsWith('MThd'),'MIDI header');
-tool('speakers');ok(d.querySelector('[data-mode=group]').getAttribute('aria-pressed')==='true','automatic group is default');d.querySelector('[data-mode=twoVoices]').click();await sleep(20);ok(d.querySelector('[data-mode=twoVoices]').getAttribute('aria-pressed')==='true','overlap mode');d.querySelector('[data-mode=speakers]').click();await sleep(20);ok(control('Number of speakers').value==='0','detect speaker count');
+tool('speakers');ok(d.querySelector('[data-mode=group]').getAttribute('aria-pressed')==='true','automatic group is default');
+const mode=async name=>{d.querySelector('[data-mode='+name+']').click();await sleep(20);};
+await mode('overlap');
+const picked=()=>d.querySelector('.voiceCount [aria-pressed=true]').textContent;
+ok(picked()==='2 voices','overlap default');
+// Test the UI-to-worker contract separately from the real ONNX fixture.
+const Worker=w.Worker, requested=[];
+w.Worker=class {
+  postMessage(data){
+    requested.push([data.op,data.count]);
+    const tracks=Array.from({length:data.count},()=>({blob:wav}));
+    queueMicrotask(()=>this.onmessage({data:{type:'done',tracks}}));
+  }
+  terminate(){}
+};
+try {
+  for(const n of [2,3,4]){
+    press(n+' voices');await sleep(20);
+    ok(picked()===n+' voices','overlap choice');
+    press('Preview 6 s');await sleep(40);await interact();
+    const names=[...d.querySelectorAll('.audition button')].slice(2).map(b=>b.textContent);
+    ok(names.join()===['Speaker A','Speaker B','Speaker C','Speaker D'].slice(0,n).join(),'overlap names');
+  }
+  press('Separate 4 voices');await sleep(40);await interact();
+  ok(lanes()===5&&d.querySelectorAll('.batchNames button').length===4,'four voice review');
+  ok(requested.map(r=>r.join()).join('|')==='overlap,2|overlap,3|overlap,4|overlap,4','overlap worker count');
+  get('undo').click();await sleep(20);ok(lanes()===1,'undo all four voices');
+} finally {w.Worker=Worker;}
+await mode('speakers');ok(control('Number of speakers').value==='0','detect speaker count');
+await mode('overlap');ok(picked()==='4 voices','remember overlap choice');
+await mode('group');ok(control('Number of speakers').value==='0','preserve auto count');
 tool('voice');adjust('Voice engine','change','rvc');adjust('Pitch tracker','change','pm');adjust('Fine tuning','input',23);press('Save preset');await sleep(40);press('Reset');await sleep(40);press('Recall preset');await sleep(40);ok(control('Fine tuning').value==='23'&&control('Pitch tracker').value==='pm','RVC recall');adjust('Voice engine','change','ref');
 tool('channel');
 adjust('Pitch shift','input',12);press('Apply transposition');await sleep(50);await interact();

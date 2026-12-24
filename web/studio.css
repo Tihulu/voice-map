@@ -1870,6 +1870,14 @@ dialog::backdrop {
   color: #dcd3ff;
   border-color: #655591;
 }
+#panel .voiceCount {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#panel .voiceCount button {
+  padding: 9px 2px;
+  font-size: 12px;
+}
 #panel .route {
   border-top: 1px solid var(--line);
   padding-top: 15px;

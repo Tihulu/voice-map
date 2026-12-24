@@ -10,7 +10,7 @@ const [web,fixture]=process.argv.slice(2);
 const studio=file=>import(pathToFileURL(join(web,file)));
 const {inspectWave,atRate,WaveWriter}=await studio("media.js");
 const {separateSpeakers,dot}=await studio("speakers.js");
-const {separateGroup,matchVoices}=await studio("group.js");
+const {separateGroup,separateOverlap,matchVoices}=await studio("group.js");
 const cache=new Map();
 async function weights(name,progress,[url,sha]) {
   if(!cache.has(sha)) {
@@ -61,14 +61,14 @@ function similarity(x,y) {
 }
 // The cascade is approximate. Log every source match including missed voices.
 // Do not count unassigned or duplicated lanes as evidence of good isolation.
-for (const count of [3,4]) {
+for (const count of [2,3,4]) {
   const refs=sources.slice(0,count);
   const mix=refs.reduce((a,b)=>a.map((v,i)=>v+b[i]));
   const writer=new WaveWriter(rate,1);
   writer.write([mix]);
-  const result=await separateGroup(await track(writer.finish()),{count,device:"wasm"},progress,weights);
+  const result=await separateOverlap(await track(writer.finish()),{count,device:"wasm"},progress,weights);
   const y=await read(result,mix.length);
-  assert(y.length<=count);
+  assert.equal(y.length,count,"Missing a voice on the simultaneous speech fixture");
   const scores=y.map(out=>refs.map(ref=>similarity(out,ref)));
   const order=matchVoices(scores);
   const recovered=refs.map((ref,i)=>{
@@ -79,7 +79,7 @@ for (const count of [3,4]) {
     baseline:refs.map(ref=>+similarity(mix,ref).toFixed(3)),recovered}));
   for(let i=0;i<y.length;i++) for(let j=0;j<i;j++)
     assert(similarity(y[i],y[j])<0.999,"Duplicate output channels");
-  assert(y.length>=2,"Failed to resolve overlap");
+  assert(recovered.every(score=>score>0.1),"A track did not match a distinct reference");
 }
 assert.equal(turns.length,4,"Unexpected speaker count on the public speech recording");
 assert.equal(dominant.size,4,"A reference speaker was mapped to the wrong lane");
