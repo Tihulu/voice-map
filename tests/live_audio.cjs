@@ -20,7 +20,7 @@ async function run(){
   const pageErrors=[];
   page.on("pageerror",e=>{pageErrors.push(e.message);console.log("Page error",e.message);});
   page.setDefaultTimeout(75000);
-  await page.goto(site+"?v=0.7.6");
+  await page.goto(site+"?v=0.7.6-r2");
   await page.waitForFunction(()=>window.studioReady);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
   const click=name=>page.getByRole("button",{name,exact:true}).click();
@@ -77,7 +77,8 @@ async function run(){
   assert.equal(await page.locator("#inTime").inputValue(), "12038");
   assert.equal(await page.locator("#outTime").inputValue(), "12041");
   await zoom.selectOption("1");
-  await page.waitForFunction(()=>document.getElementById("timeline").scrollLeft===0);
+  await page.waitForFunction(()=>document.getElementById("timeline").scrollLeft===0,null,{timeout:5000});
+  assert.equal((await ruler.boundingBox()).x,fit.x);
   assert.equal((await ruler.boundingBox()).width, fit.width);
   console.log("PASS · zoom to 2048x, pointer anchor near minute 200, preserved selection, Fit");
   await page.locator('[data-mode="overlap"]').click();
