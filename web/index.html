@@ -160,7 +160,7 @@
             </div>
             <label class="zoom"
               ><span data-icon="zoom-in"></span
-              ><select id="zoom" aria-label="Timeline zoom">
+              ><select id="zoom" aria-label="Timeline zoom" title="Pinch over the waveform or use Ctrl + scroll. Choose Fit to see the whole session.">
                 <option value="1">Fit</option>
                 <option value="2">2×</option>
                 <option value="4">4×</option>
@@ -236,7 +236,7 @@
             <div id="laneContent">
               <div class="rulerRow">
                 <span class="rulerLabel">Tracks</span>
-                <div id="ruler" title="Seek on the timeline"></div>
+                <div id="ruler" title="Click to seek. Pinch or Ctrl + scroll to zoom."></div>
               </div>
               <div id="lanes"></div>
               <div id="empty">
@@ -430,6 +430,10 @@
           Use M to mute and S to solo. Save a portable .vmap project to keep
           your audio, references and controls.
         </p>
+        <p>Pinch over a waveform or the ruler to zoom around the pointer.
+          On a touchscreen, spread two fingers to zoom in and bring them
+          together to zoom out. With a mouse, hold Ctrl and scroll.
+          Choose Fit to see the entire session.</p>
         <h3>Background jobs</h3>
         <p>Open Jobs above the timeline to follow work or cancel one task.
           Two independent audio jobs can run together. Work on the same track waits in order.

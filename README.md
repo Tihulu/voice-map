@@ -24,11 +24,17 @@ The installer verifies the download and app signature, updates `~/Applications/V
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
 
+## Zoom in the editor
+
+Point at a waveform or the time ruler and spread two fingers on the trackpad to zoom in. Pinch to zoom out. The time under the pointer stays in place until you reach the edge of the recording. On a touchscreen use two fingers directly on the waveform. With a mouse, hold **Ctrl** and scroll. Regular scrolling still moves through the session.
+
+Zoom runs continuously from **Fit** to **2048×**. Choose **Fit** from the zoom menu to see the whole session, or select a passage and click **Zoom into selection**. You can zoom during playback and background jobs without changing your selection.
+
 ## Work while audio is processing
 
 The mixer can run two independent audio jobs at once. For example, start **Speakers** on one recording, select another track and start **Studio Voice**. You can still listen, seek, adjust the mix, record or import audio. Long waveform scans, selection processing and mix exports run in background workers.
 
-In 0.7.5 a queued edit that encounters changed audio releases its slot safely. Other jobs keep running within the two-job limit, and only one mixer job can use the RVC engine at a time.
+A queued edit that encounters changed audio releases its slot safely. Other jobs keep running within the two-job limit, and only one mixer job can use the RVC engine at a time.
 
 - Open **Jobs** above the timeline to see progress and recent results. Use **Cancel** for an individual job. Supported processes also have **Pause** and **Resume**. A paused job keeps its processing slot.
 - Jobs remember the track, selected passage and settings you chose. Edits to the same track wait in order. If a previous operation changed the source audio, submit the next edit again on the new version. Finish or cancel the affected jobs before moving or deleting their track.

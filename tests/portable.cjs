@@ -46,6 +46,33 @@ async function run(){
  assert(api[0].models?.available&&api[0].exports?.available&&Array.isArray(api[1]));
  await page.locator("#audioFiles").setInputFiles("/tmp/spoken.wav");
  await page.waitForFunction(()=>document.querySelectorAll(".lane").length===1 && !window.studioBusy());
+ // Exercise the real Electron input path while playback is running.
+ const ruler = page.locator("#ruler");
+ const initial = await ruler.boundingBox();
+ const wave = await page.locator(".clip").first().boundingBox();
+ const x = Math.round(initial.x + .37 * initial.width);
+ const fraction = (x - initial.x) / initial.width;
+ const pageScale = () => page.evaluate(() => [innerWidth, devicePixelRatio, visualViewport.scale]);
+ const before = await pageScale();
+ await page.locator("#play").click();
+ await page.waitForFunction(() => document.getElementById("play").getAttribute("aria-label") === "Pause");
+ await page.mouse.move(x, Math.round(wave.y + wave.height / 2));
+ await page.keyboard.down("Control");
+ try {
+   await page.mouse.wheel(0, -55);
+   await page.waitForFunction(() => +document.getElementById("zoom").value > 1, null, {timeout:5000});
+   const inside = await ruler.boundingBox();
+   assert(Math.abs(inside.x + fraction * inside.width - x) <= 2, "Unanchored trackpad zoom");
+   assert.deepEqual(await pageScale(), before);
+   assert.equal(await page.locator("#play").getAttribute("aria-label"), "Pause");
+   await page.mouse.wheel(0, 85);
+   await page.waitForFunction(() => +document.getElementById("zoom").value === 1, null, {timeout:5000});
+   assert.deepEqual(await pageScale(), before);
+   assert.equal((await ruler.boundingBox()).width, initial.width);
+ } finally { await page.keyboard.up("Control"); }
+ await page.locator("#play").click();
+ await page.locator("#rewind").click();
+ console.log("PASS · Electron timeline zoom in and out during playback, anchored pointer and unchanged page scale");
  const click=async locator=>{
    await locator.click();await sleep(100);
    await page.waitForFunction(()=>!window.studioBusy(),null,{timeout:120000});

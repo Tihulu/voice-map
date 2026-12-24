@@ -1,3 +1,4 @@
+import { bindTimelineZoom } from "./timeline-zoom.js";
 import { clamp, endTime, formatTime } from "./media.js";
 const $ = (id) => document.getElementById(id);
 export function createTimeline({
@@ -9,6 +10,7 @@ export function createTimeline({
   report,
   refresh,
   apply,
+  cancelMove,
 }) {
   const timeline = $("timeline"),
     overlay = $("selection"),
@@ -18,6 +20,17 @@ export function createTimeline({
     gesture,
     ignoreClick = false,
     frame = 0;
+  const zoom = bindTimelineZoom({
+    timeline, transport, queue, duration: () => endTime(all()),
+    cancelDrag() {
+      if (gesture) {
+        transport.range = gesture.prev;
+        gesture = null;
+        drawRange();
+      }
+      cancelMove();
+    },
+  });
   const setMode = (m) => {
     mode = m;
     timeline.dataset.mode = m;
@@ -159,11 +172,15 @@ export function createTimeline({
     if (!body && !edge && !e.target.closest("#ruler")) return;
     if (body && mode === "move" && !e.shiftKey) return;
     if (e.shiftKey && body && mode === "select" && !edge) return;
-    if (body) choose(all().find((t) => t.id === body.parentElement.dataset.id));
+    const lane = body && all().find(t => t.id === body.parentElement.dataset.id);
+    // A second touch may start a pinch. Keep the current track until a
+    // single touch has become an actual tap or a range drag.
+    if (lane && e.pointerType !== "touch") choose(lane);
     const position = point(e),
       r = transport.range;
     gesture = {
       id: e.pointerId,
+      lane: e.pointerType === "touch" ? lane : null,
       x: e.clientX,
       anchor: edge && r ? r[edge === "from" ? "to" : "from"] : position,
       edge,
@@ -177,7 +194,10 @@ export function createTimeline({
   timeline.addEventListener("pointermove", (e) => {
     if (!gesture || gesture.id !== e.pointerId || locked()) return;
     if (!gesture.drag && Math.abs(e.clientX - gesture.x) < 3) return;
-    if (!gesture.drag) transport.pause();
+    if (!gesture.drag) {
+      if (gesture.lane) choose(gesture.lane);
+      transport.pause();
+    }
     gesture.drag = true;
     const start = gesture.anchor,
       end = point(e);
@@ -196,6 +216,7 @@ export function createTimeline({
       drawRange();
       return;
     }
+    if (!g.drag && g.lane) choose(g.lane);
     if (g.drag && r && r.to - r.from >= 0.02) set(r);
     else if (!g.edge) {
       const pos = point(e);
@@ -291,6 +312,7 @@ export function createTimeline({
   }
   function draw() {
     if (timeline.hidden) return;
+    zoom.flush();
     // Measure the layout in one pass before changing any canvas dimensions.
     const box = timeline.getBoundingClientRect();
     const tracks = new Map(all().map(t => [t.id, t]));
@@ -312,41 +334,10 @@ export function createTimeline({
     transport.update();
   }
   function queue() {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(draw);
+    if (frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; draw(); });
   }
   timeline.addEventListener("scroll", queue, { passive: true });
-  function zoom(factor, center) {
-    const end = endTime(all());
-    if (!end) return;
-    $("zoom").value = String(factor);
-    const usable = timeline.clientWidth - $("ruler").offsetLeft;
-    $("laneContent").style.width =
-      "calc(100% + " + Math.max(0, (factor - 1) * usable) + "px)";
-    timeline.scrollLeft = (center / end) * $("ruler").clientWidth - usable / 2;
-    queue();
-  }
-  $("zoom").onchange = () =>
-    zoom(
-      +$("zoom").value,
-      transport.range
-        ? (transport.range.from + transport.range.to) / 2
-        : transport.position,
-    );
-  $("zoomRange").onclick = () => {
-    const r = transport.range;
-    if (!r) return;
-    const ratio = (0.88 * endTime(all())) / (r.to - r.from);
-    zoom(
-      Math.max(
-        1,
-        ...Array.from($("zoom").options, (o) => +o.value).filter(
-          (x) => x <= ratio,
-        ),
-      ),
-      (r.from + r.to) / 2,
-    );
-  };
   document.addEventListener("keydown", (e) => {
     if (
       locked() ||
@@ -363,5 +354,5 @@ export function createTimeline({
     if (e.code === "KeyV") setMode("move");
     if (e.code === "KeyR") setMode("select");
   });
-  return { draw, drawRange, set, queue };
+  return { draw, drawRange, set, queue, resetZoom: zoom.reset };
 }

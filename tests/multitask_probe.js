@@ -40,6 +40,90 @@ export async function checkMultitasking({
     const saved = await (await fetch(captures.pop()[1])).blob();
     return (await unpackProject(saved)).tracks;
   };
+  // Exercise the real timeline with the first job held and its source range
+  // still selected. Compare screen positions, including the sticky track header.
+  async function checkTimelineZoom() {
+    const zoom = get("zoom"), ruler = get("ruler");
+    const frame = () => new Promise(resolve => w.requestAnimationFrame(() => w.requestAnimationFrame(resolve)));
+    const preset = async value => {
+      zoom.value = String(value);
+      zoom.dispatchEvent(new w.Event("change", { bubbles:true }));
+      await frame();
+    };
+    await preset(1);
+    const rect = () => ruler.getBoundingClientRect();
+    const fit = rect(), x = Math.round(fit.left + fit.width * .28);
+    const ratio = (x - fit.left) / fit.width;
+    const clock = get("clock").textContent;
+    const location = { bubbles:true, cancelable:true, clientX:x, clientY:Math.round(fit.top + 10) };
+    const anchored = label => {
+      const { left, width } = rect();
+      ok(Math.abs(left + ratio * width - x) <= 2, label + " moved the time under the pointer");
+      const region = get("selection").getBoundingClientRect();
+      ok(Math.abs(region.left - left - width / 8) <= 2 &&
+         Math.abs(region.width - width / 2) <= 2, label + " misaligned the selected range");
+    };
+    const wheel = (target, deltaY, ctrlKey = true) =>
+      target.dispatchEvent(new w.WheelEvent("wheel", { ...location, ctrlKey, deltaY }));
+    ok(wheel(ruler, -38, false) && wheel(get("panel"), -38), "Ordinary or outside scrolling intercepted");
+    await frame();
+    ok(+zoom.value === 1, "Unrelated scrolling changed zoom");
+    ok(!wheel(ruler, -38), "Trackpad pinch also zoomed the page");
+    await frame();
+    const factor = +zoom.value;
+    ok(factor > 1 && !Number.isInteger(factor) && rect().width > fit.width, "No continuous zoom");
+    anchored("Trackpad");
+    tool("channel");
+    await frame();
+    ok(+zoom.value === factor && Math.abs(rect().width - factor * fit.width) <= 2, "Render lost zoom");
+    anchored("Render");
+    ok(!wheel(ruler, 15), "Zoom out not handled");
+    await frame();
+    ok(+zoom.value < factor, "Inward pinch did not zoom out");
+    anchored("Zoom out");
+
+    await preset(1);
+    for (const [type, scale] of [["gesturestart", 1], ["gesturechange", 1.5], ["gestureend", 1.5]]) {
+      const e = new w.MouseEvent(type, location);
+      Object.defineProperty(e, "scale", { value:scale });
+      ruler.dispatchEvent(e);
+      await frame();
+    }
+    ok(rect().width > fit.width, "WebKit pinch did not zoom");
+    anchored("WebKit");
+
+    await preset(1);
+    const body = lane(0).querySelector(".laneBody");
+    const touch = (type, pointerId, offset) => body.dispatchEvent(new w.PointerEvent(type, {
+      ...location, pointerId, pointerType:"touch", isPrimary:pointerId === 11,
+      clientX:x + offset, clientY:body.getBoundingClientRect().top + 20,
+      buttons:type === "pointerup" ? 0 : 1,
+    }));
+    // Synthetic pointers have no OS capture. Dispatch all events on the same lane.
+    const capture = w.Element.prototype.setPointerCapture;
+    try {
+      w.Element.prototype.setPointerCapture = () => {};
+      touch("pointerdown", 11, -25); touch("pointerdown", 12, 25);
+      touch("pointermove", 11, -50); touch("pointermove", 12, 50);
+      await frame();
+      touch("pointerup", 12, 50); touch("pointerup", 11, -50);
+      await frame();
+    } finally { w.Element.prototype.setPointerCapture = capture; }
+    ok(rect().width > fit.width, "Touch pinch did not zoom");
+    anchored("Touch");
+    await preset(2048);
+    wheel(ruler, -100);
+    await frame();
+    ok(+zoom.value === 2048, "Maximum zoom exceeded");
+    await preset(1);
+    wheel(ruler, 100);
+    await frame();
+    ok(+zoom.value === 1 && rect().width === fit.width && !get("timeline").scrollLeft, "Fit failed");
+    ok(get("clock").textContent === clock && +get("inTime").value === .25 && +get("outTime").value === 1.25,
+      "Pinch changed the playhead or selection");
+    ok(state(0, "running") && lane(0).classList.contains("selected"), "Pinch interrupted the job");
+    tool("studioVoice");
+  }
   const workers = [], Worker = w.Worker;
   w.Worker = class {
     postMessage(data) {
@@ -70,6 +154,7 @@ export async function checkMultitasking({
     press("Apply to selection");
     await until(() => workers.length === 1 && state(0, "running"), "first job");
     ok(workers[0].request.track.meta.frames === rate, "Selected input length");
+    await checkTimelineZoom();
     get("clearRange").click();
     await choose(1);
     press("Enhance voice");
