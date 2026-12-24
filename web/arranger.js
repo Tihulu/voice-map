@@ -99,12 +99,13 @@ export function createArranger(root, options) {
   }
   // The timeline uses a bar-aligned right margin. Playback and WAV export
   // always stop at the last actual frame, never at the end of the grid.
-  function render() {
+  function render(keepPlayback = false) {
     trackMenu.close();
     cancelDrag();
     fill?.stop();
-    if (transport.playing) transport.pause();
+    if (transport.playing && !keepPlayback) transport.pause();
     plan = flatten(tracks);
+    if (keepPlayback) transport.syncTracks();
     length = endTime(plan);
     const bar = meter*beat();
     extent = Math.max(4, Math.ceil(length/bar + .25))*bar;
@@ -207,7 +208,7 @@ export function createArranger(root, options) {
       t.solo = false;
       tracks.splice(index+1,0,...next);
       selected = next[0].clips[0].id;
-      render();
+      render(true);
       reveal(next[0]);
       return "Added "+layers.map(x=>x.name).join(", ")+" · Original muted · Undo to restore";
     });
@@ -521,13 +522,13 @@ export function createArranger(root, options) {
     }
   }
   get("cancel").onclick = () => job?.controller.abort();
-  function add(newTracks) {
+  function add(newTracks, keepPlayback = false) {
     if (!newTracks.length) throw Error("No tracks to import.");
     if (plan.length+newTracks.length > limit) throw Error("A project supports up to 256 regions.");
     mark();
     tracks.push(...newTracks);
-    selected = newTracks[0].clips[0].id;
-    render();
+    if (!fill.isOpen()) selected = newTracks[0].clips[0].id;
+    render(keepPlayback);
     return newTracks.length+" added  ·  "+hint;
   }
   // Renders may complete while an import, separation, recording or another
@@ -572,7 +573,7 @@ export function createArranger(root, options) {
         });
         if (!next.length) return "Music already in the arrangement.";
         if (tracks.length+next.length>limit) throw Error("A project supports up to 256 tracks.");
-        add(next);
+        add(next, true);
         added = next.length;
         reveal(next[0]);
         return added===1 ? "Added "+next[0].name : "Added "+added+" tracks · Alternative takes muted";
