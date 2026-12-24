@@ -305,23 +305,9 @@ def mix_stereo(src, voice, out, gain):
 
 
 def native_music(command, tmp):
-    with subprocess.Popen(
-        command, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-    ) as proc:
-        backend = None
-        for line in proc.stdout:
-            print(line.rstrip(), flush=True)
-            found = re.search(r"backend:\s*(\S+)", line, re.I)
-            if line.startswith("[Load]") and found:
-                backend = found[1].upper()
-        code = proc.wait()
-    if code and backend != "CPU":
-        status(
-            "The automatic music backend stopped. Retrying locally on CPU with the same seed."
-        )
-        subprocess.run([*command, "--device", "CPU"], check=True, cwd=tmp)
-    elif code:
-        raise RuntimeError(f"The CPU music engine stopped with exit code {code}.")
+    from music_device import run_native
+
+    run_native(command, tmp, status)
 
 
 def extension_reference(original, tmp, args):
@@ -585,7 +571,7 @@ def run(action, args):
     src = sources[0] if sources else None
     inputs = {k: v for k, v in args.items() if k not in ("source", "layer", "project")}
     if action == "narrate" and args.get("language") in ("tr", "tr-fahrettin", "tr-cem"):
-        inputs["readingRevision"] = 2
+        inputs["readingRevision"] = 3
     # Random takes are intentionally separate; fixed seeds and deterministic restoration can resume.
     if action == "music" and int(args.get("seed", -1)) < 0:
         import secrets

@@ -41,19 +41,29 @@ with tarfile.open(piper, "r:gz") as pkg:
             data += b"\nexport default createPiperPhonemize;\n"
         (vendor / name).write_bytes(data)
     instructions = pkg.extractfile("package/README.md").read().decode()
-mit = asset(
+
+
+def notice(name, digest):
+    # Ship the exact, digest-checked license texts even during upstream outages.
+    path = Path(__file__).parent / "notices" / name
+    if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"Checksum failed for {name}")
+    return path
+
+
+mit = notice(
     "piper-phonemize-license.txt",
-    "https://raw.githubusercontent.com/wide-video/piper-phonemize/master/LICENSE.md",
     "13746d509d74e55ea2265fbef204bb7cdbf84a8315b0207e988326cb54387028",
 )
-gpl = asset(
+gpl = notice(
     "espeak-ng-license.txt",
-    "https://raw.githubusercontent.com/espeak-ng/espeak-ng/1.52.0/COPYING",
     "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
 )
 (vendor / "PIPER-NOTICES.txt").write_text(
     """Piper voice files and model cards
 https://huggingface.co/diffusionstudio/piper-voices/tree/840e38a7e26d813bd6221b78cfbaefa3585b3f71
+
+Cem · https://huggingface.co/dcx514ai/piper-tr-turkish-tts-high/tree/3e5aedb158846c9fd8f1f0f11d160b800e90328f
 
 @diffusionstudio/piper-wasm 1.0.0 · Konstantin Paulus · MIT
 https://www.npmjs.com/package/@diffusionstudio/piper-wasm/v/1.0.0

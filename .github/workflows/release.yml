@@ -31,6 +31,7 @@ jobs:
       - run: rustup toolchain install 1.91.1 --profile minimal --target ${{ matrix.target }}
       - run: cargo +1.91.1 test --locked
       - run: cargo +1.91.1 build --locked --release --target ${{ matrix.target }}
+      - run: python3 tests/device_routing.py
       - name: Validate the native model directory and offline worker
         run: python3 tests/model_home.py "target/${{ matrix.target }}/release/voice-map"
       - name: Restore the platform-specific native music helper
@@ -65,6 +66,9 @@ jobs:
           folder="$(mktemp -d)"
           hdiutil attach -nobrowse -mountpoint "$folder" dist/*.dmg
           codesign --verify --deep --strict "$folder/Voice Map.app"
+          helper="$folder/Voice Map.app/Contents/Resources/engine/vm-metal-check"
+          "$helper" | grep -E '^(Metal|CPU) · '
+          GGML_METAL_BF16_DISABLE=1 "$helper" | grep '^CPU'
           python3 tests/native_smoke.py "$folder/Voice Map.app/Contents/MacOS/voice-map"
           "$folder/Voice Map.app/Contents/MacOS/Electron" --studio-smoke-test
           ditto "$folder/Voice Map.app" "$RUNNER_TEMP/Voice Map.app"
@@ -142,7 +146,7 @@ jobs:
             echo "Version $tag is already published; bump the version for a new immutable package."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Open the menu next to a channel to reorder, rename, duplicate, remove or export that track as an aligned WAV. Try Turkish · Cem and add your own pronunciation entries. Preview the original narrator before converting the voice. Includes AI Fill in Production Studio, two-finger timeline zoom, concurrent editing and external storage." *.deb *.dmg SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Select words in a script and preview their pronunciation. Turkish speakers now have a Steady reading preset and support longer name suffixes, alternative apostrophes and per-speaker dictionaries. On Mac, AI Fill checks Metal capability before loading the model and starts directly on CPU when necessary. Includes channel menus, aligned WAV export and anchored pinch zoom." *.deb *.dmg SHA256SUMS
   verify-installers:
     needs: publish
     uses: ./.github/workflows/validate-install.yml

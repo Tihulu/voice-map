@@ -160,6 +160,24 @@ const deliveryParameters = [
   ["Rhythm variation", "rhythmVariation", 0.8, [0, 1.4, 0.01]],
 ];
 const dryTakes = new Map();
+function speechPresets(controls) {
+  const group = el("div", null, "speechPresets");
+  for (const [key,label] of [["steady","Steady reading"],["standard","Standard reading"]]) {
+    const choice = btn(label, async () => {
+      const {delivery} = await import("/narrator-tools.js");
+      if (!group.isConnected) return;
+      for (const [field,value] of Object.entries(delivery[key])) {
+        const input = controls(field);
+        input.value = value;
+        input.dispatchEvent(new Event("input", {bubbles:true}));
+      }
+      note(label + " · Speed and voice variations updated.");
+    }, "compact");
+    choice.dataset.delivery = key;
+    group.append(choice);
+  }
+  return group;
+}
 function narratorCheck(d) {
   const fieldset = el("section", null, "narratorCheck");
   const host = el("div", null, "dryAudition");
@@ -169,25 +187,28 @@ function narratorCheck(d) {
     host.replaceChildren();
     const last = dryTakes.get(language);
     if (last) {
-      host.append(el("small", label + " · Last preview without conversion"), audio(last));
+      host.append(el("small",label + " · Last preview without conversion"),
+        el("span",last.reading,"previewReading"), audio(last.path));
     }
   };
   const button = btn("Preview narrator", async () => {
     const args = currentRecipe();
-    if (!args.text) throw Error("Enter a line to preview first.");
-    // Bound a preview to the opening sentence, cutting long text between words.
-    const first = args.text.split(/(?<=[.!?…])\s+|[\r\n]+/u, 1)[0].trim();
-    const excerpt = Array.from(first).slice(0, 240).join("");
-    args.text = excerpt === first ? first : excerpt.replace(/\s+\S*$/u,"");
+    const input = $("p_text");
+    const selection = {value:input.value, selectionStart:input.selectionStart, selectionEnd:input.selectionEnd};
     delete args.target;
     button.disabled = true;
     try {
+      const {excerpt} = await import("/narrator-tools.js");
+      if (!host.isConnected) return;
+      const {text,reading} = excerpt(selection,args);
+      args.text = text;
+      host.querySelector("audio")?.pause();
       const result = await new Promise((resolve,reject) => {
         launch("recipe", args, {resolve, reject, name:"Narrator preview · " + label,
           ready:"Narrator preview ready in Script narration."});
       });
       if (!result.files?.[0]) throw Error("Narrator preview unavailable.");
-      dryTakes.set(language, result.files[0]);
+      dryTakes.set(language, {path:result.files[0],reading});
       // Another setting may have re-rendered the form while queued.
       const current = document.querySelector(".dryAudition");
       if (current?.dataset.voice === language) current.refresh();
@@ -195,7 +216,7 @@ function narratorCheck(d) {
   }, "compact");
   host.dataset.voice = language;
   host.refresh = draw;
-  fieldset.append(button, el("span","First sentence · Saves a short WAV before output voice conversion.", "hint"), host);
+  fieldset.append(button, el("span","Select words in the script or preview the first sentence. Saves up to 240 characters before conversion.", "hint"), host);
   draw();
   return fieldset;
 }
@@ -288,10 +309,16 @@ function dialogueCast(d) {
         ]),
       );
       if (role.language?.startsWith("tr")) {
-        performance.append(edit("Turkish pronunciation", "pronunciations", "text", ""));
-        const entry = performance.lastChild.querySelector("input");
-        entry.placeholder = "DAW = dav";
-        entry.maxLength = 240;
+        performance.append(speechPresets(key => performance.querySelector('[data-role-setting="'+key+'"]')));
+        const label = el("label","Turkish pronunciation");
+        const entry = el("textarea");
+        entry.id = label.htmlFor = "cast-" + ++voiceInputId;
+        entry.rows = 2;
+        entry.placeholder = "Cagil = Çağıl";
+        entry.maxLength = 4000;
+        entry.value = role.pronunciations || "";
+        entry.oninput = () => { role.pronunciations = entry.value; saveSoon(); };
+        performance.append(label,entry);
       }
       if (role.target) {
         performance.open = true;
@@ -482,7 +509,8 @@ function drawProduction() {
         ),
         ...(d.language?.startsWith("tr") ? [
           field("Turkish pronunciation", "pronunciations", "textarea", "", null,
-            "Keep Turkish letters like ı, ğ and ş. To change a name or abbreviation, add one spelling = reading per line. Example: DAW = dav"),
+            "Use one spelling = reading per line. You can also specify a name with its suffix, such as Ahmet’i = ahmedi."),
+          speechPresets(key => $("p_" + key)),
         ] : []),
         narratorCheck(d),
         advanced(
@@ -498,7 +526,7 @@ function drawProduction() {
         const input = fields.find(f => f.querySelector("#p_pronunciations")).querySelector("textarea");
         input.maxLength = 4000;
         input.rows = 2;
-        input.placeholder = "DAW = dav";
+        input.placeholder = "Cagil = Çağıl";
       }
       if (d.target) fields.push(voiceTuner(d, d.target));
     }

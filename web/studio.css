@@ -2176,3 +2176,8 @@ dialog::backdrop {
 .jobReceipt { display:grid; font-size:11px; gap:3px; padding:8px 12px; overflow-wrap:anywhere; }
 .jobReceipt.failed span { color:#ffb1b8; }
 #jobEmpty { padding:8px 12px; }
+#narratorReadings { min-height:58px; }
+.speechPresets { display:flex; flex-wrap:wrap; gap:5px; }
+#panel .speechPresets button { width:auto; flex:1 1 98px; margin:0; padding:6px; font-size:12px; }
+.narratorAudition .hint { overflow-wrap:anywhere; }
+.narratorAudition audio { width:100%; height:36px; margin:0 0 10px; }

@@ -9,6 +9,13 @@ const cases = [
   ["I İ ı i I\u0307 i\u0307 ÇĞÖŞÜ", "ı i ı i i i çğöşü"],
   ["IĞDIR'DAN İZMİR’E, Ankara'da, Türkiye’nin.", "ığdırdan izmire, ankarada, türkiyenin."],
   ["İstanbul’dayım. Ayşe'yle İstanbul'dan.", "istanbuldayım. ayşeyle istanbuldan."],
+  ["Ege'nin, Ege’ye, EGEʼDEYİZ. Çağıl'ın, İzmir'den.", "egenin, egeye, egedeyiz. çağılın, izmirden."],
+  ["Iğdır'daki İstanbul'daydı, Ankara'ya gitti.", "ığdırdaki istanbuldaydı, ankaraya gitti."],
+  ["Kars'tayken, İzmir'deydik. Ege'dekilerin, Van Gölü'ndeki.", "karstayken, izmirdeydik. egedekilerin, van gölündeki."],
+  ["İzmit’teydiniz, Bursa’daymışım. Ela'nın, Ali'yi, Ece'yle.", "izmitteydiniz, bursadaymışım. elanın, aliyi, eceyle."],
+  ["Cagil'ın Cagilʼdan Cagil’da. Ege'ye, Ege'nin.", "çağılın çağıldan çağılda. e ge ye, e genin.", "Cagil = Çağıl\nEge = e ge\nEge'ye = e ge ye\nda = da a"],
+  ["Ahmet’i, Ahmet'ten, Zeynep'in, Berk'e.", "ahmedi, ahmetten, zeynepin, berke.", "Ahmet'i = ahmedi"],
+  ["I'm, we'll, don't, you’re, it’s, d'un, l'a, O’Neill. Ege'deyizx.", "ı'm, we'll, don't, you’re, it’s, d'un, l'a, o’neill. ege'deyizx."],
   ["C\u0327ag\u0306ıl S\u0327EN", "çağıl şen"],
   ["Istanbul, cagil. O'Connor. Rock'n'roll.", "ıstanbul, cagil. o'connor. rock'n'roll."],
   ["Prof. Dr. Işık ve Doç. Elif.", "profesör doktor ışık ve doçent elif."],
@@ -57,3 +64,17 @@ const native = JSON.parse(run.stdout);
 assert.equal(native.length,cases.length);
 cases.forEach(([,expected],i)=>assert.equal(native[i],expected,"Desktop case " + i));
 console.log("PASS · Turkish reading parity, casing, numbers, times, suffixes, literal pronunciation overrides and expansion limits");
+
+const {excerpt,delivery} = await import(pathToFileURL(join(process.argv[2] || "web","narrator-tools.js")));
+const settings = { language:"tr-cem", pronunciations:"Cagil = Çağıl" };
+const input = {value:"Dr. Cagil geldi. Ege’deyiz.",selectionStart:0,selectionEnd:0};
+assert.deepEqual(excerpt(input, settings),{text:"Dr. Cagil geldi.",reading:"doktor çağıl geldi."});
+input.selectionStart = input.value.indexOf("Ege");
+input.selectionEnd = input.value.length;
+assert.deepEqual(excerpt(input, settings),{text:"Ege’deyiz.",reading:"egedeyiz."});
+assert.equal(excerpt(input,{language:"en"}).reading,"Ege’deyiz.");
+assert.throws(()=>excerpt({value:"   ",selectionStart:0,selectionEnd:0},settings));
+assert.equal(excerpt({value:"a".repeat(300),selectionStart:0,selectionEnd:300},settings).text.length,240);
+assert.equal(delivery.steady.speed,0.95);
+assert.equal(delivery.standard.rhythmVariation,0.8);
+console.log("PASS · Selected words, Turkish titles and bounded preview length");
