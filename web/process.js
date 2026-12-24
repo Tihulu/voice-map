@@ -73,68 +73,18 @@ async function network(name, ort, gpu) {
     enableMemPattern: false,
   });
 }
-async function split(track, ort, gpu) {
-  const dsp = await wasmDsp(),
-    names = ["Vocals", "Drums", "Bass", "Other"],
-    nets = [];
-  const L = 512 * 1024,
-    N = L + 3072,
-    S = 512 * 4098,
-    margin = 32 * 1024,
-    stride = L - 2 * margin,
-    total = Math.round((track.meta.frames * 44100) / track.meta.rate);
-  const writers = names.map(() => new WaveWriter(44100, 2));
-  try {
-    for (const n of names) nets.push(await network(n, ort, gpu));
-    const spectra = [dsp.alloc(S), dsp.alloc(S)],
-      ip = dsp.alloc(N),
-      op = dsp.alloc(N),
-      bp = dsp.alloc(L);
-    for (let pos = 0; pos < total; pos += stride) {
-      const count = Math.min(stride, total - pos),
-        input = await padded(track, pos - margin, N, 44100);
-      const mag = new Float32Array(2 * L);
-      for (let c = 0; c < 2; c++) {
-        dsp.array(ip, N).set(input[c] || input[0]);
-        dsp.d.analyse(ip, 512, spectra[c], bp);
-        mag.set(dsp.array(bp, L), c * L);
-      }
-      const tensor = new ort.Tensor("float32", mag, [2, 1, 512, 1024]);
-      const predictions = [];
-      for (let i = 0; i < 4; i++) {
-        progress(
-          `${gpu ? "WebGPU / WASM" : "WASM"} · separating ${names[i].toLowerCase()}`,
-          (pos + (count * i) / 4) / total,
-        );
-        const result = await nets[i].run({ x: tensor });
-        predictions.push(result.y);
-      }
-      const denom = new Float32Array(2 * L).fill(1e-10);
-      for (const t of predictions) {
-        const a = t.data;
-        for (let i = 0; i < a.length; i++) denom[i] += a[i] * a[i];
-      }
-      for (let k = 0; k < 4; k++) {
-        const a = predictions[k].data,
-          planes = [];
-        for (let c = 0; c < 2; c++) {
-          const mask = dsp.array(bp, L);
-          for (let i = 0; i < L; i++) {
-            const j = c * L + i;
-            mask[i] = (a[j] * a[j] + 2.5e-11) / denom[j];
-          }
-          dsp.d.reconstruct(spectra[c], bp, 512, op);
-          planes.push(dsp.array(op, N).slice(margin, margin + count));
-        }
-        writers[k].write(planes);
-        predictions[k].dispose();
-      }
-      tensor.dispose();
-    }
-    return names.map((name, i) => ({ name, blob: writers[i].finish() }));
-  } finally {
-    for (const n of nets) await n.release();
-  }
+async function split(track, settings, gpu) {
+  const { separateStems } = await import("./stems.js");
+  const ort = await runtime(gpu);
+  return separateStems(track, settings, {
+    network: (name) => network(name, ort, gpu),
+    Tensor: ort.Tensor,
+    wasmDsp,
+    padded,
+    progress,
+    checkpoint,
+    backend: gpu ? "WebGPU / WASM" : "WASM",
+  });
 }
 async function changeVoice(track, ref, amount, gpu) {
   const sr = 22050,
@@ -355,7 +305,7 @@ self.onmessage = async ({ data }) => {
       } catch {}
       const render = async (useGpu) =>
         data.op === "split"
-          ? split(data.track, await runtime(useGpu), useGpu)
+          ? split(data.track, data.settings, useGpu)
           : changeVoice(
               data.track,
               data.reference,
@@ -369,6 +319,19 @@ self.onmessage = async ({ data }) => {
         progress("Switching to the WASM CPU backend");
         tracks = await render(false);
       }
+    } else if (data.op === "group") {
+      const { separateGroup } = await import("./group.js");
+      tracks = await separateGroup(
+        data.track,
+        {
+          count: data.count ?? data.settings?.count,
+          device: data.device,
+          soloRetention: data.settings?.soloRetention,
+        },
+        progress,
+        weights,
+        checkpoint,
+      );
     } else if (data.op === "twoVoices") {
       const { separateDuet } = await import("./duet.js");
       tracks = await separateDuet(
@@ -394,6 +357,7 @@ self.onmessage = async ({ data }) => {
         data.count,
         progress,
         weights,
+        checkpoint,
       );
     else if (data.op === "narrate") {
       const { narrate } = await import("./narration.js");

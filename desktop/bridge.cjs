@@ -3,6 +3,7 @@ const http = require("node:http");
 const { randomBytes } = require("node:crypto");
 const { createReadStream } = require("node:fs");
 const { pipeline } = require("node:stream/promises");
+const { maxBytes } = require("./hex.cjs");
 const pages = "https://tihulu.github.io";
 const secret = () => randomBytes(24).toString("base64url");
 const allowed = new Set([
@@ -29,7 +30,7 @@ async function payload(req, limit) {
   }
   return Buffer.concat(buffers);
 }
-function bridge({ handlers, views, backend, imports, progress, activeRender }) {
+function bridge({ handlers, views, backend, imports, progress, activeRender, hex }) {
   let server, pair, client, launch, browserRender, timer;
   // A tab may close while uploading or reading a result. Only expire work
   // owned by that tab, never an independent render started in Electron.
@@ -50,8 +51,17 @@ function bridge({ handlers, views, backend, imports, progress, activeRender }) {
     timer.unref();
   }
   const connected = () => client && client.expiry > Date.now();
+  // A paired tab can only cancel its own upload or subprocess.
+  async function cancelHex(session) {
+    const owner = session?.speech;
+    if (!owner) return false;
+    session.speech = null;
+    await hex.cancel(owner);
+    return true;
+  }
   function stop() {
     clearTimeout(timer);
+    void cancelHex(client);
     pair = client = launch = browserRender = null;
     if (server) {
       server.close();
@@ -128,8 +138,35 @@ function bridge({ handlers, views, backend, imports, progress, activeRender }) {
     const [, op, id] = req.url.split("/");
     if (op === "disconnect") {
       if (browserRender) await abandon(browserRender);
+      await cancelHex(client);
       client = launch = null;
       return reply(true);
+    }
+    if (hex && req.url === "/hex-status") return reply(await hex.status());
+    if (hex && req.url === "/hex-cancel") return reply(await cancelHex(client));
+    if (hex && op === "hex-transcribe") {
+      if (!id || req.url !== "/hex-transcribe/" + id)
+        return fail(400, "Invalid transcription request.");
+      if (client.speech) return fail(409, "A transcription is in progress.");
+      const session = client;
+      const owner = (session.speech = Symbol("Browser transcription"));
+      res.once("close", () => {
+        if (!res.writableFinished && session.speech === owner)
+          void cancelHex(session);
+      });
+      try {
+        const bytes = await payload(req, maxBytes);
+        if (
+          client !== session ||
+          session.speech !== owner ||
+          !connected() ||
+          res.destroyed
+        )
+          return fail(409, "Transcription cancelled.");
+        return reply(await hex.transcribe(owner, bytes, id));
+      } finally {
+        if (session.speech === owner) session.speech = null;
+      }
     }
     if (op === "speaker") {
       const file = imports.get(id);

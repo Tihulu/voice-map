@@ -9,24 +9,41 @@ The Electron desktop app includes a Rust engine for long recordings, production 
 Run this line on Debian, Ubuntu, Pop!_OS or Apple Silicon macOS.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.6.1/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.7.0/install.sh | sh
 ```
 
 **Update on Apple Silicon and remove older copies.** Save your work and quit Voice Map with Command-Q. Run this command in Terminal.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.6.1/install.sh | sh -s -- --remove-old
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.7.0/install.sh | sh -s -- --remove-old
 ```
 
 The installer verifies the download and app signature, updates `~/Applications/Voice Map.app` and opens it. It then moves older Voice Map copies from `/Applications` and `~/Applications` to the Trash. It checks the bundle ID and version, skips links, preserves newer builds and leaves your projects, models and preferences in place. If macOS prevents moving a shared copy, the installer prints its path.
 
-[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.6.1) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.6.1/voice-map_0.6.1_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.6.1/Voice-Map-0.6.1-arm64.dmg)
+[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.7.0) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.7.0/voice-map_0.7.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.7.0/Voice-Map-0.7.0-arm64.dmg)
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
 
+## Group conversations and background music
+
+1. Open **Speakers → Group conversation**. Leave **Number of speakers** on **Auto detect** for one to eight people. If short replies, similar voices or noise lead to an incorrect estimate, select a count. The count guides the model and does not guarantee that many audible channels.
+2. Select a difficult passage to audition it. Group mode finds turns and uses a two-source neural separator recursively on overlap, then matches identities with voice embeddings and neighboring windows. It can output up to four voices at once. Three- and four-way separation is **experimental**. Leakage and swaps are common. In a fully overlapping test mix, some separated voices matched the isolated references less closely than the original mix did. Review each track before editing, publishing or training.
+3. For two people sharing a mic use **Two voices**. For long interviews without overlap use **Speaker turns**. **Stereo mics** copies isolated left and right microphones. Press Esc to clear a selection before rendering the whole recording.
+4. To keep speech and reduce the backing track in one operation choose **Audio repair → Remove background music**. On a selection only that passage changes. A full-track render adds a voice track and mutes the original. Singing in the background may remain.
+
+## Transcript and Hex Helper
+
+Choose a track, then open **Transcript**, choose the spoken language and click **Transcribe track**. Drag on the waveform to transcribe a selection. The text is linked to the clip. Click any word or timestamp to seek, use **Find words** to search and turn off **Play when I click a word** to move the playhead silently while paused. **Follow** highlights the current word and advances through the pages. A portable project stores the transcript with the audio. Export plain text, clip-relative JSON or session-aligned SRT.
+
+**Automatic** prefers a compatible [Hex Helper](https://github.com/Tihulu/Hex-Helper) installation when using Electron or a paired browser. Voice Map reuses its local whisper.cpp executable and installed multilingual model. It does not read the Hex Helper history database or use remote transcription accounts. If no compatible runtime is found, the editor can run multilingual Whisper Tiny on this device using WASM. The first download is about 44 MB. Use the engine selector to choose either explicitly. Long recordings are read in short overlapping blocks. Save after stopping to keep completed passages.
+
+**Import Hex JSON, SRT or VTT** also works without pairing. Choose a caption file for the selected clip. Word positions from recognition are estimates. When only sentence times are present the editor distributes words across each cue. Check the timing before making precise edits.
+
+**Network use.** Web Studio downloads its site assets and requested model weights. These downloads disclose ordinary connection information to the hosting providers. Imported audio and transcript text stay on this device. Optional pairing sends audio to Voice Map over loopback on the same computer. The browser does not need a transcription API key. Model downloads need internet access unless cached. Save your project locally before closing the tab.
+
 ## Edit a two-person recording
 
-1. **Import audio → Speakers**. Use **Two voices** for people sharing one mic, including simultaneous speech. Use **Stereo mics** when each person already has one side of a stereo recording. This keeps both channels at the recording’s sample rate. For larger groups choose **Speaker turns**.
+1. **Import audio → Speakers**. Use **Two voices** for people sharing one mic, including simultaneous speech. Use **Stereo mics** when each person already has one side of a stereo recording. This keeps both channels at the recording’s sample rate. For larger groups choose **Group conversation**.
 2. **Preview 6 s**. Pick a busy section and compare the original with A and B. **Keep solo speech** restores more of the original sound when one voice dominates. Turn this down if the background gets too loud. Optional cleanup runs separately on each output. Press **Esc** to clear a selection before rendering the whole recording.
 3. **Create two tracks**. The mixed source stays muted for comparison. Both tracks retain pauses and simultaneous words at their original timeline positions. During longer Two voices renders, pause between processing windows or cancel without changing the source. Keep the tab or window open.
 4. **Review both voices**. Select a channel, click **Solo selected** and loop a phrase. Drag a range on a waveform or type In and Out times in seconds. **Swap with** exchanges the selected passage between two channels if identities drift. Silence, fade, adjust gain, trim, zoom or export just that phrase. Undo restores both sides of a swap.
@@ -42,11 +59,12 @@ Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same in
 | Task | Browser alone | Electron or a paired browser |
 | --- | --- | --- |
 | Record a microphone, drag or split clips, loop, undo, mix, export WAV, open and save .vmap projects | Yes | Yes |
-| Separate a conversation | Two simultaneous voices, stereo microphone split or 2–8 speakers taking turns | Also native long sessions, manual speaker references and optional PixIT |
-| Separate vocals, drums, bass and other instruments | Four stems | Also dedicated vocal isolation and remixing |
+| Separate a conversation | Auto count (1–8), up to four simultaneous voices experimentally, stereo mics or speaker turns | Also native long sessions, manual speaker references and optional PixIT |
+| Separate vocals, drums, bass and other instruments | Automatic activity detection, single output, or multiple selected groups | Also dedicated vocal isolation and remixing |
 | Correct pitch | Six scales, three presets, formant control and response settings | Same |
 | Change a voice | Reference audio, source/target blend and short A/B preview | Also installed RVC weights, retrieval indexes, model search and local training |
-| Repair, transcribe and narrate | Neural speech cleanup, spectral denoising, high-pass, compression, single-melody MIDI and CSV, five English, German and Turkish narrators | Also Basic Pitch and dialogue with multiple roles |
+| Transcribe speech | Local Whisper, timed words, Hex JSON import, SRT, WebVTT | Also compatible installed Hex Helper runtimes |
+| Repair, extract notes and narrate | Neural speech cleanup, spectral denoising, high-pass, compression, single-melody MIDI and CSV, five English, German and Turkish narrators | Also Basic Pitch and dialogue with multiple roles |
 | Advanced production | Requires a local engine | Available in the local production window or tab |
 
 **Connect the browser to the desktop engine.** On the same computer, open **Engine settings → Create pairing code** in Electron. In the web studio open **Engine settings**, paste the code and select **Connect local engine**. Allow local network access and pop-ups for the studio if prompted. Codes work once within two minutes. Keep Electron running. Access is limited to this session for up to eight hours. Reloading the browser drops the in-memory key. Disconnect from Electron to revoke access. Only pair your own browser on the official site. Close any open production tabs when finished.
@@ -56,12 +74,12 @@ Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same in
 ## Arrange, separate and map a performance
 
 1. **Import audio** accepts one or several files. The arrangement shows their real waveforms. Play or seek on the timeline, then use the **Inspector** for the clip start, gain, stereo pan or pitch. **M** mutes a track and **S** solos it. The transposer preserves duration and offers vocal formant preservation, with steps of one cent.
-2. Select a mixed recording and choose **Stem splitter → Separate into four tracks**. Spleeter estimates vocals, drums, bass and other instruments. The four results start together. The original is muted for comparison. Guitars, keyboards and instruments outside the three named stems remain together in **Other**.
+2. Choose **Stem splitter**. Auto detection retains active groups. **Voice only** removes backing music. **Instrumental** combines the other groups into one backing track. **Custom** lets you toggle individual groups and keep them separate or mix them together. Spleeter estimates vocals, drums, bass and other instruments. Guitars and keyboards remain grouped in **Other**. Very quiet entrances can be missed in Auto mode. Use Custom to force a desired group.
 3. Select the vocal, open **Voice map** and choose a reference recording or a second track. **Voice character** blends source and reference speaker embeddings in OpenVoice. At the source endpoint the rendered channel retains the original recording. The target endpoint uses the reference timbre while words, note timing and phrasing come from the performance. A clean, isolated voice makes a better reference than a full mix.
 4. In Electron or a paired browser, choose **Installed weight · RVC** for a local inference checkpoint. Open **Model library** to import a matching weight and index or search the catalog, or **Train a voice** to learn a weight from examples. **Render RVC track** places the result at the source position. **All workflows → Conversation** separates a long group recording into speaker tracks before mapping. Return to the arrangement and choose **Speakers → Load speaker tracks** to bring all separated speakers and their individual weight assignments into the mixer at time zero.
 5. **Export channel WAV** saves the selected render. **Export mix** writes a stereo 44.1 kHz, 24-bit WAV with mute, solo, positions, gain and pan applied. **Save** stores original audio, processed clips and controls in a portable `.vmap` that reopens on either platform. The project also embeds selected voice-reference audio for repeatable renders. Installed RVC weights are referenced by their library ID.
 
-On first use, allow about 79 MB for stem separation, 34 MB for reference mapping, 47 MB for Two voices, 0.54 MB for speech enhancement and 36 MB for Speaker turns. Narrator files download individually. The studio verifies pinned models and caches them when storage is available. Open **Engine settings** to clear the browser model cache or force WASM. Compatible two-voice separation, voice conversion and stem operators can use WebGPU, with a WASM fallback. A detected adapter does not guarantee every operator runs on it.
+On first use, allow about 79 MB for stem separation, 34 MB for reference mapping, 47 MB for Two voices, 0.54 MB for speech enhancement and 36 MB for Speaker turns and about 56 MB for Group conversation with overlap. Narrator files download individually. The studio verifies pinned models and caches them when storage is available. Open **Engine settings** to clear the browser model cache or force WASM. Compatible two-voice separation, voice conversion and stem operators can use WebGPU, with a WASM fallback. A detected adapter does not guarantee every operator runs on it.
 
 **Long AIFF recordings.** Drop an uncompressed .aif, .aiff or .aifc file into Arrangement. The web and desktop editors read the file in small blocks at its original sample rate, including audio past the 2 GiB boundary. Keep the file available until you finish or save a portable project. Watch the waveform progress indicator, then click the ruler to seek. To work on one passage, select it before choosing Speakers or Audio repair. Choose **Export channel WAV** to convert the recording. Exporting a full recording requires space for the output.
 

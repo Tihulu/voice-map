@@ -66,6 +66,22 @@ with archive(
             and name.endswith((".wasm", ".mjs"))
         ):
             (vendor / name).write_bytes(t.extractfile(member).read())
+# The speech worker reuses the studio's local ONNX Runtime. No CDN code.
+with archive(
+    "@huggingface/transformers",
+    "3.8.1",
+    "tsTk4zVjImqdqjS8/AOZg2yNLd1z9S5v+7oUPpXaasDRwEDhB+xnglK1k5cad26lL5/ZIaeREgWWy0bs9y9pPA==",
+) as t:
+    s = t.extractfile("package/dist/transformers.web.min.js").read().decode()
+    for module in ("onnxruntime-common", "onnxruntime-web"):
+        specifier = f'from"{module}"'
+        if specifier not in s:
+            raise ValueError("Unexpected Transformers.js imports")
+        s = s.replace(specifier, 'from"./ort.wasm.min.mjs"')
+    (vendor / "transformers.mjs").write_text(s)
+    for path in t.getnames():
+        if path in ("package/LICENSE", "package/LICENSE.txt", "package/dist/transformers.web.min.js.LICENSE.txt"):
+            (vendor / ("transformers-" + Path(path).name)).write_bytes(t.extractfile(path).read())
 with archive(
     "signalsmith-stretch",
     "1.3.2",

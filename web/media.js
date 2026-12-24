@@ -334,5 +334,9 @@ export async function mixdown(tracks, from, to, onProgress, signal) {
   }
   return writer.finish();
 }
-export const formatTime = (t) =>
-  `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}.${Math.floor((t % 1) * 10)}`;
+export function formatTime(t) {
+  // Compute tenths before decomposing the clock. In binary, 4.6 - 4 < 0.6.
+  const ticks = Math.floor(t * 10 + 1e-8);
+  return Math.floor(ticks / 600) + ":" +
+    String(Math.floor(ticks / 10) % 60).padStart(2, "0") + "." + (ticks % 10);
+}

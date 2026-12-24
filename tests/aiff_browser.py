@@ -160,6 +160,26 @@ def verify(ws, path):
         "s",
         flush=True,
     )
+    if result[0] / result[1] > 7919:
+        jumped = js("""(async()=>{
+          const d=document, wait=ms=>new Promise(r=>setTimeout(r,ms));
+          d.querySelector('[data-tab="transcript"]').click();
+          const field=d.querySelector('#panel input[type=file]');
+          const transfer=new DataTransfer();
+          transfer.items.add(new File([JSON.stringify({entries:[
+            {start:7916000,end:7919000,text:"Long conversation"}
+          ]})],"hex.json",{type:"application/json"}));
+          field.files=transfer.files;
+          field.dispatchEvent(new Event('change'));
+          for(let n=0;n<100 && !d.querySelector('.scriptWord');n++) await wait(20);
+          d.querySelector('#panel .check input').click();
+          d.querySelectorAll('.scriptWord')[1].click();
+          await wait(80);
+          return [d.querySelector('#clock').textContent,
+                  d.querySelector('.scriptWord[aria-current]')?.textContent];
+        })()""")
+        assert jumped == ["131:57.5", "conversation"], jumped
+        print("PASS · Hex Helper caption seek to", jumped[0], flush=True)
 
 
 with tempfile.TemporaryDirectory() as work, ExitStack() as stack:

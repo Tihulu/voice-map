@@ -103,13 +103,13 @@ function identityTracker(encode) {
 function restoreLevel(mixture, [a, b]) {
   let xx = 0,
     xy = 0;
-  for (let i = 0; i < size; i++) {
+  for (let i = 0; i < mixture.length; i++) {
     const x = a[i] + b[i];
     xx += x * x;
     xy += x * mixture[i];
   }
   const gain = clamp(xy / (xx + 1e-12), 0.8, 1.3);
-  for (let i = 0; i < size; i++) {
+  for (let i = 0; i < mixture.length; i++) {
     a[i] *= gain;
     b[i] *= gain;
   }
@@ -120,7 +120,7 @@ function restoreLevel(mixture, [a, b]) {
 function retainSolo(mixture, [a, b], amount) {
   const block = rate / 20,
     fade = rate / 100,
-    weights = new Float32Array(size / block);
+    weights = new Float32Array(mixture.length / block);
   for (let k = 0; k < weights.length; k++) {
     const start = k * block,
       end = start + block;
@@ -151,25 +151,17 @@ function retainSolo(mixture, [a, b], amount) {
   }
 }
 
-function crossfade(previous, channels) {
+export function crossfade(previous, channels) {
   const n = previous[0].length;
   for (let i = 0; i < n; i++) {
     const t = clamp((i / n - 0.1) / 0.8, 0, 1);
     const gain = 0.5 - 0.5 * Math.cos(Math.PI * t);
-    for (let c = 0; c < 2; c++)
+    for (let c = 0; c < channels.length; c++)
       channels[c][i] = previous[c][i] * (1 - gain) + channels[c][i] * gain;
   }
 }
 
-async function render(
-  track,
-  length,
-  retention,
-  gpu,
-  progress,
-  weights,
-  checkpoint,
-) {
+async function withNetworks(gpu,progress,weights,work) {
   const ort = gpu
     ? await import("./vendor/ort.webgpu.min.mjs")
     : await import("./vendor/ort.wasm.min.mjs");
@@ -194,7 +186,46 @@ async function render(
   try {
     net = await load("ConvTasNet", gpu);
     speaker = await load("WeSpeaker", false);
-    const align = identityTracker(speakerEncoder(ort, speaker));
+    const split=async(x,retention=0)=>{
+      const y=await infer(net,new ort.Tensor("float32",x,[1,x.length]));
+      if (y.length!==2*x.length || !Number.isFinite(dot(y,y)))
+        throw Error("The separator returned invalid samples.");
+      const channels=[y.subarray(0,x.length),y.subarray(x.length)];
+      restoreLevel(x,channels);
+      if(retention)retainSolo(x,channels,retention);
+      return channels;
+    };
+    return await work(split,speakerEncoder(ort,speaker),gpu);
+  } finally {
+    await net?.release();
+    await speaker?.release();
+  }
+}
+
+export async function withSeparator(settings,progress,weights,work) {
+  let gpu=false;
+  try {
+    gpu=settings?.device!=="wasm" && !!(await globalThis.navigator?.gpu?.requestAdapter());
+  } catch {}
+  if(gpu) {
+    try {
+      return await withNetworks(true,progress,weights,work);
+    } catch {
+      progress("Retrying voice separation with WASM",0);
+    }
+  }
+  return withNetworks(false,progress,weights,work);
+}
+
+export async function separateDuet(track,settings,progress,weights,checkpoint) {
+  const length = Math.round((track.meta.frames * rate) / track.meta.rate);
+  if (length < rate * 0.4)
+    throw Error("Choose at least 0.4 seconds of speech.");
+  const retention = clamp(settings?.soloRetention ?? 0.75, 0, 1);
+  if (!Number.isFinite(retention))
+    throw Error("Choose a valid solo retention.");
+  return withSeparator(settings,progress,weights,async(split,encode,gpu)=>{
+    const align=identityTracker(encode);
     const writers = [new WaveWriter(rate, 1), new WaveWriter(rate, 1)];
     const count = 1 + Math.ceil(Math.max(0, length - size) / hop);
     // Keep the encoder's stride aligned and distribute overlap evenly so
@@ -227,11 +258,7 @@ async function render(
       if (dot(x, x) < size * 1e-12) {
         channels = [new Float32Array(size), new Float32Array(size)];
       } else {
-        const y = await infer(net, new ort.Tensor("float32", x, [1, size]));
-        if (y.length !== 2 * size || !Number.isFinite(dot(y, y)))
-          throw Error("The separator returned invalid samples.");
-        channels = [y.subarray(0, size), y.subarray(size)];
-        restoreLevel(x, channels);
+        channels = await split(x);
         await align(channels, pending);
         if (retention) retainSolo(x, channels, retention);
       }
@@ -246,45 +273,5 @@ async function render(
       name: "Voice " + (i + 1),
       blob: writer.finish(),
     }));
-  } finally {
-    await net?.release();
-    await speaker?.release();
-  }
-}
-
-export async function separateDuet(
-  track,
-  settings,
-  progress,
-  weights,
-  checkpoint,
-) {
-  const length = Math.round((track.meta.frames * rate) / track.meta.rate);
-  if (length < rate * 0.4)
-    throw Error("Choose at least 0.4 seconds of speech.");
-  const retention = clamp(settings?.soloRetention ?? 0.75, 0, 1);
-  if (!Number.isFinite(retention))
-    throw Error("Choose a valid solo retention.");
-  let gpu = false;
-  try {
-    gpu =
-      settings?.device !== "wasm" &&
-      !!(await globalThis.navigator?.gpu?.requestAdapter());
-  } catch {}
-  if (gpu) {
-    try {
-      return await render(
-        track,
-        length,
-        retention,
-        true,
-        progress,
-        weights,
-        checkpoint,
-      );
-    } catch {
-      progress("Retrying voice separation with WASM", 0);
-    }
-  }
-  return render(track, length, retention, false, progress, weights, checkpoint);
+  });
 }
