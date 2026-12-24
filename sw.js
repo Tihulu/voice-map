@@ -1,5 +1,5 @@
 // Only static studio assets enter this cache. User recordings live in the open session.
-const key = "voice-map-shell-0.4.0-r3";
+const key = "voice-map-shell-0.4.0-r4";
 const shell = [
   "./",
   "./index.html",
@@ -36,6 +36,16 @@ self.addEventListener("activate", (e) =>
       .then(() => self.clients.claim()),
   ),
 );
+async function saveAsset(cache, request, response) {
+  // Decoded bytes also work with compressed release assets and streamed WASM.
+  // Cache writes run alongside playback and never hold up the response to the worker.
+  const bytes = await response.arrayBuffer();
+  const headers = {
+    "Content-Type":
+      response.headers.get("Content-Type") || "application/octet-stream",
+  };
+  return cache.put(request, new Response(bytes, { headers }));
+}
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url),
     scope = new URL(self.registration.scope);
@@ -58,7 +68,7 @@ self.addEventListener("fetch", (e) => {
     const fetched = await fetch(e.request);
     const save =
       cache && fetched.status === 200 && !e.request.headers.has("Range")
-        ? cache.put(e.request, fetched.clone()).catch(() => {})
+        ? saveAsset(cache, e.request, fetched.clone()).catch(() => {})
         : undefined;
     return { response: fetched, save };
   })();
