@@ -14,7 +14,7 @@ const simple = (t) => ({
   character: t.character ?? 1,
   rvc: t.rvc || {},
 });
-export function packProject(title, tracks) {
+export function packProject(title, tracks, references = new Map()) {
   const assets = [],
     ids = new Map();
   const id = (b) => {
@@ -28,6 +28,12 @@ export function packProject(title, tracks) {
     ...simple(t),
     source: id(t.original),
     render: id(t.blob),
+    ...(references.has(t.id)
+      ? {
+          reference: id(references.get(t.id).blob),
+          referenceName: references.get(t.id).name,
+        }
+      : {}),
   }));
   const json = utf.encode(
     JSON.stringify({
@@ -58,7 +64,7 @@ export async function unpackProject(file) {
     !Array.isArray(json.tracks) ||
     json.tracks.length > 256 ||
     !Array.isArray(json.bytes) ||
-    json.bytes.length > 512
+    json.bytes.length > 768
   )
     throw Error("Unsupported project format.");
   let offset = 14 + n;
@@ -86,7 +92,21 @@ export async function unpackProject(file) {
       !blobs[t.render]
     )
       throw Error("Missing track media.");
+    if (
+      t.reference !== undefined &&
+      (!Number.isInteger(t.reference) || !blobs[t.reference])
+    )
+      throw Error("Missing voice reference.");
     return {
+      reference:
+        t.reference === undefined
+          ? undefined
+          : {
+              blob: blobs[t.reference],
+              meta: meta[t.reference],
+              name: String(t.referenceName || "Voice reference").slice(0, 120),
+              file: true,
+            },
       id: crypto.randomUUID(),
       name: String(t.name || "Track").slice(0, 100),
       start: checked(t.start, 0, 86400),

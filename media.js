@@ -177,10 +177,11 @@ export async function importAudio(file, ctx) {
   const blob = writer.finish();
   return { blob, meta: await inspectWave(blob) };
 }
-export async function peakEnvelope(blob, m) {
+export async function peakEnvelope(blob, m, signal) {
   const bins = Math.min(900, m.frames),
     peaks = new Float32Array(bins);
   for (let start = 0; start < m.frames; start += 131072) {
+    signal?.throwIfAborted();
     const count = Math.min(131072, m.frames - start),
       planes = await readFrames(blob, m, start, count);
     for (let i = 0; i < count; i++) {
