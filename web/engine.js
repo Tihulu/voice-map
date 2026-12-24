@@ -40,7 +40,7 @@ function showState() {
   $("deviceState").lastChild.textContent =
     device === "auto" && gpu ? "WebGPU + WASM" : "WASM · CPU";
   $("gpuDetail").textContent = gpu
-    ? "A WebGPU adapter is available. Voice mapping and stem separation can use accelerated operators. Unsupported operations fall back to WASM."
+    ? "A WebGPU adapter is available. Two voices, voice mapping and stem separation can use accelerated operators. Unsupported operations fall back to WASM."
     : "This session uses WebAssembly on the CPU. Enable WebGPU in a supported browser to accelerate compatible operators.";
 }
 function guard() {

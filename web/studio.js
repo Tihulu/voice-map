@@ -1,3 +1,6 @@
+import { bounds, fits, patch } from "./edits.js";
+import { createTimeline } from "./timeline.js";
+import { scales, tunePresets } from "./tune.js";
 import {
   importAudio,
   WaveWriter,
@@ -64,6 +67,16 @@ let tracks = [],
   dirty = false;
 const references = new Map();
 const transport = new Transport(() => tracks, updateClock, showError);
+const timeline = createTimeline({
+  all: () => tracks,
+  current: track,
+  choose,
+  transport,
+  locked: () => !!task || recording(),
+  report: showError,
+  refresh: inspector,
+  apply: editSelection,
+});
 function node(tag, text, cls) {
   const e = document.createElement(tag);
   if (text != null) e.textContent = text;
@@ -170,6 +183,7 @@ function snapshot() {
   return {
     tracks: tracks.map((t) => ({ ...t, rvc: { ...t.rvc } })),
     selected,
+    range: transport.range,
     title: $("title").value,
     references: new Map(references),
   };
@@ -204,6 +218,7 @@ function restore(from, to) {
   const state = journal[from].pop();
   tracks = state.tracks;
   selected = state.selected;
+  transport.range = state.range ?? null;
   references.clear();
   for (const [id, ref] of state.references) references.set(id, ref);
   $("title").value = state.title;
@@ -230,6 +245,12 @@ function renderMixer() {
   $("tasks").hidden = !!tracks.length;
   const full = tab === "mixer" && tracks.length > 0;
   $("timeline").hidden = full;
+  $("workflowBar").hidden = full || !tracks.length;
+  for (const el of $("workflowBar").querySelectorAll("[data-start]"))
+    el.classList.toggle("active", el.dataset.start === tab);
+  if (full) {
+    $("editBar").hidden = $("editActions").hidden = true;
+  }
   $("zoom").disabled = full || !tracks.length;
   $("console").hidden = !full;
   $("mixRack").hidden = !!full || !tracks.length;
@@ -342,7 +363,10 @@ function movableClip(clip, body, t) {
     if (!moving) return;
     if (moving.changed) {
       if (e.type === "pointercancel") t.start = moving.start;
-      else mark();
+      else {
+        transport.range = null;
+        mark();
+      }
       transport.cursor = Math.min(transport.cursor, endTime(tracks));
       render();
     }
@@ -389,6 +413,8 @@ function splitClip(t) {
         solo: t.solo,
         character: t.character,
         rvc: { ...t.rvc },
+        repair: t.repair,
+        tune: t.tune,
       });
       parts.push(row);
     }
@@ -399,28 +425,181 @@ function splitClip(t) {
     }
     tracks.splice(tracks.indexOf(t), 1, ...parts);
     selected = parts[1].id;
+    transport.range = null;
     mark();
     render();
     return "Split into two aligned clips.";
   });
 }
 function previewSource(t, signal) {
-  const length = Math.min(t.meta.frames, 6 * t.meta.rate);
-  const pos = Math.max(
-    0,
-    Math.min(
-      t.meta.frames - length,
-      Math.round((transport.cursor - t.start) * t.meta.rate),
-    ),
-  );
+  const { first, last, frames } = currentRange(t);
+  const length = Math.min(frames, 6 * t.meta.rate);
+  const pos = transport.range
+    ? first
+    : Math.max(
+        first,
+        Math.min(
+          last - length,
+          Math.round((transport.cursor - t.start) * t.meta.rate),
+        ),
+      );
   return clipPart(t, pos, pos + length, signal);
 }
-function audition(t, convert) {
+const pairRow = (...els) => {
+  const div = node("div", null, "fieldPair");
+  div.append(...els);
+  return div;
+};
+const tweaks = (label, ...els) => {
+  const details = node("details");
+  details.append(node("summary", label), ...els);
+  return details;
+};
+function actionRow(options, current, onSelect) {
+  const div = node("div", null, "toggleRow");
+  for (const [key, label] of options) {
+    const b = button(label, () => onSelect(key));
+    b.classList.toggle("active", key === current);
+    b.setAttribute("aria-pressed", String(key === current));
+    div.append(b);
+  }
+  return div;
+}
+function setProfile(t, kind, changes, field) {
+  t[kind] = { ...t[kind], ...changes };
+  mark(field);
+}
+function profileSlider(t, kind, opts, name, label, min, max, step, fmt) {
+  return slider(
+    label,
+    opts[name],
+    min,
+    max,
+    step,
+    (val, field) => {
+      opts[name] = val;
+      setProfile(t, kind, { ...opts }, field);
+    },
+    fmt,
+  );
+}
+function currentRange(t) {
+  return bounds(t, transport.range);
+}
+async function effectInput(t, signal) {
+  if (!transport.range) return media(t);
+  const { first, last } = currentRange(t);
+  return clipPart(t, first, last, signal);
+}
+async function freshVersion(t, blob, range, signal) {
+  const meta = await inspectWave(blob);
+  if (!meta) throw Error("The edited channel has no readable audio.");
+  const peaks = await peakEnvelope(
+    blob,
+    meta,
+    signal,
+    t.peaks,
+    range ? bounds(t, range) : null,
+  );
+  return {
+    ...t,
+    blob,
+    meta,
+    peaks,
+    original: blob,
+    originalMeta: meta,
+    pitch: 0,
+  };
+}
+function commitVersions(versions, signal) {
+  signal.throwIfAborted();
+  const changed = new Map(versions.map((t) => [t.id, t]));
+  tracks = tracks.map((t) => changed.get(t.id) || t);
+  transport.cursor = Math.min(transport.cursor, endTime(tracks));
+  mark();
+  render();
+}
+function editSelection(action, target) {
+  const t = track(),
+    r = transport.range;
+  if (!t || !r) return;
+  return work("Editing selection…", async (signal) => {
+    const { first, last, start } = bounds(t, r);
+    if (action === "export") {
+      const clip = await clipPart(t, first, last, signal);
+      signal.throwIfAborted();
+      download(clip.blob, t.name + "-selection.wav");
+      return "Selection exported.";
+    }
+    if (action === "trim") {
+      const clip = await clipPart(t, first, last, signal);
+      const trimmed = await freshVersion(t, clip.blob, null, signal);
+      trimmed.start = start;
+      trimmed.pair = undefined;
+      commitVersions([trimmed], signal);
+      return "Trimmed to the selection at its original time.";
+    }
+    if (action === "swap") {
+      const other = tracks.find((item) => item.id === target);
+      if (!other || !fits(t, other, r) || !fits(other, t, r))
+        throw Error("Select a passage covered by both tracks.");
+      const rows = [];
+      for (const [source, dest] of [
+        [t, other],
+        [other, t],
+      ]) {
+        const blob = await patch(source, r, "swap", signal, dest);
+        rows.push(await freshVersion(source, blob, r, signal));
+      }
+      commitVersions(rows, signal);
+      return (
+        "Exchanged the selected passage with " +
+        other.name +
+        ". Both channels stay aligned."
+      );
+    }
+    const db = action === "up" ? 3 : action === "down" ? -3 : 0;
+    const blob = await patch(t, r, db ? "gain" : action, signal, null, db);
+    commitVersions([await freshVersion(t, blob, r, signal)], signal);
+    return "Selection edited on " + t.name + ".";
+  });
+}
+async function commitEffect(t, blob, name, signal) {
+  if (transport.range) {
+    const r = transport.range;
+    const patched = await patch(t, r, "effect", signal, blob);
+    const updated = await freshVersion(t, patched, r, signal);
+    commitVersions([updated], signal);
+    return "Applied to the selected passage. Surrounding audio is unchanged.";
+  }
+  await addResults(t, [{ name, blob }], signal);
+  return "Added " + name + " and muted the previous version.";
+}
+function effectActions(p, t, convert, { label, compare, name, message }) {
+  p.append(
+    audition(t, convert, compare),
+    button(
+      transport.range ? "Apply to selection" : label,
+      () =>
+        work(message, async (signal) => {
+          const source = await effectInput(t, signal);
+          return commitEffect(
+            t,
+            await convert(source, signal),
+            typeof name === "function" ? name() : name,
+            signal,
+          );
+        }),
+      "primary",
+    ),
+  );
+}
+function audition(t, convert, compare = "Mapped") {
   const container = node("div", null, "audition");
   const preview = button(
     "Preview 6 s",
     () =>
-      work("Preparing a voice comparison…", async (signal) => {
+      work("Preparing a listening comparison…", async (signal) => {
         const source = await previewSource(t, signal);
         const out = await convert(source, signal);
         signal.throwIfAborted();
@@ -428,13 +607,14 @@ function audition(t, convert) {
         preview.textContent = "Update preview";
         container.replaceChildren(preview);
         let player;
-        for (const [label, blob] of [
-          ["Original", source.blob],
-          ["Mapped", out],
-        ]) {
+        const pairs = Array.isArray(out)
+          ? out.map((x, i) => [i === 0 ? "Voice A" : "Voice B", x.blob])
+          : [[compare, out]];
+        for (const [label, blob] of [["Original", source.blob], ...pairs]) {
           const u = URL.createObjectURL(blob);
           previewURLs.push(u);
           const play = button(label, async () => {
+            if (recording()) return;
             transport.pause();
             const pos = player?.currentTime || 0;
             const stop = player?.src === u && !player.paused;
@@ -443,25 +623,437 @@ function audition(t, convert) {
               player = null;
               return;
             }
-            player = new Audio(u);
-            player.currentTime = pos >= duration(source) - 0.02 ? 0 : pos;
-            comparison = player;
-            player.onplay = () => play.setAttribute("aria-pressed", "true");
-            player.onpause = () => play.setAttribute("aria-pressed", "false");
-            player.onended = () => {
-              player = null;
-            };
-            await player.play();
+            const sound = new Audio(u);
+            player = sound;
+            comparison = sound;
+            sound.currentTime = pos >= duration(source) - 0.02 ? 0 : pos;
+            sound.onplay = () => play.setAttribute("aria-pressed", "true");
+            sound.onpause = sound.onended = () =>
+              play.setAttribute("aria-pressed", "false");
+            await sound.play();
           });
           container.append(play);
         }
-        return "Switch between the original and the mapped excerpt.";
+        return "Switch between the excerpts to compare at the same playback position.";
       }),
     "compact",
   );
   container.append(preview);
   return container;
 }
+function strategy(options, active, set) {
+  const box = node("div", null, "strategy");
+  for (const [key, title, desc, symbol] of options) {
+    const b = button("", () => set(key));
+    b.dataset.mode = key;
+    b.setAttribute("aria-pressed", String(active === key));
+    const content = node("span");
+    content.append(node("strong", title), node("small", desc));
+    b.append(icon(symbol), content, icon("circle-check"));
+    box.append(b);
+  }
+  return box;
+}
+const conversation = {
+  mode: "twoVoices",
+  count: 4,
+  soloRetention: 0.75,
+  clean: false,
+};
+function speakers(p, t) {
+  const other = tracks.find(
+    (x) => t.pair && t.pair === x.pair && t !== x && !x.mute,
+  );
+  if (other && !t.mute) {
+    p.append(
+      node("h3", "Review both voices"),
+      textLine(
+        "Solo each channel or loop a selection. Use Swap with to fix a sentence assigned to the wrong person.",
+      ),
+    );
+    const list = node("div", null, "resultNames");
+    for (const item of tracks.filter((x) => [t.id, other.id].includes(x.id))) {
+      const b = button(item.name, () => choose(item));
+      b.style.setProperty("--track", colors[item.color]);
+      b.classList.toggle("active", item === t);
+      b.prepend(node("span"));
+      list.append(b);
+    }
+    p.append(
+      list,
+      group(
+        button(t.solo ? "Hear both" : "Solo selected", () => {
+          const on = !t.solo;
+          for (const x of tracks) x.solo = on && x === t;
+          mark();
+          transport.levels();
+          render();
+        }),
+        button("Edit channel", () => openTool("channel")),
+      ),
+    );
+    p.append(
+      tile("Clean this voice", "wand-sparkles", () => openTool("repair")),
+      tile("Map to another voice", "mic-vocal", () => openTool("voice")),
+      tile("Auto tune", "chart-spline", () => openTool("tune")),
+    );
+    p.append(
+      button("Separate another track", () => {
+        const src = tracks.find((x) => x.mute && !x.pair);
+        if (src) choose(src);
+        else $("audioFiles").click();
+      }),
+    );
+    return;
+  }
+  const mode = conversation.mode;
+  p.append(
+    node("h3", "Separate a conversation"),
+    strategy(
+      [
+        [
+          "twoVoices",
+          "Two voices",
+          "Both people can talk at once.",
+          "users-round",
+        ],
+        [
+          "stereoMics",
+          "Stereo mics",
+          "One mic on each side of a stereo file.",
+          "columns-2",
+        ],
+        [
+          "speakers",
+          "Speaker turns",
+          "2–8 people taking turns.",
+          "audio-lines",
+        ],
+      ],
+      mode,
+      (v) => {
+        conversation.mode = v;
+        inspector();
+      },
+    ),
+  );
+  if (mode === "speakers") {
+    p.append(
+      select(
+        "Number of speakers",
+        Array.from({ length: 7 }, (_, i) => [String(i + 2), String(i + 2)]),
+        String(conversation.count),
+        (v) => (conversation.count = +v),
+      ),
+      textLine(
+        "Groups speech by person. Simultaneous voices may share a track. About 36 MB on first use.",
+      ),
+    );
+  } else if (mode === "twoVoices") {
+    p.append(
+      textLine(
+        "Separates two overlapping voices from a shared mic. Try a short preview first. About 47 MB on first use.",
+      ),
+      tweaks(
+        "Separation settings",
+        slider(
+          "Keep solo speech",
+          conversation.soloRetention,
+          0,
+          1,
+          0.05,
+          (v) => (conversation.soloRetention = v),
+          pct,
+          "Higher values restore the original sound when just one person is speaking.",
+        ),
+      ),
+    );
+  } else {
+    p.append(
+      textLine(
+        t.meta.channels === 2
+          ? "Keeps left and right microphones separate at the recording’s sample rate."
+          : "This is a mono recording. Use Two voices for a single shared microphone.",
+      ),
+    );
+  }
+  if (mode !== "speakers")
+    p.append(
+      check(
+        "Clean each voice after splitting",
+        conversation.clean,
+        (v) => (conversation.clean = v),
+      ),
+    );
+  const separate = async (source, signal) => {
+    const parts = await processAudio(
+      {
+        op: mode,
+        track: source,
+        settings: { soloRetention: conversation.soloRetention },
+        count: conversation.count,
+      },
+      signal,
+    );
+    if (mode === "twoVoices")
+      parts.forEach((v, i) => (v.name = i ? "Speaker B" : "Speaker A"));
+    if (mode !== "speakers" && conversation.clean) {
+      for (const x of parts) {
+        const meta = await inspectWave(x.blob);
+        const [cleaned] = await processAudio(
+          {
+            op: "repair",
+            track: { blob: x.blob, meta },
+            settings: {
+              ...repairPresets.Speech,
+              denoise: 0.7,
+              mix: 0.85,
+              compression: 0.12,
+            },
+          },
+          signal,
+        );
+        x.blob = cleaned.blob;
+      }
+    }
+    return parts;
+  };
+  if (mode !== "speakers") p.append(audition(t, separate));
+  const renderButton = button(
+    transport.range
+      ? "Separate selection"
+      : mode === "speakers"
+        ? "Separate speakers"
+        : "Create two tracks",
+    () =>
+      work("Separating voices…", async (signal) => {
+        const results = await separate(await effectInput(t, signal), signal);
+        await insertSeparation(t, results, signal);
+        return (
+          results.length + " channels aligned. Select a channel to edit it."
+        );
+      }),
+    "primary",
+  );
+  renderButton.disabled = mode === "stereoMics" && t.meta.channels !== 2;
+  p.append(
+    renderButton,
+    tile("Long sessions and PixIT", "users-round", () =>
+      openProduction("studio"),
+    ),
+  );
+  if (desktop)
+    p.append(tile("Load speaker tracks", "layers", loadSpeakerTracks));
+}
+function repairPanel(p, t) {
+  const preset = t.repair?.preset || "Speech";
+  const cfg = {
+    ...repairPresets.Speech,
+    mix: 1,
+    gateDb: -80,
+    ...repairPresets[preset],
+    ...t.repair,
+    preset,
+  };
+  const update = (changes) => {
+    Object.assign(cfg, changes);
+    setProfile(t, "repair", cfg);
+  };
+  const s = (...args) => profileSlider(t, "repair", cfg, ...args);
+  p.append(
+    node("h3", "Clean up audio"),
+    actionRow(
+      Object.keys(repairPresets).map((n) => [n, n]),
+      preset,
+      (key) => {
+        setProfile(t, "repair", { ...repairPresets[key], preset: key });
+        inspector();
+      },
+    ),
+    select(
+      "Cleaning method",
+      [
+        ["neural", "Neural · Speech"],
+        ["spectral", "Spectral · Full bandwidth"],
+      ],
+      cfg.mode || "spectral",
+      (mode) => {
+        update({ mode });
+        inspector();
+      },
+    ),
+    textLine(
+      cfg.mode === "neural"
+        ? "For dialogue and background noise. The speech model works at 16 kHz."
+        : "Preserve high frequencies for singing or a full mix.",
+    ),
+    s("denoise", "Noise reduction", 0, 1, 0.01, pct),
+    s("mix", "Processed mix", 0, 1, 0.01, pct),
+    tweaks(
+      "Filter, gate and dynamics",
+      s("highpass", "High-pass filter", 0, 250, 1, (v) =>
+        v ? v + " Hz" : "Off",
+      ),
+      s("gateDb", "Noise gate", -80, -18, 1, (v) =>
+        v <= -80 ? "Off" : v + " dB",
+      ),
+      s("compression", "Compression", 0, 1, 0.01, pct),
+      s("gainDb", "Output gain", -24, 18, 0.1, (v) => v.toFixed(1) + " dB"),
+    ),
+  );
+  const convert = async (source, signal) =>
+    (
+      await processAudio({ op: "repair", track: source, settings: cfg }, signal)
+    )[0].blob;
+  effectActions(p, t, convert, {
+    label: "Render cleaned track",
+    compare: "Cleaned",
+    name: t.name + " · Clean",
+    message: "Reducing background noise…",
+  });
+  const paired = tracks.find(
+    (x) => x !== t && t.pair && x.pair === t.pair && !x.mute,
+  );
+  if (paired && !t.mute)
+    p.append(
+      button("Clean both channels", () =>
+        work("Cleaning both voices…", async (signal) => {
+          const rows = [];
+          for (const target of [t, paired]) {
+            const src = await effectInput(target, signal);
+            let blob = await convert(src, signal);
+            if (transport.range)
+              blob = await patch(
+                target,
+                transport.range,
+                "effect",
+                signal,
+                blob,
+              );
+            rows.push({
+              ...(await freshVersion(target, blob, transport.range, signal)),
+              repair: { ...cfg },
+            });
+          }
+          commitVersions(rows, signal);
+          return "Both channels cleaned in place. Undo restores both.";
+        }),
+      ),
+    );
+  p.append(
+    tile("Remove backing music", "layers", () => openTool("stems")),
+    tile("Advanced restoration", "wind", () => openProduction("restore")),
+  );
+}
+function tunePanel(p, t) {
+  const opts = {
+    preset: "natural",
+    ...tunePresets.natural,
+    key: 0,
+    scale: "chromatic",
+    referenceHz: 440,
+    minHz: 65,
+    maxHz: 1000,
+    formants: true,
+    ...t.tune,
+  };
+  const names = [
+    "C",
+    "C♯",
+    "D",
+    "D♯",
+    "E",
+    "F",
+    "F♯",
+    "G",
+    "G♯",
+    "A",
+    "A♯",
+    "B",
+  ];
+  const presets = tunePresets;
+  const scalesMenu = [
+    ["chromatic", "Chromatic"],
+    ["major", "Major"],
+    ["minor", "Minor"],
+    ["harmonicMinor", "Harmonic minor"],
+    ["pentatonic", "Major pentatonic"],
+    ["minorPentatonic", "Minor pentatonic"],
+  ];
+  const update = (changes, rebuild = false) => {
+    Object.assign(opts, changes);
+    setProfile(t, "tune", opts);
+    if (rebuild) inspector();
+  };
+  const s = (...args) => profileSlider(t, "tune", opts, ...args);
+  const ms = (x) => x + " ms",
+    hz = (x) => x + " Hz";
+  p.append(
+    node("h3", "Pitch correction"),
+    textLine("Use an isolated voice. Choose Chromatic if the key is unknown."),
+    actionRow(
+      [
+        ["soft", "Subtle"],
+        ["natural", "Natural"],
+        ["hard", "Hard tune"],
+      ],
+      opts.preset,
+      (key) => update({ preset: key, ...presets[key] }, true),
+    ),
+    pairRow(
+      select(
+        "Key",
+        names.map((n, i) => [String(i), n]),
+        String(opts.key),
+        (k) => update({ key: +k }, true),
+      ),
+      select("Scale", scalesMenu, opts.scale, (scale) =>
+        update({ scale }, true),
+      ),
+    ),
+  );
+  const keys = node("div", null, "tuneKeys");
+  for (const [i, n] of names.entries()) {
+    const b = button(n, () => update({ key: i }, true));
+    b.classList.toggle(
+      "note",
+      (scales[opts.scale] || scales.chromatic).includes(
+        (i - opts.key + 12) % 12,
+      ),
+    );
+    b.classList.toggle("root", i === opts.key);
+    b.title = "Set root to " + n;
+    keys.append(b);
+  }
+  p.append(
+    keys,
+    s("strength", "Correction", 0, 1, 0.01, pct),
+    s("retuneMs", "Retune time", 0, 300, 1, ms),
+    check("Preserve vocal formants", opts.formants, (v) =>
+      update({ formants: v }),
+    ),
+    tweaks(
+      "Response and vocal range",
+      s("attackMs", "Attack", 0, 200, 1, ms),
+      s("releaseMs", "Release", 0, 300, 1, ms),
+      s("minHz", "Low limit", 50, 500, 1, hz),
+      s("maxHz", "High limit", 100, 1200, 1, hz),
+      s("referenceHz", "Concert A", 415, 466, 0.1, hz),
+    ),
+  );
+  const convert = async (source, signal) =>
+    (
+      await processAudio({ op: "tune", track: source, settings: opts }, signal)
+    )[0].blob;
+  effectActions(p, t, convert, {
+    label: "Render tuned track",
+    compare: "Tuned",
+    name: t.name + " · Tuned",
+    message: "Tuning voiced notes…",
+  });
+  p.append(tile("Change voice", "mic-vocal", () => openTool("voice")));
+}
+
 function tile(name, glyph, action) {
   const b = button("", action, "toolTile");
   b.append(icon(glyph), node("span", name), icon("chevron-right"));
@@ -499,117 +1091,6 @@ function overview(p) {
     tile(desktop ? "Production tools" : "Connect local engine", "cable", () =>
       desktop ? openProduction("home") : engineSettings(),
     ),
-  );
-}
-function speakers(p, t) {
-  p.append(
-    node("h3", "Separate a conversation"),
-    textLine(
-      "Create aligned tracks for each speaker in order of first appearance. Overlapping voices may share a track.",
-    ),
-  );
-  let count = 4;
-  p.append(
-    select(
-      "Number of speakers",
-      Array.from({ length: 7 }, (_, i) => [String(i + 2), String(i + 2)]),
-      "4",
-      (v) => {
-        count = +v;
-      },
-    ),
-  );
-  p.append(
-    button(
-      "Separate speakers",
-      () =>
-        work("Identifying voices…", async (signal) => {
-          const results = await processAudio(
-            { op: "speakers", track: media(t), count },
-            signal,
-          );
-          await addResults(t, results, signal);
-          return results.length + " speaker tracks aligned.";
-        }),
-      "primary",
-    ),
-    textLine(
-      "Downloads about 36 MB on first use. Choose a speaker track and open Voice map to assign a different voice.",
-    ),
-  );
-  p.append(
-    tile("Long sessions and overlap", "users-round", () =>
-      openProduction("studio"),
-    ),
-  );
-  if (desktop)
-    p.append(tile("Load speaker tracks", "layers", loadSpeakerTracks));
-}
-function repairPanel(p, t, preset = "Speech") {
-  const cfg = { ...repairPresets[preset] };
-  p.append(
-    node("h3", "Clean up audio"),
-    select(
-      "Starting preset",
-      Object.keys(repairPresets).map((n) => [n, n]),
-      preset,
-      (key) => {
-        p.replaceChildren();
-        repairPanel(p, t, key);
-      },
-    ),
-    slider(
-      "Noise reduction",
-      cfg.denoise,
-      0,
-      1,
-      0.01,
-      (v) => (cfg.denoise = v),
-      pct,
-    ),
-    slider(
-      "High-pass filter",
-      cfg.highpass,
-      0,
-      250,
-      1,
-      (v) => (cfg.highpass = v),
-      (v) => (v ? v + " Hz" : "Off"),
-    ),
-    slider(
-      "Compression",
-      cfg.compression,
-      0,
-      1,
-      0.01,
-      (v) => (cfg.compression = v),
-      pct,
-    ),
-    slider(
-      "Output gain",
-      cfg.gainDb,
-      -24,
-      18,
-      0.1,
-      (v) => (cfg.gainDb = v),
-      (v) => v.toFixed(1) + " dB",
-    ),
-    button(
-      "Render cleaned track",
-      () =>
-        work("Preparing noise profile…", async (signal) => {
-          const result = await processAudio(
-            { op: "repair", track: media(t), settings: cfg },
-            signal,
-          );
-          result[0].name = t.name + " · Clean";
-          await addResults(t, result, signal);
-          return "Cleaned audio added.";
-        }),
-      "primary",
-    ),
-    tile("Remove backing music", "layers", () => openTool("stems")),
-    tile("Advanced restoration", "wind", () => openProduction("restore")),
   );
 }
 function midiPanel(p, t) {
@@ -657,11 +1138,15 @@ function midiPanel(p, t) {
       (v) => v + " ms",
     ),
     button(
-      "Transcribe track",
+      transport.range ? "Transcribe selection" : "Transcribe track",
       () =>
         work("Detecting pitches…", async (signal) => {
           const files = await processAudio(
-            { op: "midi", track: media(t), settings: cfg },
+            {
+              op: "midi",
+              track: await effectInput(t, signal),
+              settings: { ...cfg, offset: currentRange(t).start },
+            },
             signal,
           );
           signal.throwIfAborted();
@@ -835,6 +1320,8 @@ function lock() {
       (["play", "rewind", "exportMix", "saveProject"].includes(id) &&
         !tracks.length);
   $("panel").inert = !!task;
+  for (const id of ["editBar", "editActions", "workflowBar"])
+    $(id).inert = !!task;
   $("lanes").inert = !!task;
   for (const id of ["console", "strips", "tasks", "rail"]) $(id).inert = !!task;
   updateHistory();
@@ -850,6 +1337,10 @@ async function work(label, fn, done) {
   comparison?.pause();
   transport.pause();
   const ac = new AbortController();
+  if (journal.last) {
+    journal.last.range = transport.range;
+    journal.last.selected = selected;
+  }
   task = ac;
   lock();
   status(label);
@@ -875,7 +1366,27 @@ async function processAudio(data, signal) {
     const w = new Worker(new URL("./process.js", import.meta.url), {
       type: "module",
     });
+    const pause = $("pauseJob");
+    let paused = false;
+    if (data.op === "twoVoices") {
+      pause.hidden = false;
+      pause.disabled = false;
+      pause.textContent = "Pause";
+      pause.onclick = () => {
+        if (paused) {
+          paused = false;
+          pause.textContent = "Pause";
+          w.postMessage({ op: "resume" });
+        } else {
+          pause.textContent = "Pausing…";
+          pause.disabled = true;
+          w.postMessage({ op: "pause" });
+        }
+      };
+    }
     function close() {
+      pause.hidden = true;
+      pause.onclick = null;
       w.terminate();
       signal.removeEventListener("abort", cancel);
     }
@@ -885,7 +1396,12 @@ async function processAudio(data, signal) {
     }
     signal.addEventListener("abort", cancel, { once: true });
     w.onmessage = ({ data: r }) => {
-      if (r.type === "progress") status(r.message, r.fraction);
+      if (r.type === "paused") {
+        paused = true;
+        pause.disabled = false;
+        pause.textContent = "Resume";
+        status("Separation paused. Keep this session open.", r.fraction);
+      } else if (r.type === "progress") status(r.message, r.fraction);
       else if (r.type === "done") {
         close();
         ok(r.tracks);
@@ -946,6 +1462,7 @@ async function importFiles(files) {
       );
     }
     signal.throwIfAborted();
+    transport.range = null;
     tracks.push(...incoming);
     selected = incoming[0].id;
     mark();
@@ -980,6 +1497,7 @@ async function openSession(file) {
         references.set(t.id, t.reference);
         delete t.reference;
       }
+    transport.range = null;
     tracks = p.tracks;
     selected = tracks[0]?.id;
     $("title").value = p.title;
@@ -1026,30 +1544,8 @@ function seek(e, el) {
     .seek(((e.clientX - rect.left) / rect.width) * endTime(tracks))
     .catch(showError);
 }
-function draw(c, peaks, color) {
-  const rect = c.getBoundingClientRect();
-  if (!rect.width) return;
-  const d = Math.min(2, window.devicePixelRatio || 1);
-  c.width = Math.max(1, Math.min(4096, Math.round(rect.width * d)));
-  c.height = Math.max(1, Math.round(rect.height * d));
-  const g = c.getContext("2d"),
-    mid = c.height / 2;
-  g.fillStyle = color;
-  for (let i = 0; i < c.width; i++) {
-    const a = Math.floor((i * peaks.length) / c.width),
-      b = Math.max(a + 1, Math.ceil(((i + 1) * peaks.length) / c.width));
-    let peak = 0;
-    for (let j = a; j < b; j++) peak = Math.max(peak, peaks[j] || 0);
-    const h = Math.max(1, peak * mid * 0.95);
-    g.fillRect(i, mid - h, 1, 2 * h);
-  }
-}
 function drawAll() {
-  for (const t of tracks) {
-    const c = $("lanes").querySelector('[data-id="' + t.id + '"] canvas');
-    if (c) draw(c, t.peaks, colors[t.color]);
-  }
-  updateClock();
+  timeline.draw();
 }
 function renderLanes() {
   const lanes = $("lanes");
@@ -1057,24 +1553,17 @@ function renderLanes() {
   const dur = endTime(tracks),
     anySolo = tracks.some((t) => t.solo);
   renderMixer();
+  const zoom = tracks.length ? +$("zoom").value : 1;
   $("laneContent").style.width =
-    (tracks.length ? +$("zoom").value : 1) * 100 + "%";
+    "calc(100% + " +
+    Math.max(
+      0,
+      (zoom - 1) * ($("timeline").clientWidth - $("ruler").offsetLeft),
+    ) +
+    "px)";
   $("empty").hidden = !!tracks.length;
   $("trackCount").textContent =
     tracks.length + " track" + (tracks.length === 1 ? "" : "s");
-  $("ruler").replaceChildren();
-  for (let i = 0; i < 8; i++) {
-    const seconds = ((dur || 60) * i) / 8;
-    const tick = node(
-      "span",
-      dur > 0 && dur < 10
-        ? formatTime(seconds)
-        : formatTime(seconds).split(".")[0],
-      "tick",
-    );
-    tick.style.left = i * 12.5 + "%";
-    $("ruler").append(tick);
-  }
   for (const t of tracks) {
     const lane = node("div", null, "lane");
     lane.dataset.id = t.id;
@@ -1133,12 +1622,14 @@ function renderLanes() {
     lane.append(head, body);
     lanes.append(lane);
   }
-  requestAnimationFrame(drawAll);
+  timeline.drawRange();
+  timeline.queue();
   updateClock();
 }
 function choose(t) {
-  if (selected === t.id) return;
+  if (!t || selected === t.id) return;
   selected = t.id;
+  timeline.drawRange();
   for (const l of document.querySelectorAll(".lane,.strip"))
     l.classList.toggle("selected", l.dataset.id === selected);
   inspector();
@@ -1210,7 +1701,7 @@ function channel(p, t) {
   const faders = p.querySelectorAll(".field");
   faders[2].dataset.fader = "gain";
   faders[3].dataset.fader = "pan";
-  let desired = t.pitch,
+  let desired = transport.range ? 0 : t.pitch,
     formants = t.formants;
   p.append(
     node("h3", "Transpose"),
@@ -1229,9 +1720,17 @@ function channel(p, t) {
       formants = v;
     }),
     button(
-      "Apply transposition",
+      transport.range ? "Transpose selection" : "Apply transposition",
       () =>
         work("Transposing…", async (signal) => {
+          if (transport.range) {
+            const src = await effectInput(t, signal);
+            const [shifted] = await processAudio(
+              { op: "pitch", track: src, pitch: desired, formants },
+              signal,
+            );
+            return commitEffect(t, shifted.blob, t.name, signal);
+          }
           const [res] = await processAudio(
             {
               op: "pitch",
@@ -1280,7 +1779,34 @@ function channel(p, t) {
     ),
   );
 }
-async function addResults(source, results, signal) {
+async function insertSeparation(t, results, signal) {
+  const span = transport.range;
+  const { start } = currentRange(t);
+  const muted = span
+    ? await freshVersion(
+        t,
+        await patch(t, span, "silence", signal),
+        span,
+        signal,
+      )
+    : undefined;
+  await addResults(t, results, signal, {
+    start,
+    muted,
+    paired: results.length === 2,
+  });
+}
+async function addResults(
+  source,
+  results,
+  signal,
+  { start = source.start, muted, paired = false } = {},
+) {
+  const pair = paired
+    ? crypto.randomUUID()
+    : results.length === 1
+      ? source.pair
+      : undefined;
   if (tracks.length + results.length > 256)
     throw Error("A session supports up to 256 tracks.");
   const added = [];
@@ -1296,7 +1822,10 @@ async function addResults(source, results, signal) {
       signal,
     );
     Object.assign(t, {
-      start: source.start,
+      start,
+      pair,
+      repair: source.repair,
+      tune: source.tune,
       gain: source.gain,
       pan: source.pan,
       solo: source.solo,
@@ -1306,9 +1835,15 @@ async function addResults(source, results, signal) {
     added.push(t);
   }
   signal.throwIfAborted();
-  source.mute = true;
-  source.solo = false;
-  tracks.splice(tracks.indexOf(source) + 1, 0, ...added);
+  const sourceIndex = tracks.indexOf(source);
+  if (muted) tracks[sourceIndex] = muted;
+  else {
+    source.mute = true;
+    source.solo = false;
+  }
+  tracks.splice(sourceIndex + 1, 0, ...added);
+  if (results.length === 1 && references.has(source.id))
+    references.set(added[0].id, references.get(source.id));
   selected = added[0].id;
   mark();
   render();
@@ -1317,7 +1852,9 @@ function stems(p, t) {
   p.append(
     node("h3", "Separate vocals and instruments"),
     textLine(
-      "Create four aligned tracks. The source stays in the arrangement, muted for comparison.",
+      transport.range
+        ? "Create four aligned tracks and silence only this passage in the source."
+        : "Create four aligned tracks. The source stays in the arrangement, muted for comparison.",
     ),
   );
   const tags = node("div", null, "stemlist");
@@ -1341,15 +1878,19 @@ function stems(p, t) {
       },
     ),
     button(
-      "Separate into four tracks",
+      transport.range ? "Separate selection" : "Separate into four tracks",
       () =>
         work("Preparing separation…", async (signal) => {
           const result = await processAudio(
-            { op: "split", track: media(t), device: selectedDevice },
+            {
+              op: "split",
+              track: await effectInput(t, signal),
+              device: selectedDevice,
+            },
             signal,
           );
           for (const r of result) r.name = t.name + " · " + r.name;
-          await addResults(t, result, signal);
+          await insertSeparation(t, result, signal);
           return "Four aligned stems added.";
         }),
       "primary",
@@ -1447,29 +1988,12 @@ function voice(p, t) {
     );
     return result.blob;
   }
-  p.append(
-    audition(t, convert),
-    button(
-      "Render mapped track",
-      () =>
-        work("Preparing reference voice…", async (signal) => {
-          const blob = await convert(media(t), signal);
-          await addResults(
-            t,
-            [
-              {
-                name: t.name + " → " + (references.get(t.id)?.name || "Source"),
-                blob,
-              },
-            ],
-            signal,
-          );
-          return "Mapped voice added on its own channel.";
-        }),
-      "primary",
-    ),
-    textLine("OpenVoice downloads about 34 MB on first use."),
-  );
+  effectActions(p, t, convert, {
+    label: "Render mapped track",
+    name: () => t.name + " → " + (references.get(t.id)?.name || "Source"),
+    message: "Preparing reference voice…",
+  });
+  p.append(textLine("OpenVoice downloads about 34 MB on first use."));
 }
 function nativeVoice(p, t) {
   const v = { ...rvcDefaults, ...t.rvc };
@@ -1666,7 +2190,7 @@ function nativeVoice(p, t) {
       signal.throwIfAborted();
       const size = await desktop.renderMap(id),
         pieces = [];
-      for (let pos = 0; pos < size;) {
+      for (let pos = 0; pos < size; ) {
         signal.throwIfAborted();
         const bytes = await desktop.readMap(id, pos);
         pieces.push(new Blob([bytes]));
@@ -1680,29 +2204,11 @@ function nativeVoice(p, t) {
     }
   }
   if (desktop && voices.some((x) => x.id === v.model))
-    p.append(
-      audition(t, convert),
-      button(
-        "Render RVC track",
-        () =>
-          work("Starting the local RVC engine…", async (signal) => {
-            const blob = await convert(media(t), signal);
-            await addResults(
-              t,
-              [
-                {
-                  name:
-                    t.name + " → " + voices.find((x) => x.id === v.model).name,
-                  blob,
-                },
-              ],
-              signal,
-            );
-            return "RVC render added on its own channel.";
-          }),
-        "primary",
-      ),
-    );
+    effectActions(p, t, convert, {
+      label: "Render RVC track",
+      name: () => t.name + " → " + voices.find((x) => x.id === v.model).name,
+      message: "Starting the local RVC engine…",
+    });
 }
 async function refreshVoices() {
   if (!desktop) return engineSettings();
@@ -1719,6 +2225,7 @@ const titles = {
   speakers: "Speakers",
   stems: "Stem splitter",
   repair: "Audio repair",
+  tune: "Auto tune",
   midi: "Audio to MIDI",
   narrate: "Narration",
 };
@@ -1730,6 +2237,7 @@ function clearAudition() {
 }
 function inspector() {
   clearAudition();
+  timeline.drawRange();
   const p = $("panel"),
     t = track(),
     label = $("selectedLabel");
@@ -1763,10 +2271,11 @@ function inspector() {
   if (!t) {
     if (["channel", "mixer"].includes(tab)) return overview(p);
     const hints = {
+      tune: "Choose an isolated vocal or solo instrument to correct its pitch.",
       voice:
         "Start with a solo vocal, then choose a reference recording or a local RVC weight.",
       speakers:
-        "Choose a recording of 2–8 speakers to create a track for each person.",
+        "Start with a shared-mic recording to separate two overlapping voices or a group of 2–8 people taking turns.",
       stems:
         "Import a mix to isolate vocals, drums, bass and other instruments.",
       repair:
@@ -1800,6 +2309,7 @@ function inspector() {
     voice,
     speakers,
     repair: repairPanel,
+    tune: tunePanel,
     midi: midiPanel,
   })[tab](p, t);
 }
@@ -1825,7 +2335,10 @@ $("dismiss").onclick = () => status("");
 $("undo").onclick = () => restore("undo", "redo");
 $("redo").onclick = () => restore("redo", "undo");
 $("loop").onclick = () => {
+  const resume = transport.playing;
+  if (resume) transport.pause();
   transport.loop = !transport.loop;
+  if (resume) transport.play().catch(showError);
   $("loop").setAttribute("aria-pressed", String(transport.loop));
 };
 $("audioFiles").onchange = (e) => {
@@ -1854,7 +2367,10 @@ $("referenceFile").onchange = async (e) => {
 };
 $("title").oninput = () => mark($("title"));
 $("ruler").onclick = (e) => seek(e, $("ruler"));
-$("zoom").onchange = renderLanes;
+$("exportTrack").onclick = () => {
+  const t = track();
+  if (t && !task) download(t.blob, t.name + ".wav");
+};
 $("add").onclick = $("choose").onclick = () => $("audioFiles").click();
 $("openProject").onclick = () => $("projectFile").click();
 $("saveProject").onclick = () => {
@@ -1877,7 +2393,8 @@ $("exportMix").onclick = () =>
     download(blob, ($("title").value || "Session") + "-mix.wav");
     return "Stereo mix exported as 24-bit WAV.";
   });
-$("rewind").onclick = () => transport.seek(0).catch(showError);
+$("rewind").onclick = () =>
+  transport.seek(transport.range?.from || 0).catch(showError);
 $("play").onclick = () => {
   comparison?.pause();
   if (recording()) return;
@@ -1909,6 +2426,13 @@ document.addEventListener("keydown", (e) => {
     $("play").click();
   }
 });
+window.hasStudioChanges = () => !!(dirty || recording() || task);
+window.addEventListener("beforeunload", (e) => {
+  if (window.hasStudioChanges()) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
 const drop = $("timeline");
 drop.ondragover = (e) => {
   e.preventDefault();
@@ -1920,7 +2444,7 @@ drop.ondrop = (e) => {
   drop.classList.remove("drop");
   if (!task) importFiles([...e.dataTransfer.files]).catch(showError);
 };
-new ResizeObserver(drawAll).observe($("timeline"));
+new ResizeObserver(() => timeline.queue()).observe($("timeline"));
 async function loadSpeakerTracks() {
   if (!(await desktop.speakerCount())) return desktop.openProduction("studio");
   await work("Loading aligned speaker tracks…", async (signal) => {
@@ -1953,6 +2477,7 @@ async function loadSpeakerTracks() {
         incoming.push(t);
       }
       signal.throwIfAborted();
+      transport.range = null;
       tracks.push(...incoming);
       selected = incoming[0].id;
       mark();

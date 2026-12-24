@@ -2,6 +2,15 @@ Voice Map Studio bundles WebAssembly components from ONNX Runtime and Signalsmit
 The Electron distribution includes its license and Chromium notices.
 Model downloads are optional and pinned by revision and SHA-256.
 
+Two voices · Conv-TasNet trained on Libri2Mix sepnoisy 16 kHz by JorisCos
+https://huggingface.co/JorisCos/ConvTasNet_Libri2Mix_sepnoisy_16k
+ONNX export by iamdgarcia · https://huggingface.co/iamdgarcia/ConvTasNet_Libri2Mix_sepnoisy_16k-onnx
+CC BY-SA 4.0 · https://creativecommons.org/licenses/by-sa/4.0/
+The studio downloads the exported model without modification.
+
+Speech enhancement · GTCRN · https://github.com/Xiaobin-Rong/gtcrn
+ONNX export · https://huggingface.co/OpenVoiceOS-Model-Exports/gtcrn
+
 OpenVoice V2 · https://github.com/myshell-ai/OpenVoice
 ONNX export · https://huggingface.co/moonbox-dev/OpenVoiceV2-ONNX
 Spleeter · https://github.com/deezer/spleeter

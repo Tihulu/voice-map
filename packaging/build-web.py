@@ -149,7 +149,7 @@ with archive(
         "undo-2 redo-2 x check chevron-down chevron-right settings-2 settings headphones monitor "
         "radio mixer-horizontal layout-panel-left panel-right panel-left file-plus-2 volume-2 "
         "arrow-right wand-sparkles sparkles cable hard-drive gauge laptop sliders-vertical "
-        "rotate-ccw zoom-in zoom-out workflow signal settings-2 track-next circle-play"
+        "rotate-ccw zoom-in zoom-out workflow signal settings-2 track-next circle-play chart-spline text-cursor move-horizontal scan arrow-right-left volume-x audio-waveform blend headset mic-2 columns-2 waves-radio arrow-down-to-line arrow-up-right list-music circle-check check-check"
     ).split()
     files = set(icons.getnames())
     parts = []

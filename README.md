@@ -9,12 +9,23 @@ Voice Map is a local multitrack audio studio for Debian, Ubuntu and Pop!_OS on x
 Run this line on Debian, Ubuntu, Pop!_OS or Apple Silicon macOS.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.5.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.6.0/install.sh | sh
 ```
 
-[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.5.0) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.5.0/voice-map_0.5.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.5.0/Voice-Map-0.5.0-arm64.dmg)
+[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.6.0) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.6.0/voice-map_0.6.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.6.0/Voice-Map-0.6.0-arm64.dmg)
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
+
+## Edit a two-person recording
+
+1. **Import audio → Speakers**. Use **Two voices** for people sharing one mic, including simultaneous speech. Use **Stereo mics** when each person already has one side of a stereo recording. This keeps both channels at the recording’s sample rate. For larger groups choose **Speaker turns**.
+2. **Preview 6 s**. Pick a busy section and compare the original with A and B. **Keep solo speech** restores more of the original sound when one voice dominates. Turn this down if the background gets too loud. Optional cleanup runs separately on each output. Press **Esc** to clear a selection before rendering the whole recording.
+3. **Create two tracks**. The mixed source stays muted for comparison. Both tracks retain pauses and simultaneous words at their original timeline positions. During longer Two voices renders, pause between processing windows or cancel without changing the source. Keep the tab or window open.
+4. **Review both voices**. Select a channel, click **Solo selected** and loop a phrase. Drag a range on a waveform or type In and Out times in seconds. **Swap with** exchanges the selected passage between two channels if identities drift. Silence, fade, adjust gain, trim, zoom or export just that phrase. Undo restores both sides of a swap.
+5. **Audio repair**. Start with **Speech** for neural background noise reduction. For wide-band music and singing try **Vocal** or **Gentle**. Use **Processed mix** to bring back detail. **Clean both channels** updates the pair together, with one undo step.
+6. **Voice map** or **Auto tune**. Map to a reference voice you have permission to use, or select an installed RVC weight with the desktop engine. For an isolated vocal choose the key and scale, or start with Chromatic and Natural. Compare the preview before changing correction strength, retune time or the attack and release. **Apply to selection** keeps samples outside the selected interval intact. With no selection, a full single-channel render adds a track and mutes the previous version.
+
+**What to expect.** Two voices uses Conv-TasNet on overlapping four-second windows at 16 kHz. Waveform matching, speaker embeddings and smooth transitions keep the two outputs in order. The model was trained on English speech. Similar voices, reverberation, very short interjections, long pauses and music can cause bleed or swaps. A short preview may assign A and B in a different order than a full render. Check the result before training a voice. Auto tune works on one pitched source at a time.
 
 ## One studio, two ways to open it
 
@@ -23,15 +34,16 @@ Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same in
 | Task | Browser alone | Electron or a paired browser |
 | --- | --- | --- |
 | Record a microphone, drag or split clips, loop, undo, mix, export WAV, open and save .vmap projects | Yes | Yes |
-| Separate a conversation | 2–8 speaker turns in aligned 16 kHz WAVs | Also long sessions, manual speaker references and optional overlap separation |
+| Separate a conversation | Two simultaneous voices, stereo microphone split or 2–8 speakers taking turns | Also native long sessions, manual speaker references and optional PixIT |
 | Separate vocals, drums, bass and other instruments | Four stems | Also dedicated vocal isolation and remixing |
+| Correct pitch | Six scales, three presets, formant control and response settings | Same |
 | Change a voice | Reference audio, source/target blend and short A/B preview | Also installed RVC weights, retrieval indexes, model search and local training |
-| Repair, transcribe and narrate | Spectral denoising, high-pass, compression, single-melody MIDI and CSV, five English, German and Turkish narrators | Also neural denoising, Basic Pitch and dialogue with multiple roles |
+| Repair, transcribe and narrate | Neural speech cleanup, spectral denoising, high-pass, compression, single-melody MIDI and CSV, five English, German and Turkish narrators | Also Basic Pitch and dialogue with multiple roles |
 | Advanced production | Requires a local engine | Available in the local production window or tab |
 
 **Connect the browser to the desktop engine.** On the same computer, open **Engine settings → Create pairing code** in Electron. In the web studio open **Engine settings**, paste the code and select **Connect local engine**. Allow local network access and pop-ups for the studio if prompted. Codes work once within two minutes. Keep Electron running. Access is limited to this session for up to eight hours. Reloading the browser drops the in-memory key. Disconnect from Electron to revoke access. Only pair your own browser on the official site. Close any open production tabs when finished.
 
-**Edit a session.** Use the red record button for a take, or drop files into Arrangement. Drag a clip to align it, click the ruler to seek and choose **Split at playhead** to create two independent clips. Switch to **Mixer** for live meters, faders, pan, mute and solo. Space toggles playback, Home rewinds, Ctrl/Cmd+Z undoes and Ctrl/Cmd+Shift+Z redoes. Save a portable project before closing the session.
+**Edit a session.** Use the red record button for a take, or drop files into Arrangement. Use Select (R) to drag a range, I and O to mark its edges, Esc to clear it and Move (V) to reposition a clip. Click the ruler to seek and choose **Split at playhead** to create two independent clips. Switch to **Mixer** for live meters, faders, pan, mute and solo. Space toggles playback, Home rewinds, Ctrl/Cmd+Z undoes and Ctrl/Cmd+Shift+Z redoes. Save a portable project before closing the session.
 
 ## Arrange, separate and map a performance
 
@@ -41,9 +53,9 @@ Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same in
 4. In Electron or a paired browser, choose **Installed weight · RVC** for a local inference checkpoint. Open **Model library** to import a matching weight and index or search the catalog, or **Train a voice** to learn a weight from examples. **Render RVC track** places the result at the source position. **All workflows → Conversation** separates a long group recording into speaker tracks before mapping. Return to the arrangement and choose **Speakers → Load speaker tracks** to bring all separated speakers and their individual weight assignments into the mixer at time zero.
 5. **Export channel WAV** saves the selected render. **Export mix** writes a stereo 44.1 kHz, 24-bit WAV with mute, solo, positions, gain and pan applied. **Save** stores original audio, processed clips and controls in a portable `.vmap` that reopens on either platform. The project also embeds selected voice-reference audio for repeatable renders. Installed RVC weights are referenced by their library ID.
 
-On first use, allow about 79 MB for stem separation, 34 MB for reference mapping and 36 MB for speaker routing. Narrator files download individually. The studio verifies pinned models and caches them when storage is available. Open **Engine settings** to clear the browser model cache or force WASM. Compatible voice and stem operators can use WebGPU, with a WASM fallback. A detected adapter does not guarantee every operator runs on it.
+On first use, allow about 79 MB for stem separation, 34 MB for reference mapping, 47 MB for Two voices, 0.54 MB for speech enhancement and 36 MB for Speaker turns. Narrator files download individually. The studio verifies pinned models and caches them when storage is available. Open **Engine settings** to clear the browser model cache or force WASM. Compatible two-voice separation, voice conversion and stem operators can use WebGPU, with a WASM fallback. A detected adapter does not guarantee every operator runs on it.
 
-PCM WAVs are read in blocks. Compressed formats may require a full decode. For hours of material, prefer PCM WAV and **All workflows → Conversation**. Browser memory, file size and storage limits vary. **Speakers** groups turns in order of first appearance. During simultaneous speech it can put both voices on one track. Listen to the result before training or converting any voice.
+PCM WAVs are read in blocks. Compressed formats may require a full decode. For hours of material, prefer PCM WAV and **All workflows → Conversation**. Browser memory, file size and storage limits vary. **Speakers → Speaker turns** groups turns in order of first appearance. During simultaneous speech it can put both voices on one track. Listen to the result before training or converting any voice.
 
 ## Advanced local workflows
 
@@ -68,7 +80,7 @@ Speaker-turn routing can include both voices during overlap. The optional **PixI
 
 ### Tune and compare a voice
 
-In the mixer, use **Voice map → Installed weight · RVC** and **Preview 6 s**. The excerpt starts near the playhead. Rebuild it with **Update preview** after changing the settings. For longer comparisons, open **Voice changer**, choose a file and an installed RVC weight, then open **Voice controls**. In **Conversation**, the same controls apply separately to every routed speaker. They are also available for a narrator, a dialogue role or an isolated singer. **Speech preset** and **Singing preset** set starting values. **Save model preset** stores your current choices for that weight on this computer. Select **Use model preset** on another track to recall them.
+In the mixer, use **Voice map → Installed weight · RVC** and **Preview 6 s**. The excerpt starts at the selection or near the playhead. Rebuild it with **Update preview** after changing the settings. For longer comparisons, open **Voice changer**, choose a file and an installed RVC weight, then open **Voice controls**. In **Conversation**, the same controls apply separately to every routed speaker. They are also available for a narrator, a dialogue role or an isolated singer. **Speech preset** and **Singing preset** set starting values. **Save model preset** stores your current choices for that weight on this computer. Select **Use model preset** on another track to recall them.
 
 | Control | What you hear |
 | --- | --- |
@@ -129,3 +141,8 @@ Use Rust 1.91.1 or later. Run `rustup target add wasm32-unknown-unknown` and `py
 The release workflow launches the packaged Electron app, verifies its Rust IPC and browser WASM, exercises the installed native app, local microphone capture in Chromium, source separation, partial speaker recovery, RVC training and conversion, then runs the published one-line installer on Debian and Apple Silicon. Production tests exercise two-language cast narration, noise reduction, pitch-to-MIDI, real source-conditioned audio edits and sample-exact A/B and continuation exports. Deterministic fixtures verify music request fields and replay. Manually dispatched builds also exercise the sung-lyrics generation path. Physical RTX 5080/M4 throughput and third-party voice-model quality vary with the hardware and material.
 
 [RVC WebUI control reference](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) · [Applio/RVC](https://github.com/IAHispano/Applio) · [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) · [PixIT](https://huggingface.co/pyannote/speech-separation-ami-1.0) · [Piper voices](https://huggingface.co/rhasspy/piper-voices) · [Basic Pitch](https://github.com/spotify/basic-pitch) · [ACE-Step 1.5 native engine](https://github.com/ServeurpersoCom/acestep.cpp) · [Quantized music weights](https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF)
+
+
+### Editor checks
+
+After building the site, run `python3 tests/web_studio.py target/web`, `python3 tests/tune_smoke.py target/web` and `node tests/repair_smoke.mjs target/web` with Chromium and Node 22.7 or later. These offline checks include selection boundaries, paired undo, stereo alignment, pitch tracking, gating and dry/wet mixing. For an optional speech separation check with your own recordings, supply the two verified model files named `ConvTasNet.onnx` and `WeSpeaker.onnx` in a directory and run `node tests/duet.mjs target/web /path/to/models speaker-a.wav speaker-b.wav`. The two speech recordings should feature distinct voices.

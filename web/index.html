@@ -60,10 +60,13 @@
         </button>
         <button data-tab="mixer" data-icon="sliders-vertical">Mixer</button>
         <div class="navTitle">Audio tools</div>
-        <button data-tab="voice" data-icon="mic-vocal">Voice map</button>
         <button data-tab="speakers" data-icon="users-round">Speakers</button>
+        <button data-tab="repair" data-icon="wand-sparkles">
+          Audio repair
+        </button>
+        <button data-tab="voice" data-icon="mic-vocal">Voice map</button>
+        <button data-tab="tune" data-icon="chart-spline">Auto tune</button>
         <button data-tab="stems" data-icon="layers">Stem splitter</button>
-        <button data-tab="repair" data-icon="wind">Audio repair</button>
         <button data-tab="midi" data-icon="piano">Audio to MIDI</button>
         <button data-tab="narrate" data-icon="square-pen">Narration</button>
         <div class="navTitle">Production</div>
@@ -151,8 +154,70 @@
                 <option value="8">8×</option>
                 <option value="16">16×</option>
                 <option value="32">32×</option>
+                <option value="64">64×</option>
+                <option value="128">128×</option>
+                <option value="256">256×</option>
+                <option value="512">512×</option>
+                <option value="1024">1024×</option>
+                <option value="2048">2048×</option>
               </select></label
             >
+          </div>
+          <div id="editBar" class="editBar" hidden>
+            <div class="seg" role="group" aria-label="Editing tool">
+              <button
+                id="rangeTool"
+                data-icon="text-cursor"
+                title="Drag to select audio (R)"
+              >
+                Select
+              </button>
+              <button
+                id="moveTool"
+                data-icon="move-horizontal"
+                title="Drag a clip (V)"
+              >
+                Move
+              </button>
+            </div>
+            <div id="times">
+              <label
+                ><button id="markIn" title="Mark in at playhead (I)">In</button
+                ><input
+                  id="inTime"
+                  type="number"
+                  step="0.001"
+                  min="0"
+                  aria-label="Selection start in seconds"
+              /></label>
+              <label
+                ><button id="markOut" title="Mark out at playhead (O)">
+                  Out</button
+                ><input
+                  id="outTime"
+                  type="number"
+                  step="0.001"
+                  min="0"
+                  aria-label="Selection end in seconds"
+              /></label>
+              <output id="rangeLength" hidden></output>
+            </div>
+            <span id="howSelect">Drag across a waveform to edit</span>
+            <button
+              id="fullClip"
+              class="icon"
+              data-icon="scan"
+              title="Select entire clip"
+              aria-label="Select entire clip"
+            ></button>
+            <button
+              id="clearRange"
+              class="icon"
+              data-icon="x"
+              title="Clear selection (Esc)"
+              aria-label="Clear selection"
+              hidden
+            ></button>
           </div>
           <div id="timeline" class="timeline">
             <div id="laneContent">
@@ -180,13 +245,56 @@
                   <small>WAV · MP3 · FLAC · M4A · OGG</small>
                 </div>
               </div>
+              <div id="selection" hidden>
+                <span data-edge="from"></span><span data-edge="to"></span>
+              </div>
               <div id="playhead" hidden></div>
             </div>
+          </div>
+          <div id="editActions" hidden>
+            <div id="swapGroup">
+              <button
+                data-edit="swap"
+                data-icon="arrow-right-left"
+                title="Exchange the selected passage between two channels"
+              >
+                Swap with
+              </button>
+              <select
+                id="swapTarget"
+                aria-label="Other track for swap"
+              ></select>
+            </div>
+            <button data-edit="silence" data-icon="volume-x">Silence</button>
+            <button data-edit="fadeIn">Fade in</button>
+            <button data-edit="fadeOut">Fade out</button>
+            <button data-edit="down" title="Attenuate selection by 3 dB">
+              −3 dB
+            </button>
+            <button data-edit="up" title="Boost selection by 3 dB">
+              +3 dB
+            </button>
+            <button data-edit="trim" title="Keep selection on this track">
+              Trim
+            </button>
+            <button
+              id="zoomRange"
+              data-icon="zoom-in"
+              title="Zoom into selection"
+              aria-label="Zoom into selection"
+            ></button>
+            <button
+              data-edit="export"
+              data-icon="download"
+              title="Save selected audio as WAV"
+              aria-label="Export selected channel range"
+            ></button>
           </div>
           <div id="console" hidden></div>
           <div id="activity" role="status" aria-live="polite" hidden>
             <span id="activityText"></span
             ><progress id="progress" max="1"></progress
+            ><button id="pauseJob" hidden>Pause</button
             ><button id="cancel" hidden>Cancel</button
             ><button
               id="dismiss"
@@ -199,22 +307,31 @@
         <section class="startTools" id="tasks" aria-label="Popular workflows">
           <h2>Quick start</h2>
           <div class="cards">
-            <button data-start="voice">
-              <span data-icon="mic-vocal" class="glyph"></span
-              ><strong>Change a voice</strong
-              ><small>Map to a recording or weight</small>
-            </button>
             <button data-start="speakers">
               <span data-icon="users-round" class="glyph"></span
-              ><strong>Split speakers</strong
-              ><small>One track per person</small>
+              ><strong>Separate voices</strong>
+              <small>Keep both sides of a conversation</small>
             </button>
-            <button data-start="stems">
-              <span data-icon="layers" class="glyph"></span
-              ><strong>Separate stems</strong
-              ><small>Vocals, drums, bass and more</small>
+            <button data-start="repair">
+              <span data-icon="wand-sparkles" class="glyph"></span
+              ><strong>Clean speech</strong>
+              <small>Reduce noise and room sound</small>
+            </button>
+            <button data-start="voice">
+              <span data-icon="mic-vocal" class="glyph"></span
+              ><strong>Change a voice</strong>
+              <small>Match a reference or RVC weight</small>
             </button>
           </div>
+        </section>
+        <section id="workflowBar" hidden aria-label="Edit the selected track">
+          <button data-start="speakers" data-icon="users-round">
+            Separate
+          </button>
+          <button data-start="repair" data-icon="wand-sparkles">Clean</button>
+          <button data-start="voice" data-icon="mic-vocal">Map voice</button>
+          <button data-start="tune" data-icon="chart-spline">Auto tune</button>
+          <button id="exportTrack" data-icon="download">WAV</button>
         </section>
         <section id="mixRack" hidden>
           <h2>Channel strips</h2>
@@ -235,6 +352,7 @@
           ></button>
         </div>
         <div id="selectedLabel"></div>
+        <div id="scope" hidden></div>
         <div id="panel"></div>
       </aside>
     </div>
@@ -266,7 +384,7 @@
         <div id="pairing"></div>
         <a
           id="desktopLink"
-          href="https://github.com/Tihulu/voice-map/releases/tag/v0.5.0"
+          href="https://github.com/Tihulu/voice-map/releases/tag/v0.6.0"
           target="_blank"
           rel="noreferrer"
           >Download for macOS or Linux</a
@@ -289,10 +407,30 @@
       <div class="dialogContent">
         <h3>Record and arrange</h3>
         <p>
-          Import one or more files, drag a clip to move it, or click the
+          Import one or more files, choose Move to drag a clip, or click the
           timeline to seek. Select the track name to edit levels and transpose.
           Use M to mute and S to solo. Save a portable .vmap project to keep
           your audio, references and controls.
+        </p>
+        <h3>Edit a conversation</h3>
+        <p>
+          Choose Speakers → Two voices for a shared mic, even when both people
+          talk at once. For separate left and right mics choose Stereo mics. Use
+          Speaker turns for longer groups. Try an excerpt before a long render.
+        </p>
+        <p>
+          Select a track and drag across its waveform. Use I and O to mark the
+          playhead, or enter seconds in the In and Out fields. Loop the region
+          and solo each voice. If a sentence landed on the wrong side, select it
+          and use Swap with. Unselected samples are kept. Esc clears the
+          selection. V moves clips and R selects time.
+        </p>
+        <h3>Clean and tune</h3>
+        <p>
+          Preview Audio repair, Voice map or Auto tune on the selection. Neural
+          cleaning is for spoken dialogue. Use light spectral cleanup for
+          singing, then choose the vocal key and scale. The full mix always
+          exports the entire session.
         </p>
         <h3>Map a performance</h3>
         <p>

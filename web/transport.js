@@ -13,15 +13,11 @@ export class Transport {
     return (this.ctx ??= new AudioContext({ sampleRate: MIX_RATE }));
   }
   get position() {
-    return this.playing
-      ? Math.min(
-          endTime(this.all()),
-          Math.max(
-            this.anchor,
-            this.anchor + this.ctx.currentTime - this.clock,
-          ),
-        )
-      : this.cursor;
+    if (!this.playing) return this.cursor;
+    const pos = this.anchor + Math.max(0, this.ctx.currentTime - this.clock);
+    if (this.loop && pos >= this.end)
+      return this.begin + ((pos - this.begin) % (this.end - this.begin));
+    return Math.min(this.end, pos);
   }
   bus(id) {
     let b = this.buses.get(id);
@@ -106,21 +102,43 @@ export class Transport {
     const resumeId = this.epoch;
     await ctx.resume();
     if (this.epoch !== resumeId || this.playing || !this.all().length) return;
-    const end = endTime(this.all());
-    if (this.cursor >= end - 0.004) this.cursor = 0;
+    const total = endTime(this.all());
+    const range = this.range;
+    const from = Math.max(0, Math.round((range?.from || 0) * MIX_RATE));
+    const max = Math.min(
+      Math.round(total * MIX_RATE),
+      Math.round((range?.to ?? total) * MIX_RATE),
+    );
+    if (max <= from) return;
+    const end = (this.end = max / MIX_RATE);
+    this.begin = from / MIX_RATE;
+    if (this.cursor < this.begin || this.cursor >= end - 0.002)
+      this.cursor = this.begin;
     this.anchor = this.cursor;
     this.clock = ctx.currentTime + 0.12;
     this.playing = true;
-    this.next = Math.floor(this.anchor * MIX_RATE);
+    this.next = Math.round(this.anchor * MIX_RATE);
+    // Keep an absolute sample clock across loop boundaries. Schedule the next
+    // cycle before the current one ends instead of pausing and opening again.
+    let queued = 0;
     const ticket = ++this.epoch;
     const schedule = async () => {
       if (ticket !== this.epoch) return;
       try {
-        const max = Math.ceil(end * MIX_RATE);
-        while (this.next < max && this.next / MIX_RATE < this.position + 1.5) {
+        let blocks = 0;
+        while (
+          this.clock + queued / MIX_RATE < ctx.currentTime + 1.5 &&
+          blocks++ < 96
+        ) {
+          if (this.next >= max) {
+            if (!this.loop) break;
+            this.next = from;
+          }
           const first = this.next,
-            n = Math.min(16384, max - first);
+            n = Math.min(16384, max - first),
+            offset = queued;
           this.next += n;
+          queued += n;
           await Promise.all(
             this.all().map(async (t) => {
               const base = Math.round(t.start * MIX_RATE),
@@ -130,7 +148,7 @@ export class Transport {
               if (b <= a) return;
               const x = await atRate(t.blob, t.meta, a - base, b - a, MIX_RATE);
               if (ticket !== this.epoch) return;
-              const time = this.clock + a / MIX_RATE - this.anchor,
+              const time = this.clock + (offset + a - first) / MIX_RATE,
                 late = Math.max(0, ctx.currentTime - time);
               if (late >= (b - a) / MIX_RATE) return;
               const buf = ctx.createBuffer(2, b - a, MIX_RATE);
@@ -149,11 +167,10 @@ export class Transport {
           );
           if (ticket !== this.epoch) return;
         }
-        if (this.position >= end) {
+        if (!this.loop && this.position >= end) {
           this.pause();
-          this.cursor = this.loop ? 0 : end;
+          this.cursor = end;
           this.update();
-          if (this.loop) await this.play();
         } else this.timer = setTimeout(schedule, 90);
       } catch (e) {
         if (ticket === this.epoch) {

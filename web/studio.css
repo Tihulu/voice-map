@@ -1476,3 +1476,474 @@ dialog::backdrop {
 .trackMeta {
   word-break: break-word;
 }
+/* Range editing and the linked dialogue workflow */
+.editBar,
+#editActions,
+#workflowBar,
+#times,
+#swapGroup,
+.seg,
+#times label {
+  display: flex;
+  align-items: center;
+}
+.editBar,
+#editActions {
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  background: #161821;
+  border: 1px solid var(--line);
+  border-top: 0;
+}
+.editBar button,
+#editActions button,
+#editActions select,
+#workflowBar button,
+#times input {
+  padding: 6px 9px;
+  border-radius: 6px;
+  min-height: 28px;
+  font-size: 11px;
+  gap: 6px;
+}
+.editBar svg,
+#editActions svg,
+#workflowBar svg {
+  width: 15px;
+  height: 15px;
+}
+.editBar .icon {
+  width: 27px;
+  height: 28px;
+  padding: 2px;
+}
+.seg {
+  padding: 2px;
+  border-radius: 8px;
+  background: #101117;
+  border: 1px solid #30313e;
+}
+.seg button {
+  background: transparent;
+  color: var(--dim);
+  border-color: transparent;
+  padding: 4px 9px;
+}
+.seg button[aria-pressed="true"] {
+  background: #37314e;
+  color: #d9ceff;
+}
+#times {
+  gap: 6px;
+  min-width: 0;
+}
+#times label {
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #101219;
+}
+#times button {
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 5px 0 0 5px;
+  background: #232631;
+  color: #b5bbce;
+}
+#times input {
+  border: 0;
+  appearance: textfield;
+  width: 72px;
+  background: none;
+  font:
+    11px ui-monospace,
+    monospace;
+  text-align: right;
+  padding: 0 6px;
+  color: #c5c6d9;
+}
+#times input::-webkit-inner-spin-button,
+#times input::-webkit-outer-spin-button {
+  appearance: none;
+}
+#times.selected input,
+#times.selected button,
+#rangeLength {
+  color: #d0c3ff;
+}
+#rangeLength {
+  font:
+    11px ui-monospace,
+    monospace;
+}
+#howSelect {
+  font-size: 11px;
+  color: var(--dim);
+  margin-left: auto;
+}
+#fullClip {
+  margin-left: auto;
+}
+#howSelect:not([hidden]) + #fullClip {
+  margin-left: 0;
+}
+#editActions {
+  border-radius: 9px;
+  border-top: 1px solid #3c3651;
+  background: #1a1924;
+  margin: 9px 0 0;
+  gap: 6px;
+}
+#editActions button,
+#editActions select {
+  padding: 6px 8px;
+  flex-shrink: 0;
+}
+#swapGroup {
+  gap: 1px;
+  max-width: 100%;
+}
+#swapGroup button {
+  border-radius: 6px 0 0 6px;
+  color: #cabfff;
+  background: #2c2743;
+  border-color: #514573;
+}
+#swapGroup select {
+  max-width: 128px;
+  width: auto;
+  border-radius: 0 6px 6px 0;
+}
+#zoomRange {
+  margin-left: auto;
+}
+#workflowBar {
+  gap: 6px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+#workflowBar button {
+  background: none;
+  color: #b9bcce;
+  border: 1px solid #303342;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+#workflowBar button:hover,
+#workflowBar button.active {
+  background: #29253d;
+  color: #d2c7ff;
+  border-color: #42395b;
+}
+#exportTrack {
+  margin-left: auto;
+}
+#timeline[data-mode="select"] .clip {
+  cursor: text;
+}
+#timeline[data-mode="select"] .laneBody,
+#ruler {
+  touch-action: pan-y;
+}
+#timeline[data-mode="select"] .clip:active {
+  cursor: crosshair;
+}
+.clip canvas {
+  position: absolute;
+  top: 0;
+}
+#selection {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #b9a2ff20;
+  border-inline: 1px solid #bba7ff;
+  pointer-events: none;
+  z-index: 1;
+}
+#selection:before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 32px;
+  background: #ba9aff1a;
+}
+#selection span {
+  position: absolute;
+  top: 0;
+  height: 31px;
+  pointer-events: auto;
+  cursor: ew-resize;
+  touch-action: none;
+  width: 13px;
+}
+#selection span:after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 5px;
+  height: 12px;
+  border-radius: 0 0 2px 2px;
+  background: #c4b4ff;
+}
+#selection [data-edge="from"] {
+  left: -7px;
+}
+#selection [data-edge="to"] {
+  right: -7px;
+}
+#selection [data-edge="from"]:after {
+  left: 6px;
+}
+#selection [data-edge="to"]:after {
+  right: 6px;
+}
+#scope {
+  display: inline-flex;
+  font:
+    11px ui-monospace,
+    monospace;
+  color: #d0beff;
+  background: #2a253f;
+  border: 1px solid #473b69;
+  border-radius: 6px;
+  padding: 6px 9px;
+  margin-top: 9px;
+}
+#panel .strategy {
+  display: grid;
+  gap: 7px;
+  margin-top: 12px;
+}
+.strategy button {
+  display: grid;
+  grid-template-columns: 26px 1fr 16px;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  background: #1b1d26;
+  padding: 11px 12px;
+  white-space: normal;
+}
+.strategy button[aria-pressed="true"] {
+  background: #29243c;
+  border-color: #8e7ac9;
+}
+.strategy button[aria-pressed="true"] > svg {
+  color: #c3b0ff;
+}
+.strategy button:hover {
+  border-color: #9388b2;
+}
+.strategy strong,
+.strategy small {
+  display: block;
+}
+.strategy strong {
+  font-size: 12px;
+  margin-bottom: 3px;
+  font-weight: 600;
+}
+.strategy small {
+  font-size: 11px;
+  font-weight: 420;
+  line-height: 1.45;
+  color: #aaadc2;
+}
+.strategy button > svg {
+  color: var(--dim);
+}
+.strategy button > svg:last-child {
+  width: 15px;
+}
+.strategy button[aria-pressed="false"] > svg:last-child {
+  visibility: hidden;
+}
+.fieldPair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 10px;
+}
+.fieldPair select {
+  width: 100%;
+  padding-inline: 7px;
+}
+#panel .smallSection {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+#panel .audition button {
+  white-space: normal;
+  padding-inline: 7px;
+  min-height: 32px;
+}
+#panel .audition button:first-child {
+  background: #22262f;
+  border-color: #3a404c;
+  color: #d6dae9;
+}
+#panel .audition button:first-child:hover {
+  border-color: var(--accent);
+}
+#panel .modeHelp {
+  color: #aab1c5;
+  font-size: 11px;
+  line-height: 1.6;
+}
+#panel .resultNames {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.resultNames button {
+  justify-content: flex-start;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.resultNames button.active {
+  background: #242b33;
+  border-color: var(--track);
+}
+.resultNames button span {
+  width: 9px;
+  height: 9px;
+  background: var(--track);
+  border-radius: 3px;
+}
+#panel .tuneKeys {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 2px;
+  margin-top: 11px;
+}
+.tuneKeys button {
+  background: #20222c;
+  border: 1px solid #313341;
+  color: #8e92a5;
+  padding: 6px 0;
+  display: block;
+  font:
+    10px/1.6 ui-monospace,
+    monospace;
+  border-radius: 4px;
+}
+.tuneKeys button.note {
+  background: #38314f;
+  color: #ded5ff;
+  border-color: #4b406d;
+}
+.tuneKeys button.root {
+  color: #1b1434;
+  background: var(--accent);
+  border-color: #c4b4ff;
+}
+#timeline {
+  min-height: 0;
+}
+#laneContent {
+  min-height: 0;
+}
+.lane:only-child {
+  height: 150px;
+}
+.lane:first-child:nth-last-child(2),
+.lane:nth-child(2):last-child {
+  height: 116px;
+}
+.laneHead {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+#panel .toggleRow {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.toggleRow button {
+  font-size: 11px;
+  padding: 7px 10px;
+}
+.toggleRow button.active {
+  background: #342d4c;
+  color: #dcd3ff;
+  border-color: #655591;
+}
+#panel .route {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+}
+@media (min-width: 1350px) {
+  :root {
+    --inspector: 334px;
+    --rail: 193px;
+  }
+}
+@media (max-width: 1400px) {
+  #howSelect {
+    display: none;
+  }
+  .editBar #fullClip {
+    margin-left: auto !important;
+  }
+}
+@media (max-width: 1150px) {
+  .editBar,
+  #editActions {
+    gap: 5px;
+    padding: 8px;
+  }
+  .seg button {
+    padding: 4px 6px;
+  }
+  #times input {
+    width: 63px;
+  }
+  #workflowBar button {
+    padding: 7px;
+    font-size: 11px;
+  }
+}
+@media (max-width: 600px) {
+  #workflowBar {
+    gap: 4px;
+  }
+  #workflowBar button {
+    flex: 1;
+    padding: 7px 5px;
+    flex-direction: column;
+    font-size: 10px;
+  }
+  #times {
+    order: 5;
+    flex-basis: 100%;
+  }
+  #times label {
+    flex: 1;
+  }
+  #times input {
+    flex: 1;
+    width: 52px;
+  }
+  #swapGroup {
+    flex-basis: 100%;
+  }
+  #swapGroup select {
+    flex: 1;
+    max-width: unset;
+  }
+  #panel .primary {
+    width: 100%;
+  }
+  .editBar {
+    padding: 6px;
+  }
+  #selection span {
+    height: 32px;
+    width: 18px;
+  }
+  #scope {
+    margin-top: 5px;
+  }
+}

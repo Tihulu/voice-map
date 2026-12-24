@@ -34,7 +34,7 @@ with wave.open(cal, "wb") as file:
         )
     )
 page = r"""<!doctype html><meta charset=utf-8><iframe src="./index.html" style="width:1250px;height:820px"></iframe><script type="module">
-import {inspectWave, readFrames} from './media.js';
+import {inspectWave, readFrames, WaveWriter} from './media.js';
 const w=document.querySelector('iframe').contentWindow, sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(f,label){for(let i=0;i<1200;i++){if(await f())return;await sleep(20);}throw Error('Timed out: '+label);}
 const ok=(v,s)=>{if(!v)throw Error(s);};
@@ -53,9 +53,9 @@ const tool=name=>d.querySelector('[data-tab='+name+']').click(),lanes=()=>d.quer
 tool('mixer');ok(d.querySelectorAll('#console .strip').length===1&&!get('console').hidden,'mixer');
 tool('channel');const ruler=get('ruler'),box=ruler.getBoundingClientRect();ruler.dispatchEvent(new w.MouseEvent('click',{clientX:box.left+box.width/2}));await sleep(50);
 press('Split at playhead');await sleep(50);await interact();ok(lanes()===2,'split');get('undo').click();ok(lanes()===1,'undo');get('redo').click();ok(lanes()===2,'redo');get('undo').click();
-tool('repair');press('Render cleaned track');await sleep(50);await interact();ok(lanes()===2,'repair');get('undo').click();ok(lanes()===1,'repair undo');
+tool('repair');adjust('Cleaning method','change','spectral');press('Render cleaned track');await sleep(50);await interact();ok(lanes()===2,'repair');get('undo').click();ok(lanes()===1,'repair undo');
 tool('midi');press('Transcribe track');await sleep(50);await interact();press('Save MID');await until(()=>captures.length===1,'MIDI');ok((await (await fetch(captures.pop()[1])).text()).startsWith('MThd'),'MIDI header');
-tool('speakers');ok(control('Number of speakers').value==='4','four speakers');
+tool('speakers');ok(d.querySelector('[data-mode=twoVoices]').getAttribute('aria-pressed')==='true','overlap mode');d.querySelector('[data-mode=speakers]').click();await sleep(20);ok(control('Number of speakers').value==='4','four speakers');
 tool('voice');adjust('Voice engine','change','rvc');adjust('Pitch tracker','change','pm');adjust('Fine tuning','input',23);press('Save preset');await sleep(40);press('Reset');await sleep(40);press('Recall preset');await sleep(40);ok(control('Fine tuning').value==='23'&&control('Pitch tracker').value==='pm','RVC recall');adjust('Voice engine','change','ref');
 tool('channel');
 adjust('Pitch shift','input',12);press('Apply transposition');await sleep(50);await interact();
@@ -68,7 +68,38 @@ get('exportMix').click();await sleep(50);await interact();const mix=await(await 
 get('saveProject').click();const [name,url]=captures.pop();ok(name==='Stereo test.vmap','project title');const project=await(await fetch(url)).blob();w.confirm=()=>true;
 fileInput('projectFile',new w.File([project],name));await interact();ok(d.querySelectorAll('.lane').length===2&&get('title').value==='Stereo test','project reopen');
 d.querySelector('[data-tab=voice]').click();ok(get('panel').textContent.includes('Target reference.wav'),'reference missing after reopening');const solo=d.querySelectorAll('.ms')[3];solo.click();await until(()=>d.querySelectorAll('.ms')[3].getAttribute('aria-pressed')==='true','solo');
-ok(!errors.length,'browser errors '+errors.join(';'));await fetch('./qa-result',{method:'POST',body:'PASS · Mixer, split, undo/redo, repair, MIDI, RVC presets, preview, WAV import, waveform, transport, 220→440 Hz, original length, voice bypass, mute/solo, pan, aligned 24-bit mix, portable project'});
+const sw=new WaveWriter(44100,2),dry=(await readFrames(wav,await inspectWave(wav),0,88200))[0];
+sw.write([dry,Float32Array.from(dry,x=>-.6*x)]);
+fileInput('audioFiles',new w.File([sw.finish()],'Interview.wav',{type:'audio/wav'}));
+await interact();tool('speakers');
+d.querySelector('[data-mode=stereoMics]').click();await sleep(20);press('Create two tracks');await sleep(50);await interact();
+ok(lanes()===5&&get('panel').textContent.includes('Review both voices'),'dual microphones');
+tool('channel');
+const setTime=(id,x)=>{get(id).value=x;get(id).dispatchEvent(new w.Event('change'));};
+setTime('inTime',.4);setTime('outTime',1.2);
+ok(get('swapTarget').selectedOptions[0].textContent.includes('Speaker B'),'linked pair');
+const channelSamples=async()=>{press('Export channel WAV');await until(()=>captures.length===1,'export');
+ const clip=await(await fetch(captures.pop()[1])).blob(),m=await inspectWave(clip);
+ ok(m.frames===88200&&m.channels===1,'channel alignment'); return (await readFrames(clip,m,0,m.frames))[0];};
+const passage=async action=>{d.querySelector('[data-edit='+action+']').click();await sleep(40);await interact();};
+const checkOutside=(ref,data)=>ok(data.every((x,i)=>i>=17640&&i<52920||x===ref[i]),'unexpected edit outside selection');
+const origA=await channelSamples();
+await passage('swap');const swappedA=await channelSamples();
+checkOutside(origA,swappedA);ok(Math.abs(swappedA[20000]+.6*dry[20000])<1e-5,'A swap');
+d.querySelectorAll('.laneTitle')[4].click();await sleep(30);const swappedB=await channelSamples();
+ok(Math.abs(swappedB[20000]-dry[20000])<1e-5,'B swap');
+get('undo').click();ok((await channelSamples()).every((x,i)=>x===origA[i]),'atomic undo');
+get('redo').click();d.querySelectorAll('.laneTitle')[3].click();await sleep(30);
+ok((await channelSamples()).every((x,i)=>x===swappedA[i]),'atomic redo');
+await passage('silence');const muted=await channelSamples();checkOutside(origA,muted);
+ok(muted.slice(18000,52000).every(x=>x===0),'silence selection');get('undo').click();
+tool('tune');press('Hard tune');await sleep(30);adjust('Concert A','input',456);
+press('Apply to selection');await sleep(60);await interact();tool('channel');const tuned=await channelSamples();
+checkOutside(origA,tuned);ok(tuned.some((x,i)=>Math.abs(x-swappedA[i])>.015),'pitch edit did nothing');
+tool('repair');adjust('Cleaning method','change','spectral');press('Clean both channels');await sleep(60);await interact();
+tool('channel');checkOutside(origA,await channelSamples());
+get('clearRange').click();ok(get('editActions').hidden,'selection not cleared');
+ok(!errors.length,'browser errors '+errors.join(';'));await fetch('./qa-result',{method:'POST',body:'PASS · Mixer, split, undo/redo, repair, MIDI, RVC presets, preview, WAV import, waveform, transport, 220→440 Hz, original length, voice bypass, mute/solo, pan, aligned 24-bit mix, portable project, stereo mics, selection swap and undo, silence, Auto tune, paired cleaning and intact surrounding samples'});
 }catch(e){await fetch('./qa-result',{method:'POST',body:'FAIL '+e.stack});}</script>"""
 
 

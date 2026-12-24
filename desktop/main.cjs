@@ -469,6 +469,19 @@ function setupProtocol() {
     return new Response(r.body, { status: r.status, headers });
   });
 }
+function discardChanges() {
+  return (
+    dialog.showMessageBoxSync(mixer, {
+      type: "warning",
+      buttons: ["Keep editing", "Discard and close"],
+      defaultId: 0,
+      cancelId: 0,
+      message: "Close the studio and discard unsaved changes?",
+      detail:
+        "Save your project before closing to keep the current tracks and edits.",
+    }) === 1
+  );
+}
 function createMixer() {
   mixer = new BrowserWindow({
     width: 1380,
@@ -486,6 +499,9 @@ function createMixer() {
     },
   });
   secureWindow(mixer, (url) => url.startsWith(studio));
+  mixer.webContents.on("will-prevent-unload", (event) => {
+    if (quitting || discardChanges()) event.preventDefault();
+  });
   mixer.on("closed", () => {
     mixer = null;
   });
@@ -544,6 +560,15 @@ if (!smoke && !app.requestSingleInstanceLock()) {
     if (quitting || (!child && !active)) return;
     e.preventDefault();
     (async () => {
+      if (
+        mixer &&
+        (await mixer.webContents
+          .executeJavaScript("window.hasStudioChanges?.()")
+          .catch(() => false)) &&
+        mixer &&
+        !discardChanges()
+      )
+        return;
       const job = backend ? await api("status").catch(() => null) : null;
       if ((job && ["running", "stopping"].includes(job.phase)) || active) {
         const { response } = await dialog.showMessageBox({

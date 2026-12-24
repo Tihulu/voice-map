@@ -12,7 +12,7 @@ export async function inspectWave(blob) {
   )
     return null;
   let format, data;
-  for (let p = 12; p + 8 <= blob.size;) {
+  for (let p = 12; p + 8 <= blob.size; ) {
     const h = new DataView(await blob.slice(p, p + 8).arrayBuffer()),
       k = fourCC(h, 0),
       size = h.getUint32(4, true),
@@ -177,12 +177,30 @@ export async function importAudio(file, ctx) {
   const blob = writer.finish();
   return { blob, meta: await inspectWave(blob) };
 }
-export async function peakEnvelope(blob, m, signal) {
-  const bins = Math.min(900, m.frames),
-    peaks = new Float32Array(bins);
-  for (let start = 0; start < m.frames; start += 131072) {
+export async function peakEnvelope(
+  blob,
+  m,
+  signal,
+  previous = null,
+  section = null,
+) {
+  // Retain a high-resolution peak map for long conversations. Re-read only
+  // the touched bins after a range edit. Old maps remain available to undo.
+  const bins = Math.min(
+    360000,
+    Math.max(2048, Math.ceil((m.frames / m.rate) * 45)),
+    m.frames,
+  );
+  const patch = previous?.length === bins && section;
+  const peaks = patch ? previous.slice() : new Float32Array(bins);
+  const first = patch ? Math.floor((section.first * bins) / m.frames) : 0;
+  const last = patch ? Math.ceil((section.last * bins) / m.frames) : bins;
+  peaks.fill(0, first, last);
+  const from = Math.ceil((first * m.frames) / bins),
+    to = Math.ceil((last * m.frames) / bins);
+  for (let start = from; start < to; start += 131072) {
     signal?.throwIfAborted();
-    const count = Math.min(131072, m.frames - start),
+    const count = Math.min(131072, to - start),
       planes = await readFrames(blob, m, start, count);
     for (let i = 0; i < count; i++) {
       const k = Math.floor(((start + i) * bins) / m.frames);
@@ -191,7 +209,7 @@ export async function peakEnvelope(blob, m, signal) {
       if (h > peaks[k]) peaks[k] = h;
     }
   }
-  return Array.from(peaks);
+  return peaks;
 }
 export const duration = (t) => t.meta.frames / t.meta.rate;
 export const endTime = (tracks) =>
