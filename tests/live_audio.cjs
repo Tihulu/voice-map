@@ -20,7 +20,7 @@ async function run(){
   const pageErrors=[];
   page.on("pageerror",e=>{pageErrors.push(e.message);console.log("Page error",e.message);});
   page.setDefaultTimeout(75000);
-  await page.goto(site+"?v=0.7.6-r2");
+  await page.goto(site+"?v=0.7.7");
   await page.waitForFunction(()=>window.studioReady);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
   const click=name=>page.getByRole("button",{name,exact:true}).click();
@@ -194,6 +194,20 @@ async function run(){
     console.log("Word click",await page.locator("#clock").textContent());
     if(await page.locator("#play").getAttribute("aria-label")==="Pause")await page.locator("#play").click();
   }
+  // The recorder and arrangement modules must already be in the local
+  // service-worker cache, even on first opening Music production offline.
+  await page.locator('[data-view="music"]').click();
+  const production=page.locator("#musicDesk[open]");
+  await production.locator("[data-copy]").click();
+  await production.locator(".daw-clip").waitFor();
+  await production.locator("[data-zoom]").selectOption("2048");
+  await page.waitForFunction(()=>document.querySelector(".daw-ruler").clientWidth>100000);
+  assert(await production.locator("canvas").first().evaluate(c=>c.width>0 && c.width<=8192));
+  await production.locator("[data-zoom]").selectOption("1");
+  await production.locator("[data-mute]").first().click();
+  await production.locator("[data-close]").click();
+  assert.equal(await page.locator(".lane.muted").count(),0);
+  console.log("PASS · Offline Music production, 200-minute editor copy, 2048x bounded waveform, isolated mute");
   assert.ok(interactionChecks>0);
   console.log("PASS · open Jobs and check playback, channel and mixer controls during processing",interactionChecks);
   console.log("Network hosts",Array.from(new Set(requests)),"non-GET or body requests",failures);
