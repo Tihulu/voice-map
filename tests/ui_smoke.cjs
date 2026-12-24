@@ -23,8 +23,18 @@ for _ in range(600):
 if item["action"] == "recipe":
     # Echo the editor's silent context. No model or generated audio is involved.
     source = item["source"]
-    take = dict(number=1, seed=42, audio=source, files=[source])
-    result = dict(goal="music", takes=[take], files=[source], folder=str(Path(source).parent))
+    folder = Path(source).parent
+    if item.get("goal") == "vocals":
+        result = dict(goal="vocals", files=[source,source], folder=str(folder))
+    elif item.get("mode") == "compose":
+        # Simulate the completion payload with two copies of existing silence.
+        paths = [source,str(folder / "alternate.wav")]
+        Path(paths[1]).write_bytes(Path(source).read_bytes())
+        takes = [dict(number=i+1,seed=42+i,audio=f,files=[f]) for i,f in enumerate(paths)]
+        result = dict(goal="music",recipe=dict(mode="compose"),takes=takes,files=paths,folder=str(folder))
+    else:
+        take = dict(number=1, seed=42, audio=source, files=[source])
+        result = dict(goal="music", takes=[take], files=[source], folder=str(folder))
 else:
     result = dict(tracks=["/out/new.wav"], folder="/out", mix="/out/mix.wav")
 print("VM_RESULT " + json.dumps(result))
@@ -310,6 +320,48 @@ async function exerciseArranger(cmd, evaluate, waitFor) {
     assert.deepEqual(await regions(), before, "Undo did not restore the original split");
   }
   console.log("PASS · Region fill selection, silent context, take preview, replacement, undo and stale take guard.");
+  if (await evaluate(panel)) await click("close-fill");
+  const input = fs.readdirSync(projectDir,{recursive:true}).find(f=>f.endsWith(".wav"));
+  const file = JSON.stringify(path.join(projectDir,input));
+  await click("clear");
+  await click("home");
+  await click("play");
+  await waitFor(`${control("play")}.getAttribute('aria-pressed')==='true'`);
+  fs.writeFileSync(finish,"");
+  await evaluate(`launch("recipe",{goal:"music",mode:"compose",takes:2,source:${file}})`);
+  await count(5);
+  assert.equal(await evaluate(`${control("play")}.getAttribute('aria-pressed')`),"true","Render interrupted playback");
+  await click("stop");
+  const channelStates = () => evaluate(`Array.from(document.querySelectorAll(".vm-daw .daw-track"),r=>
+    [r.querySelector(".daw-name").value,r.querySelector("[data-mute]").getAttribute("aria-pressed")])`);
+  assert.deepEqual((await channelStates()).slice(2),[["Song · Take 1","false"],["Song · Take 2","true"]]);
+  await evaluate('productionDone(productionResults.music,{request:{project},musicSession:musicDesk.sessionId()})');
+  await evaluate('productionDone(productionResults.music,{request:{project},musicSession:musicDesk.sessionId()+1})');
+  await count(5);
+  await click("undo");
+  assert.deepEqual(await regions(),before,"Undo must remove the entire batch");
+  await evaluate('productionDone(productionResults.music,{request:{project},musicSession:musicDesk.sessionId()+1})');
+  assert.deepEqual(await regions(),before,"A different session must not receive music");
+  await click("redo");
+  await count(5);
+  await click("undo");
+  console.log("PASS · Automatic take insertion, alternatives muted, replay guard, stale session, atomic undo and redo.");
+  await evaluate(`${q(".daw-name")}.click()`);
+  await click('track-action="stems"');
+  await waitFor('document.querySelector(".daw-stems[open]")');
+  await shot("stems");
+  await click("stem-run");
+  await waitFor("document.querySelectorAll('.vm-daw .daw-track').length === 4");
+  const layers = await channelStates();
+  assert.equal(layers[0][1],"true");
+  assert.deepEqual(layers.slice(1,3),[["Room tone · Vocals","false"],["Room tone · Instrumental","false"]]);
+  assert.deepEqual((await regions()).at(-1),before.at(-1));
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll(".vm-daw .daw-track")].slice(1,3)
+    .map(r=>[...r.querySelectorAll('input[type=range]')].map(e=>Number(e.value)))`),[[-3,.25],[-3,.25]]);
+  await click("undo");
+  assert.deepEqual(await regions(),before,"Split undo must restore the exact source arrangement");
+  fs.unlinkSync(finish);
+  console.log("PASS · Native channel picker, isolated multi-region source, faders, timing and one-step undo.");
 }
 
 async function run() {

@@ -680,6 +680,10 @@ fn handle(app: Arc<App>, mut req: Request) {
                 "text/javascript; charset=utf-8",
                 include_bytes!("../web/arranger.js"),
             )),
+            "/channel-stems.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/channel-stems.js"),
+            )),
             "/arranger-view.js" => Some((
                 "text/javascript; charset=utf-8",
                 include_bytes!("../web/arranger-view.js"),

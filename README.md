@@ -34,9 +34,25 @@ Open **Music production** in the sidebar. On desktop it opens the Production Stu
 4. **Save** writes a portable `.vmap` with the full source recordings, including audio outside trimmed regions. Reopen it in Music production to keep editable clips, channel grouping, tempo and meter. The main editor shows one track per clip. If you only want to share what you hear, **Export WAV** writes the full mix as 24-bit stereo at 44.1 kHz, respecting mute, solo, gain and pan.
 5. On desktop, select **Project folder** for project saves and mixes. New files get a suffix if the name is taken. Open **Production tools** to work on additional takes or master a mix. **Add to arrangement** brings an exported WAV into the session without replacing existing tracks. Save before closing the window.
 
+### Generated takes
+
+On desktop, **Music production → Production tools → Render music** adds each finished take to the open arrangement at time zero. Only the first take in a batch starts unmuted. Use **M** or **S** to compare alternatives. **Undo** removes the batch in one step and leaves its exported files on disk.
+
+An added instrument gets its own track with the chosen layer gain. Extending a take adds the full extension once. The additional mix or tail is still available in **Latest takes**. **AI Fill** keeps its preview and apply step. If you open a different project while rendering, the previous job cannot add tracks to your new session. Check **Activity** for the files.
+
+### Separate a channel
+
+Click a track name or **⋯** and choose **Separate stems** in the main editor, Mixer or Music production.
+
+- **Vocals + instrumental** gives two tracks aligned with the source. In Music production click either part to leave just the other one selected.
+- Choose **Four stems** in Music production or **Custom** in the main editor. Select any combination of **Vocals**, **Drums**, **Bass** and **Other**. Other includes the remaining instruments together. Then click **Create tracks** with the displayed track count.
+- For an entire track the original is muted for comparison. Stems retain its timing, volume, pan, mute and solo settings. **Undo** restores the original channel and removes the new tracks. In the main editor you can also limit processing to a selected range.
+
+Separation uses the chosen channel, including trims and gaps between clips. Other tracks stay out of the input. Editing that channel’s audio before separation finishes invalidates the result. The first run downloads about 79 MB of models. The desktop app uses the main mixer’s model folder and job queue. Keep that window open during separation. In the standalone native server without Electron, the local UVR tool provides vocal and instrumental isolation. The four groups are available in the packaged app and Web Studio.
+
 ### Channel controls
 
-Click **⋯** by a track name, or right-click its header in the main editor, Mixer or Production Studio. **Move up** and **Move down** change the order without changing the audio timing. **Duplicate track** copies the channel and all its clips. You can rename, mix and edit the copy separately. **Remove track** takes the channel out of the session and leaves the original audio file on disk. Use **Undo** to bring it back.
+Click a track name or **⋯**, or right-click its header in the main editor, Mixer or Production Studio. **Move up** and **Move down** change the order without changing the audio timing. **Duplicate track** copies the channel and all its clips. You can rename, mix and edit the copy separately. **Remove track** takes the channel out of the session and leaves the original audio file on disk. Use **Undo** to bring it back.
 
 Choose **Export aligned WAV** in the main editor or **Export track WAV** in Production Studio. Both write a 24-bit stereo WAV from zero to the end of the project, including gaps and the track’s volume and pan. Other channels, including soloed channels, are excluded. You can export a muted take without unmuting it. Import channel WAVs at time zero in your DAW. For the original recording without mixer settings or silence padding, use the main editor’s channel **WAV** button.
 

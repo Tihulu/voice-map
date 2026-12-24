@@ -1003,7 +1003,8 @@ details .field {
   box-shadow: -5px 0, 5px 0;
 }
 .channelMore:hover,
-.channelMore[aria-expanded="true"] {
+.channelMore[aria-expanded="true"],
+.stripHead .laneSelect[aria-expanded="true"] {
   color: var(--track);
   border-color: #494b60;
   background: #333344;
@@ -2058,6 +2059,7 @@ dialog::backdrop {
   gap:7px;
 }
 #panel .stemModes, .stemlist {margin-top:12px}
+#panel .stemModes [data-stem-mode="pair"] {grid-column:1 / -1}
 #panel .stemChoice {
   justify-content:flex-start;
   white-space:normal;

@@ -562,3 +562,45 @@ dialog#musicDesk::backdrop { background:#090c10e8; }
   .vm-daw .daw-edit button { min-width:26px; padding-inline:4px; }
   .vm-daw .daw-edit .daw-buttons b { display:none; }
 }
+
+/* Keep the picker inside its own studio, including when nested in a web dialog. */
+.vm-daw .daw-stems {
+  box-sizing:border-box; width:min(415px,calc(100vw - 28px)); max-height:calc(100dvh - 26px);
+  margin:auto; padding:19px; color:#f1f5fd; background:#1b222d;
+  border:1px solid #495568; border-radius:15px; box-shadow:0 20px 70px #03070fa6;
+  font:inherit; text-align:left; overflow:auto;
+}
+.vm-daw .daw-stems::backdrop { background:#060b1470; }
+.vm-daw .daw-stems :is(header,footer) {
+  display:flex; position:static; flex-wrap:wrap; height:auto; background:none; padding:0;
+  align-items:center; justify-content:space-between; gap:9px; border:none;
+}
+.vm-daw .daw-stems header { font-size:17px; font-weight:650; }
+.vm-daw .daw-stems header button { font-size:20px; padding:0; background:transparent; }
+.vm-daw .daw-stems strong {
+  display:block; font-size:13px; color:var(--color); margin:4px 0 16px;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.vm-daw .daw-stems :is(.stem-presets,.stem-choices) {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-bottom:13px;
+}
+.vm-daw .daw-stems .stem-presets { grid-template-columns:1.55fr 1fr; }
+.vm-daw .daw-stems button { white-space:normal; height:auto; min-height:32px; padding:6px; }
+.vm-daw .daw-stems .stem-choices button {
+  justify-content:flex-start; min-height:42px; gap:10px; padding:9px;
+}
+.vm-daw .daw-stems .stem-choices button::before {
+  content:""; border-radius:4px; width:15px; height:15px; color:#122721; background:#141a23;
+  border:1px solid #566173; line-height:14px;
+}
+.vm-daw .daw-stems .stem-choices [aria-pressed=true]::before {
+  content:"✓"; background:var(--d-accent); border-color:transparent;
+}
+.vm-daw .daw-stems .stem-choices button:disabled { opacity:1; }
+.vm-daw .daw-stems p,.vm-daw .daw-stems small { font-size:12px; color:#bcc8d8; margin:4px 0; line-height:1.5; }
+.vm-daw .daw-stems footer { border-top:1px solid #374454; padding-top:14px; margin-top:18px; }
+.vm-daw .daw-stems [data-stem-run] { padding:8px 14px; color:#0a2b21; background:var(--d-accent); }
+.vm-daw .daw-stems [data-stem-run]:enabled:hover { background:#9cf4da; color:#12332c; }
+.vm-daw .daw-name[readonly] { cursor:pointer; }
+.vm-daw .daw-name[readonly]:hover { color:var(--color); }
+.vm-daw .daw-track-menu [data-track-action=stems] { color:#b9c9ff; }

@@ -35,3 +35,7 @@ contextBridge.exposeInMainWorld("voiceMapDesktop", {
     return () => ipcRenderer.removeListener("studio:progress", cb);
   },
 });
+
+ipcRenderer.on("studio:stems", event => {
+  if (event.ports.length === 1) window.postMessage("vm:stem-request", "*", event.ports);
+});

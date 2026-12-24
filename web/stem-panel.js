@@ -1,15 +1,22 @@
 import { stemNames, stemPlan } from "./stems.js";
 
 const preferences = new WeakMap();
+// A channel action starts on the entire source. Keep a previously drawn
+// range available for playback and let a new selection opt back into edits.
+const ignoredRange = new WeakMap();
 const modes = [
+  ["pair", "Vocals + instrumental"],
   ["auto", "Auto detect"],
   ["voice", "Voice only"],
   ["instrumental", "Instrumental"],
   ["custom", "Custom"],
 ];
 
-export function setStemMode(track, mode) {
-  preferences.set(track, { ...preferences.get(track), mode });
+export function setStemMode(track, mode, range = null) {
+  const previous = mode === "pair" ? {} : preferences.get(track);
+  preferences.set(track, { ...previous, mode });
+  if (range) ignoredRange.set(track, range);
+  else ignoredRange.delete(track);
 }
 
 export async function removeMusic(source, signal, processAudio) {
@@ -34,6 +41,10 @@ export function stemPanel(panel, track, ui) {
   let selectedDevice = device;
   const modeRow = actionRow(modes, settings.mode, (mode) => {
     settings.mode = mode;
+    if (mode === "pair") {
+      settings.selected = [...stemNames];
+      settings.combine = false;
+    }
     refresh();
   });
   modeRow.classList.add("stemModes");
@@ -65,7 +76,20 @@ export function stemPanel(panel, track, ui) {
   const summary = node("p", null, "stemSummary");
   summary.setAttribute("aria-live", "polite");
 
-  const options = () => ({targets:[track],settings:{plan:settings,device:selectedDevice}});
+  const range = transport.range;
+  let useRange = !!range && ignoredRange.get(track) !== range;
+  const scope = check("Only split the selected range", useRange, (checked) => {
+    useRange = checked;
+    if (checked) ignoredRange.delete(track);
+    else ignoredRange.set(track, range);
+    refresh();
+  });
+  const hint = textLine("");
+  const options = () => ({
+    targets: [track],
+    wholeTrack: !useRange,
+    settings: { plan: settings, device: selectedDevice },
+  });
   const run = (source, signal) =>
     processAudio(
       { op: "split", track: source, settings:jobFor(signal).settings.plan, device:jobFor(signal).settings.device },
@@ -93,6 +117,7 @@ export function stemPanel(panel, track, ui) {
     preferences.set(track, { ...settings });
     for (const [i, child] of Array.from(modeRow.children).entries()) {
       const current = modes[i][0] === settings.mode;
+      child.dataset.stemMode = modes[i][0];
       child.classList.toggle("active", current);
       child.setAttribute("aria-pressed", String(current));
     }
@@ -110,6 +135,7 @@ export function stemPanel(panel, track, ui) {
     const auto = settings.mode === "auto";
     const fullMix = custom && settings.combine && kept.length === 4;
     description.textContent = {
+      pair: "One vocal track and one backing track. Choose Custom to split drums, bass and other instruments separately.",
       auto: "Keep stems with a clear signal. Auto can miss quiet parts or include leakage. Choose Custom to force a stem.",
       voice: "Keep vocals or speech on one track and reduce the backing music. Voices stay together.",
       instrumental: "Keep drums, bass and other instruments together on one track, with vocals reduced.",
@@ -117,6 +143,9 @@ export function stemPanel(panel, track, ui) {
         ? "Combining all four stems keeps the original mix. Deselect a stem to remove it."
         : "Choose the parts to keep. Other includes instruments outside vocals, drums and bass.",
     }[settings.mode];
+    hint.textContent = useRange
+      ? "Only the selected passage will be replaced by aligned tracks."
+      : "Entire track. The original stays muted for comparison.";
     const count = plan.length;
     summary.textContent = auto
       ? "Up to 4 tracks · full passage checked"
@@ -136,14 +165,13 @@ export function stemPanel(panel, track, ui) {
   panel.append(
     node("h3", "Separate vocals and instruments"),
     modeRow, description, parts, combine, summary,
+    ...(range ? [scope] : []),
+    hint,
     select("Processing device", [
       ["auto", "Automatic · WebGPU / WASM"],
       ["wasm", "WASM · CPU"],
     ], selectedDevice, (value) => { selectedDevice = value; }),
     player, render,
-    textLine(transport.range
-      ? "Only the selection will be replaced by aligned tracks."
-      : "The source stays muted for comparison."),
     textLine("About 79 MB on first separation. All four models contribute to each result."),
   );
   refresh();

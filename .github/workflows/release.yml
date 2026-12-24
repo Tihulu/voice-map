@@ -146,7 +146,7 @@ jobs:
             echo "Version $tag is already published; bump the version for a new immutable package."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Select words in a script and preview their pronunciation. Turkish speakers now have a Steady reading preset and support longer name suffixes, alternative apostrophes and per-speaker dictionaries. On Mac, AI Fill checks Metal capability before loading the model and starts directly on CPU when necessary. Includes channel menus, aligned WAV export and anchored pinch zoom." *.deb *.dmg SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Music production adds generated takes directly to the arrangement and mutes alternative takes. Choose Separate stems from a track name or its menu to create vocals and backing, or select vocals, drums, bass and other instruments individually. Whole-channel separation retains the source muted for comparison and supports undo. The desktop app shares the mixer’s local model storage and processing queue." *.deb *.dmg SHA256SUMS
   verify-installers:
     needs: publish
     uses: ./.github/workflows/validate-install.yml

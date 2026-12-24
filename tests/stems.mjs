@@ -14,6 +14,10 @@ const { removeMusic } = await studio("stem-panel.js");
 const wasm = await readFile(join(web, "vendor/studio-dsp.wasm"));
 
 assert.throws(() => stemPlan({ mode: "custom", selected: [] }), /Select/);
+assert.deepEqual(stemPlan({ mode: "pair", combine: true, selected: ["Bass"] }), [
+  { name: "Vocals", parts: ["Vocals"] },
+  { name: "Instrumental", parts: ["Drums", "Bass", "Other"] },
+]);
 for (let n = 1; n <= 4; n++) {
   const selected = stemNames.slice(0, n);
   const routes = stemPlan({ mode: "custom", selected });
@@ -109,6 +113,13 @@ assert(Math.abs(Object.values(full).reduce((a, b) => a + b) - 0.5) < 0.0001);
 const voice = await render({ mode: "voice" });
 const backing = await render({ mode: "instrumental" });
 assert(Math.abs(voice.Vocals + backing.Instrumental - 0.5) < 0.0001);
+// Both routes share one model pass. Even a silent intro must leave both
+// tracks at the source's exact frame count and stereo placement.
+const pair = await render({ mode: "pair" }, { channels: 2, start: stride });
+assert.deepEqual(Object.keys(pair), ["Vocals", "Instrumental"]);
+assert(Math.abs(pair.Vocals - voice.Vocals) < 0.0001);
+assert(Math.abs(pair.Instrumental - backing.Instrumental) < 0.0001);
+assert.deepEqual(await render({ mode: "pair" }, { silent: true }), { Vocals: 0, Instrumental: 0 });
 const combined = await render({
   mode: "custom", selected: ["Vocals", "Drums"], combine: true,
 });
