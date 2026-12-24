@@ -1,3 +1,4 @@
+import { inspectAiff, swapEncoding } from "./aiff.js";
 // PCM is read by range for playback, peak generation, inference and export.
 export const MIX_RATE = 44100;
 export const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -5,6 +6,12 @@ const fourCC = (v, at) =>
   String.fromCharCode(...new Uint8Array(v.buffer, v.byteOffset + at, 4));
 export async function inspectWave(blob) {
   const head = new DataView(await blob.slice(0, 12).arrayBuffer());
+  if (
+    head.byteLength === 12 &&
+    fourCC(head, 0) === "FORM" &&
+    ["AIFF", "AIFC"].includes(fourCC(head, 8))
+  )
+    return inspectAiff(blob, head);
   if (
     head.byteLength !== 12 ||
     fourCC(head, 0) !== "RIFF" ||
@@ -44,7 +51,7 @@ export async function inspectWave(blob) {
   if (
     !(
       (type === 1 && [8, 16, 24, 32].includes(bits)) ||
-      (type === 3 && bits === 32)
+      (type === 3 && [32, 64].includes(bits))
     ) ||
     channels > 2 ||
     channels < 1
@@ -63,11 +70,13 @@ export async function readFrames(blob, m, start, count) {
   const bytes = await blob
     .slice(m.offset + start * m.align, m.offset + (start + n) * m.align)
     .arrayBuffer();
+  if (m.container) swapEncoding(new Uint8Array(bytes), m);
   const v = new DataView(bytes);
   for (let i = 0, p = 0; i < n; i++)
     for (let c = 0; c < m.channels; c++, p += m.bits / 8) {
       let s;
-      if (m.type === 3) s = v.getFloat32(p, true);
+      if (m.type === 3)
+        s = m.bits === 64 ? v.getFloat64(p, true) : v.getFloat32(p, true);
       else if (m.bits === 16) s = v.getInt16(p, true) / 32768;
       else if (m.bits === 24)
         s =
@@ -99,8 +108,9 @@ export async function atRate(blob, m, outStart, count, rate) {
     return out;
   });
 }
-export function pcmHeader(rate, channels, frames) {
-  const size = frames * channels * 3;
+export function pcmHeader(rate, channels, frames, bits = 24, type = 1) {
+  const align = (channels * bits) / 8,
+    size = frames * align;
   if (size + 36 > 0xffffffff)
     throw Error(
       "This export exceeds the 4 GB WAV limit. Export a shorter selection.",
@@ -114,15 +124,45 @@ export function pcmHeader(rate, channels, frames) {
   id("WAVE", 8);
   id("fmt ", 12);
   v.setUint32(16, 16, true);
-  v.setUint16(20, 1, true);
+  v.setUint16(20, type, true);
   v.setUint16(22, channels, true);
   v.setUint32(24, rate, true);
-  v.setUint32(28, rate * channels * 3, true);
-  v.setUint16(32, channels * 3, true);
-  v.setUint16(34, 24, true);
+  v.setUint32(28, rate * align, true);
+  v.setUint16(32, align, true);
+  v.setUint16(34, bits, true);
   id("data", 36);
   v.setUint32(40, size, true);
   return b;
+}
+// Yield complete PCM frames for file output and transfers to the local RVC engine.
+export async function* waveChunks({ blob, meta: m }, signal, progress) {
+  const maxBytes = 4 * 1024 * 1024;
+  if (!m.container) {
+    for (let pos = 0; pos < blob.size; pos += maxBytes) {
+      signal?.throwIfAborted();
+      yield new Uint8Array(await blob.slice(pos, pos + maxBytes).arrayBuffer());
+      progress?.(Math.min(1, (pos + maxBytes) / blob.size));
+    }
+    return;
+  }
+  const header = pcmHeader(m.rate, m.channels, m.frames, m.bits, m.type);
+  const length = m.align * m.frames;
+  if (length % 2) new DataView(header).setUint32(4, length + 37, true);
+  yield new Uint8Array(header);
+  const block = Math.floor(maxBytes / m.align) * m.align;
+  for (let offset = 0; offset < length; offset += block) {
+    signal?.throwIfAborted();
+    const start = m.offset + offset;
+    const pcm = new Uint8Array(
+      await blob
+        .slice(start, start + Math.min(block, length - offset))
+        .arrayBuffer(),
+    );
+    swapEncoding(pcm, m);
+    yield pcm;
+    progress?.((offset + pcm.byteLength) / length);
+  }
+  if (length % 2) yield new Uint8Array(1);
 }
 export class WaveWriter {
   constructor(rate, channels) {
@@ -154,14 +194,21 @@ export class WaveWriter {
   }
 }
 export async function importAudio(file, ctx) {
-  let meta = await inspectWave(file);
+  if (!file.size)
+    throw Error("This file is empty. Choose a recording that contains audio.");
+  const meta = await inspectWave(file);
   if (meta) return { blob: file, meta };
+  if (/\.(aif|aiff|aifc)$/i.test(file.name || ""))
+    throw Error(
+      "No AIFF header found. Make sure the file is fully downloaded and has the correct extension.",
+    );
   let decoded;
   try {
-    decoded = await ctx.decodeAudioData(await file.arrayBuffer());
+    const context = typeof ctx === "function" ? ctx() : ctx;
+    decoded = await context.decodeAudioData(await file.arrayBuffer());
   } catch {
     throw Error(
-      "This browser could not decode the recording. Try PCM WAV, MP3 or a supported audio format.",
+      "The system decoder could not open this format. Try uncompressed AIFF or PCM WAV. For long recordings, avoid compressed files.",
     );
   }
   if (decoded.numberOfChannels > 2)
@@ -183,6 +230,7 @@ export async function peakEnvelope(
   signal,
   previous = null,
   section = null,
+  progress = null,
 ) {
   // Retain a high-resolution peak map for long conversations. Re-read only
   // the touched bins after a range edit. Old maps remain available to undo.
@@ -198,9 +246,15 @@ export async function peakEnvelope(
   peaks.fill(0, first, last);
   const from = Math.ceil((first * m.frames) / bins),
     to = Math.ceil((last * m.frames) / bins);
-  for (let start = from; start < to; start += 131072) {
+  const step = m.frames > m.rate * 600 ? 524288 : 131072;
+  let tick = 0;
+  for (let start = from; start < to; start += step) {
     signal?.throwIfAborted();
-    const count = Math.min(131072, to - start),
+    if (progress && Date.now() >= tick) {
+      progress((start - from) / (to - from));
+      tick = Date.now() + 150;
+    }
+    const count = Math.min(step, to - start),
       planes = await readFrames(blob, m, start, count);
     for (let i = 0; i < count; i++) {
       const k = Math.floor(((start + i) * bins) / m.frames);

@@ -2,7 +2,7 @@ name: Publish WebAssembly studio
 on:
   push:
     branches: [main]
-    paths: ['web/**', 'packaging/build-web.py', 'packaging/build-narration.py', 'packaging/OPEN-SOURCE-NOTICES.txt', '.github/workflows/pages.yml', 'tests/web_studio.py']
+    paths: ['web/**', 'packaging/build-web.py', 'packaging/build-narration.py', 'packaging/OPEN-SOURCE-NOTICES.txt', '.github/workflows/pages.yml', 'tests/web_studio.py', 'tests/aiff.mjs']
   workflow_dispatch:
 permissions:
   contents: write
@@ -26,6 +26,7 @@ jobs:
           python3 tests/web_studio.py target/web
           python3 tests/tune_smoke.py target/web
           node tests/repair_smoke.mjs target/web
+          node tests/aiff.mjs target/web
       - name: Publish the built site to the GitHub Pages branch
         env:
           GH_TOKEN: ${{ github.token }}

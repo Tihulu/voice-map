@@ -62,7 +62,14 @@ jobs:
           codesign --verify --deep --strict "$folder/Voice Map.app"
           python3 tests/native_smoke.py "$folder/Voice Map.app/Contents/MacOS/voice-map"
           "$folder/Voice Map.app/Contents/MacOS/Electron" --studio-smoke-test
+          ditto "$folder/Voice Map.app" "$RUNNER_TEMP/Voice Map.app"
           hdiutil detach "$folder"
+      - name: Read both ends of a 2.28 GB stereo AIFF in packaged Electron
+        if: runner.os == 'macOS'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/browser-test"
+          "$RUNNER_TEMP/browser-test/bin/python" -m pip install -q websockets==15.0.1
+          VM_ELECTRON=1 BROWSER="$RUNNER_TEMP/Voice Map.app/Contents/MacOS/Electron" "$RUNNER_TEMP/browser-test/bin/python" tests/aiff_browser.py
       - uses: actions/setup-node@v4
         if: runner.os == 'Linux'
         with:
@@ -120,7 +127,7 @@ jobs:
             echo "Version $tag is already published; bump the version for a new immutable package."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Local voice and music production studio for Debian/Ubuntu amd64 and Apple Silicon macOS. See the English README for workflows, hardware support and model downloads." *.deb *.dmg SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Open long AIFF recordings in Web Studio and the desktop apps. The editor reads mono and stereo PCM in blocks, shows waveform progress and supports sample-preserving WAV conversion. Compressed AIFF-C requires conversion before import." *.deb *.dmg SHA256SUMS
   verify-installers:
     needs: publish
     uses: ./.github/workflows/validate-install.yml

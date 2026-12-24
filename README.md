@@ -9,18 +9,18 @@ The Electron desktop app includes a Rust engine for long recordings, production 
 Run this line on Debian, Ubuntu, Pop!_OS or Apple Silicon macOS.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.6.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.6.1/install.sh | sh
 ```
 
 **Update on Apple Silicon and remove older copies.** Save your work and quit Voice Map with Command-Q. Run this command in Terminal.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/main/install.sh | sh -s -- --remove-old
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.6.1/install.sh | sh -s -- --remove-old
 ```
 
 The installer verifies the download and app signature, updates `~/Applications/Voice Map.app` and opens it. It then moves older Voice Map copies from `/Applications` and `~/Applications` to the Trash. It checks the bundle ID and version, skips links, preserves newer builds and leaves your projects, models and preferences in place. If macOS prevents moving a shared copy, the installer prints its path.
 
-[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.6.0) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.6.0/voice-map_0.6.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.6.0/Voice-Map-0.6.0-arm64.dmg)
+[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.6.1) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.6.1/voice-map_0.6.1_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.6.1/Voice-Map-0.6.1-arm64.dmg)
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
 
@@ -63,7 +63,9 @@ Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same in
 
 On first use, allow about 79 MB for stem separation, 34 MB for reference mapping, 47 MB for Two voices, 0.54 MB for speech enhancement and 36 MB for Speaker turns. Narrator files download individually. The studio verifies pinned models and caches them when storage is available. Open **Engine settings** to clear the browser model cache or force WASM. Compatible two-voice separation, voice conversion and stem operators can use WebGPU, with a WASM fallback. A detected adapter does not guarantee every operator runs on it.
 
-PCM WAVs are read in blocks. Compressed formats may require a full decode. For hours of material, prefer PCM WAV and **All workflows → Conversation**. Browser memory, file size and storage limits vary. **Speakers → Speaker turns** groups turns in order of first appearance. During simultaneous speech it can put both voices on one track. Listen to the result before training or converting any voice.
+**Long AIFF recordings.** Drop an uncompressed .aif, .aiff or .aifc file into Arrangement. The web and desktop editors read the file in small blocks at its original sample rate, including audio past the 2 GiB boundary. Keep the file available until you finish or save a portable project. Watch the waveform progress indicator, then click the ruler to seek. To work on one passage, select it before choosing Speakers or Audio repair. Choose **Export channel WAV** to convert the recording. Exporting a full recording requires space for the output.
+
+AIFF supports mono and stereo signed PCM at 8, 16, 24 or 32 bits. AIFF-C includes uncompressed big- and little-endian PCM and 32/64-bit floating point. For compressed AIFF-C, export uncompressed AIFF or WAV first. PCM WAVs are also read in blocks. Other compressed formats may require a full decode. For long production jobs, use **All workflows → Conversation**. Browser memory, file size and storage limits vary. **Speakers → Speaker turns** groups turns in order of first appearance. During simultaneous speech it can put both voices on one track. Listen to the result before training or converting any voice.
 
 ## Advanced local workflows
 
@@ -153,4 +155,4 @@ The release workflow launches the packaged Electron app, verifies its Rust IPC a
 
 ### Editor checks
 
-After building the site, run `python3 tests/web_studio.py target/web`, `python3 tests/tune_smoke.py target/web` and `node tests/repair_smoke.mjs target/web` with Chromium and Node 22.7 or later. These offline checks include selection boundaries, paired undo, stereo alignment, pitch tracking, gating and dry/wet mixing. For an optional speech separation check with your own recordings, supply the two verified model files named `ConvTasNet.onnx` and `WeSpeaker.onnx` in a directory and run `node tests/duet.mjs target/web /path/to/models speaker-a.wav speaker-b.wav`. The two speech recordings should feature distinct voices.
+After building the site, run `python3 tests/web_studio.py target/web`, `python3 tests/tune_smoke.py target/web`, `node tests/repair_smoke.mjs target/web` and `node tests/aiff.mjs target/web` with Chromium and Node 22.7 or later. These offline checks include selection boundaries, paired undo, stereo alignment, pitch tracking, gating and dry/wet mixing. For an optional speech separation check with your own recordings, supply the two verified model files named `ConvTasNet.onnx` and `WeSpeaker.onnx` in a directory and run `node tests/duet.mjs target/web /path/to/models speaker-a.wav speaker-b.wav`. The two speech recordings should feature distinct voices.

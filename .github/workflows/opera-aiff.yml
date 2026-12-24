@@ -1,0 +1,29 @@
+name: Opera long AIFF import
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['web/aiff.js', 'tests/aiff_browser.py', '.github/workflows/opera-aiff.yml']
+permissions:
+  contents: read
+jobs:
+  opera:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the studio and prepare a verified Opera package
+        env:
+          RUSTUP_TOOLCHAIN: 1.91.1
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown
+          python3 packaging/build-web.py
+          python3 -m venv "$RUNNER_TEMP/driver"
+          "$RUNNER_TEMP/driver/bin/python" -m pip install -q websockets==15.0.1
+          curl -fsSL --retry 3 https://deb.opera.com/opera-stable/pool/non-free/o/opera-stable/opera-stable_142.0.6098.63_amd64.deb -o "$RUNNER_TEMP/opera.deb"
+          echo "6bfeb9d6a7b68867c4ba3aeea731f94d8dd6cea691c35ff61063e143c2c11927  $RUNNER_TEMP/opera.deb" | sha256sum -c -
+          dpkg-deb -x "$RUNNER_TEMP/opera.deb" "$RUNNER_TEMP/opera"
+      - name: Load a 132-minute recording through the file picker
+        run: |
+          export BROWSER="$RUNNER_TEMP/opera/usr/lib/x86_64-linux-gnu/opera-stable/opera"
+          xvfb-run -a "$RUNNER_TEMP/driver/bin/python" tests/aiff_browser.py target/web
