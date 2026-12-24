@@ -20,7 +20,7 @@ async function run(){
   const pageErrors=[];
   page.on("pageerror",e=>{pageErrors.push(e.message);console.log("Page error",e.message);});
   page.setDefaultTimeout(75000);
-  await page.goto(site+"?v=0.7.8");
+  await page.goto(site+"?v=0.7.9");
   await page.waitForFunction(()=>window.studioReady);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
   const click=name=>page.getByRole("button",{name,exact:true}).click();
@@ -212,10 +212,39 @@ async function run(){
   assert(await production.locator("[data-pick-take]").isVisible());
   await production.locator("[data-close-fill]").click();
   console.log("PASS · Offline region panel, loop and import controls");
+  const first = production.locator("[data-track-menu]").first();
+  await first.click();
+  assert.ok(await production.locator('[data-track-action="export"]').isEnabled());
+  await page.keyboard.press("Escape");
+  assert.ok(await production.locator(".daw-track-menu").isHidden());
   await production.locator("[data-mute]").first().click();
   await production.locator("[data-close]").click();
   assert.equal(await page.locator(".lane.muted").count(),0);
   console.log("PASS · Offline Music production, 200-minute editor copy, 2048x bounded waveform, isolated mute");
+  await page.locator('[data-tab="channel"]').click();
+  const laneCount=await page.locator(".lane").count();
+  await page.locator(".lane .channelMore").first().click();
+  await page.locator('[data-channel-action="duplicate"]').click();
+  assert.equal(await page.locator(".lane").count(),laneCount+1);
+  await page.locator("#undo").click();
+  assert.equal(await page.locator(".lane").count(),laneCount);
+  console.log("PASS · Offline long-track duplication and undo");
+  await context.setOffline(false);
+  await page.locator('[data-tab="narrate"]').click();
+  await page.getByLabel("Narration script").fill("İzmir'de bugün saat 15:30. Hoş geldiniz.");
+  await page.locator("#panel select").first().selectOption("tr-cem");
+  await page.locator("#narratorReadings").fill("DAW = dav");
+  for (const offline of [false,true]) {
+    if (offline) await context.setOffline(true);
+    await click("Create narration");
+    await page.waitForFunction(n=>document.querySelectorAll(".lane").length>n || document.querySelector("#activity.error"),laneCount,{timeout:120000});
+    await page.waitForFunction(()=>!window.studioBusy());
+    assert.equal(await page.locator(".lane").count(),laneCount+1,await page.locator("#activityText").innerText());
+    assert((await page.locator(".lane").last().innerText()).includes("Cem"));
+    await page.locator("#undo").click();
+    assert.equal(await page.locator(".lane").count(),laneCount);
+    console.log("PASS · Published Turkish narrator",offline ? "offline" : "with model download");
+  }
   assert.ok(interactionChecks>0);
   console.log("PASS · open Jobs and check playback, channel and mixer controls during processing",interactionChecks);
   console.log("Network hosts",Array.from(new Set(requests)),"non-GET or body requests",failures);
