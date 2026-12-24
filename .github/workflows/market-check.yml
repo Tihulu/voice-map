@@ -1,0 +1,19 @@
+name: Verify AI Market catalog
+on:
+  push:
+    branches: [studio-0.7]
+    paths: ['.github/workflows/market-check.yml', 'engine/market.py', 'tests/market.py']
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Review immutable ACE-Step filenames, sizes and checksums
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 'https://huggingface.co/api/models/Serveurperso/ACE-Step-1.5-GGUF/tree/666ac70204440867d8c01ba4b119cc79c95b370a?limit=100' -o "$RUNNER_TEMP/ace-list.json"
+          jq -r '.[]|select(.path|endswith(".gguf"))|[.path,.size,.lfs.oid]|@tsv' "$RUNNER_TEMP/ace-list.json"
+          jq -e 'any(.[]; .path == "acestep-v15-turbo-Q4_K_M.gguf" and .lfs.oid == "55b4d8514850f3d0f82536f37e99673aaf48df802b5ae5b153eea32a2e2daa5e")' "$RUNNER_TEMP/ace-list.json"
