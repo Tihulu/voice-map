@@ -181,6 +181,20 @@ function createStorage({ userData, chooseFolder }) {
     const { models } = await load();
     return models ? verify(models) : null;
   }
+  // Availability only. readModel still checks every byte before inference.
+  async function modelExists(sha) {
+    checkHash(sha);
+    const entry = (await load()).models;
+    const folder = await verify(entry);
+    try {
+      const file = await fs.lstat(path.join(folder,sha + ".bin"));
+      return file.isFile() && file.size > 0 && file.size <= maxModel;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      await verify(entry);
+      return false;
+    }
+  }
   async function readModel(sha) {
     checkHash(sha);
     const entry = (await load()).models;
@@ -275,6 +289,7 @@ function createStorage({ userData, chooseFolder }) {
     pickStorage: serial(pickStorage),
     resetStorage: serial(kind => { checkKind(kind); return save(kind, null); }),
     modelRoot: serial(root),
+    modelExists: serial(modelExists),
     readModel: serial(readModel),
     writeModel: serial(writeModel),
     startExport: serial(startExport),

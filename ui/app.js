@@ -116,6 +116,7 @@ function go(name) {
   for (const b of document.querySelectorAll("nav [data-goal]"))
     b.classList.remove("selected");
   if (name === "hardware") guard(showCompute);
+  if (name === "market") guard(openMarket);
   for (const p of document.querySelectorAll(".page")) p.hidden = p.id !== name;
   for (const b of document.querySelectorAll("[data-page]"))
     b.classList.toggle("selected", b.dataset.page === name);
@@ -805,7 +806,7 @@ async function poll() {
 }
 window.navigateProduction = (view) => {
   if (Object.hasOwn(studioWorkflows, view)) enterGoal(view);
-  else if (["home", "studio", "training", "models", "hardware"].includes(view)) go(view);
+  else if (["home", "studio", "training", "models", "market", "hardware"].includes(view)) go(view);
 };
 function on(id, fn) {
   $(id).onclick = () => guard(fn);

@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld("voiceMapDesktop", {
   storageInfo: () => invoke("storageInfo"),
   pickStorage: (kind) => invoke("pickStorage", kind),
   resetStorage: (kind) => invoke("resetStorage", kind),
+  modelExists: sha => invoke("modelExists",sha),
   readModel: (sha) => invoke("readModel", sha),
   writeModel: (sha, bytes) => invoke("writeModel", sha, bytes),
   startExport: (name, size) => invoke("startExport", name, size),
@@ -38,4 +39,12 @@ contextBridge.exposeInMainWorld("voiceMapDesktop", {
 
 ipcRenderer.on("studio:stems", event => {
   if (event.ports.length === 1) window.postMessage("vm:stem-request", "*", event.ports);
+});
+
+window.addEventListener("message", e=>{
+  if (e.source===window && e.data==="vm:send-tracks" && e.ports.length===1)
+    ipcRenderer.postMessage("studio:transfer",null,e.ports);
+});
+ipcRenderer.on("studio:receive-tracks",event=>{
+  if (event.ports.length===1) window.postMessage("vm:receive-tracks","*",event.ports);
 });

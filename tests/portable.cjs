@@ -57,6 +57,51 @@ async function checkChannelSplit(studio,desk,parts){
    throw error;
  }
 }
+// Feed an existing speech fixture to the render-completion callback. The
+// separation worker and private mixer port are real, no generation is run.
+async function checkPostRenderStems(studio,desk,parts){
+ const rows=desk.locator(".daw-track");
+ const before=await rows.evaluateAll(items=>items.map(row=>row.dataset.track));
+ assert.equal(before.length,1);
+ await desk.locator("[data-tools]").click();
+ const layout=studio.getByLabel("Channels after rendering",{exact:true});
+ assert.deepEqual(await layout.locator("option").evaluateAll(opts=>opts.map(o=>o.value)),["mix","layers","pair","four"]);
+ await layout.selectOption("four");
+ const chosen=await studio.evaluate(()=>currentRecipe().outputMode);
+ assert.equal(chosen,"four");
+ // A subsequent change must not alter an already submitted request.
+ await layout.selectOption("mix");
+ await studio.locator("#musicDrawer").getByRole("button",{name:"Close",exact:true}).click();
+ await studio.evaluate(outputMode=>{
+   const audio="/tmp/spoken.wav";
+   void productionDone({goal:"music",recipe:{mode:"compose"},files:[audio],
+     takes:[{number:1,seed:42,audio,files:[audio]}]},
+     {request:{project,goal:"music",mode:"compose",outputMode},musicSession:musicDesk.sessionId()});
+ },chosen);
+ await studio.waitForFunction(()=>document.querySelector("#msg.error") ||
+   (document.querySelectorAll(".vm-daw .daw-track").length===6 &&
+    document.querySelector(".vm-daw [data-cancel]").hidden),null,{timeout:180000});
+ const state=await rows.evaluateAll(items=>items.map(row=>({
+   id:row.dataset.track,name:row.querySelector(".daw-name").value,
+   mute:row.querySelector("[data-mute]").getAttribute("aria-pressed"),
+   start:row.querySelector(".daw-clip").style.left,
+   width:parseFloat(row.querySelector(".daw-clip").style.width)
+ })));
+ assert.equal(state.length,6,await studio.locator("#msg").textContent());
+ assert.equal(state[0].id,before[0]);
+ assert.equal(state[1].name,"Song · Take 1");
+ assert.equal(state[1].mute,"true");
+ for (const [i,name] of parts.entries()) {
+   const stem=state[i+2];
+   assert.equal(stem.name,"Song · Take 1 · "+name);
+   assert.equal(stem.mute,"false");
+   assert.equal(stem.start,state[1].start);
+   assert(Math.abs(stem.width-state[1].width)<.001,"Post-render stem timing changed");
+ }
+ await desk.locator("[data-undo]").click();
+ assert.deepEqual(await rows.evaluateAll(items=>items.map(row=>row.dataset.track)),before);
+ console.log("PASS · Four-channel output control, muted reference, real offline stem separation and one-step undo");
+}
 async function run(){
  const addr=await new Promise((ok,no)=>{
    let line="";
@@ -225,13 +270,49 @@ async function run(){
    const pos = await button.boundingBox();
    await page.mouse.click(pos.x+pos.width/2,pos.y+pos.height/2);
  };
- console.log("Clicking Music production in the mixer");
- await clickTool("music");
+ if (await page.locator("#jobDrawer").isVisible()) await page.locator("#jobToggle").click();
+ await page.locator('[data-tab="channel"]').click();
+ const sendToDesk = async action=>{
+   await page.bringToFront();
+   await page.locator(".lane .channelMore").first().click();
+   await page.locator('[data-channel-action="'+action+'"]').click();
+ };
+ console.log("Opening Music production with a channel copy");
+ await sendToDesk("send-all");
  const studio = await studioReady;
  studio.setDefaultTimeout(20000);
  studio.on("pageerror",err=>console.error(err.message));
- console.log("Production window opened after background work");
  const desk = studio.locator(".vm-daw");
+ const deskRows = desk.locator(".daw-track");
+ const editorRows = page.locator(".lane");
+ const waitForDesk = async count=>{
+   await studio.waitForFunction(n=>document.querySelectorAll(".daw-track").length===n &&
+     document.querySelector(".vm-daw [data-cancel]").hidden,count,{timeout:15000});
+ };
+ const sendToEditor = async (action,count)=>{
+   await studio.bringToFront();
+   await desk.locator("[data-track-menu]").first().click();
+   await desk.locator('[data-track-action="'+action+'"]').click();
+   await page.waitForFunction(n=>document.querySelectorAll(".lane").length===n &&
+     !window.studioBusy(),count,{timeout:15000});
+   await page.locator("#undo").click();
+   assert.equal(await editorRows.count(),4);
+   await studio.bringToFront();
+   await waitForDesk(count-4);
+ };
+ await waitForDesk(4);
+ assert.equal(await deskRows.first().locator('[title="Channel gain"]').inputValue(),"-6");
+ assert.deepEqual(await deskRows.locator(".daw-name").evaluateAll(rows=>rows.map(r=>r.value)),
+   await editorRows.locator(".laneTitle").allTextContents());
+ await sendToEditor("send-all",8);
+ await desk.locator("[data-undo]").click();
+ assert.equal(await deskRows.count(),0);
+ await sendToDesk("send");
+ await waitForDesk(1);
+ await sendToEditor("send",5);
+ await desk.locator("[data-undo]").click();
+ assert.equal(await deskRows.count(),0);
+ console.log("PASS · Electron channel copy opens Production, appends one or all both ways and undoes each batch");
  await desk.locator("[data-files]").setInputFiles("/tmp/spoken.wav");
  const region = desk.locator(".daw-clip").first();
  await region.waitFor({state:"visible"});
@@ -307,6 +388,7 @@ async function run(){
    await offlineMixer.send("Network.emulateNetworkConditions",{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
    assert.equal(await page.evaluate(()=>navigator.onLine),false);
    await checkChannelSplit(studio,desk,["Vocals","Instrumental"]);
+   await checkPostRenderStems(studio,desk,parts);
  } finally {
    await offlineMixer.send("Network.emulateNetworkConditions",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
    await offlineMixer.detach();
@@ -372,7 +454,24 @@ async function run(){
  assert.equal(await studio.locator(".dryAudition .previewReading").innerText(),"burası kısa");
  assert.equal(await studio.locator("#p_rhythmVariation").inputValue(),"0.25");
  console.log("PASS · Selected Turkish native preview before conversion without replacing the draft");
+ await studio.locator('nav [data-page="market"]').click();
+ const card=studio.locator('#marketList [data-model-id="gtcrn"]');
+ await card.waitFor({timeout:80000});
+ assert.equal(await studio.locator('#marketList [data-model-id="acestep-v15-sft-Q8_0"]').count(),1);
+ assert.equal(await studio.locator('#marketList [data-model-id="tr-cem"] [data-use]').count(),1);
+ if (await card.locator('[data-install]').count()) {
+   studio.once("dialog",d=>d.accept());
+   await card.locator('[data-install]').click();
+ }
+ await card.locator('[data-use]').waitFor({timeout:80000});
+ await card.locator('[data-use]').click();
+ await studio.waitForFunction(()=>document.querySelector("#p_mode")?.value==="speech");
+ console.log("PASS · Native AI Market on external storage, speech model activation and Turkish inventory");
  await page.bringToFront();
+ await page.locator("#aiMarket").click();
+ await page.locator('#modelMarket[open] [data-model="spleeter"] [data-use]').waitFor({timeout:30000});
+ await page.keyboard.press("Escape");
+ console.log("PASS · AI Market discovers offline four-stem model pack");
  fs.renameSync(drive,drive+" unplugged");
  const info=await page.evaluate(()=>voiceMapDesktop.storageInfo());
  assert(!info.models.available&&!info.exports.available);

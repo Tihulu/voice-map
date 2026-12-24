@@ -914,3 +914,35 @@ summary::marker {
 .dryAudition audio { width:100%; height:33px; }
 .speechPresets { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
 .previewReading { font-size:13px; overflow-wrap:anywhere; color:#e4ebf6; }
+
+#marketSearch, #marketCategories, .marketRole, .marketActions {
+  display:flex; align-items:center; gap:8px;
+}
+#marketSearch input { min-width:0; margin:0; flex:1; }
+#marketSearch button { flex-shrink:0; }
+#marketCategories { flex-wrap:wrap; gap:6px; margin:14px 0; }
+#marketCategories [aria-pressed=true] { color:#80ebcb; background:#203d39; border-color:#397668; }
+#marketInfo { color:var(--muted); font-size:13px; margin:13px 0; }
+#marketList { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); gap:12px; }
+#marketList .marketCard { margin:0; padding:16px; display:flex; flex-direction:column; min-width:0; }
+.marketCard h3 { font-weight:630; margin:12px 0 0; font-size:16px; overflow-wrap:anywhere; }
+.marketRole { font-size:12px; color:#b5caff; justify-content:space-between; }
+.marketRole span { color:var(--accent); background:#203935; font-size:11px; padding:2px 6px; border-radius:4px; }
+.marketActions { font-size:12px; justify-content:space-between; margin-top:auto; padding-top:10px; }
+.marketActions a { color:#c8d3e2; }
+.modelSetting { background:#151b23; border:1px solid #374454; padding:12px; margin:12px 0; border-radius:8px; }
+.modelSetting small, .modelSetting span, .modelSetting strong { display:block; margin-bottom:5px; }
+.modelSetting small { color:var(--accent); font-size:10px; font-weight:650; letter-spacing:.08em; }
+.modelSetting span { color:var(--muted); font-size:12px; }
+.modelSetting button { margin:6px 6px 0 0; }
+.lyricWriter { margin: -4px 0 16px; border: 1px solid #434359; padding: 11px 13px; border-radius: 9px; background:#1b1d2b; }
+.lyricWriter summary { color:#c9c4ff; font-weight:600; }
+.lyricWriter[open] summary { margin-bottom:15px; }
+.lyricWriter .hint { margin:9px 0; overflow-wrap:anywhere; }
+.lyricWriter textarea { line-height:1.55; }
+.lyricActions:not([hidden]) { display:flex; flex-wrap:wrap; gap:8px; }
+.layerChoices { margin:0 0 14px; padding:12px; border:1px solid #3c4656; border-radius:8px; min-width:0; }
+.layerChoices .instruments { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr)); gap:5px; }
+.layerChoices .checkLine { margin:0; font-size:12px; padding:6px; border:1px solid transparent; border-radius:6px; cursor:pointer; }
+.layerChoices .checkLine:has(:checked) { background:#252e42; border-color:#46587d; }
+.layerChoices .hint { margin:12px 0 0; }

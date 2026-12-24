@@ -32,8 +32,34 @@ export const models = {
     "3cc59116cb7195946ab9596d8ca25984d09c0f8a70db8cf85d063132f97bc61d",
   ],
 };
-// Only fixed, versioned model URLs are fetched. Source media stays in this worker.
-export async function weights(name, progress, asset = models[name]) {
+// The same GTCRN weights used by the desktop speech restoration engine.
+// https://github.com/Xiaobin-Rong/gtcrn
+export const noiseModel = [
+  "https://huggingface.co/OpenVoiceOS-Model-Exports/gtcrn/resolve/2b680bfb7d1a43ba99adb15c3468697699d9af03/gtcrn_simple.onnx",
+  "e77603ac0c23dac3227dd2d7135b3a585cbee2679048aecfa886657d3ae1b534",
+];
+
+export const whisperFiles = {
+  "tokenizer_config.json": "2a4c4281cf9f51ac6ccc406fdc711a087afe6530f671fa7b80953edc498275ce",
+  "tokenizer.json": "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
+  "config.json": "2b2e4e519084e0ea028b19b153f95202735a971870d6844aa26e559edd292e94",
+  "preprocessor_config.json": "a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d",
+  "generation_config.json": "68ac791fcb4999461a313472125042934656240ba1cba7d1c2627fcbb19ac24c",
+  "onnx/decoder_model_merged_quantized.onnx": "6c0c125986b007d2e3734bec84c18bda0152071b90b87fadac6d7764499927a0",
+  "onnx/encoder_model_quantized.onnx": "fd9d995b9dcb0520f0dbf6cf68651af639fc385f594d9d876e69ca2802dc438e"
+};
+export const whisperBase = "https://huggingface.co/Xenova/whisper-tiny/resolve/5332fcc35e32a33b86612b9a57a89be7906102b1/";
+
+export function weightKey(sha) {
+  return location.protocol === "studio:"
+    ? "https://voice-map.invalid/verified/" + sha
+    : new URL("./weights/" + sha, location.href).href;
+}
+
+// Inference can proceed in memory when the browser cache is full. Explicit
+// installation, by contrast, must not report success until the write succeeds.
+export async function weights(name, progress, asset = models[name], { persist = false, signal } = {}) {
+  signal?.throwIfAborted();
   const [url, sha] = asset;
   const folder = await modelFolder();
   if (folder) {
@@ -48,18 +74,19 @@ export async function weights(name, progress, asset = models[name]) {
   try {
     cache = await caches.open(cacheName);
   } catch {}
-  const key =
-    location.protocol === "studio:"
-      ? "https://voice-map.invalid/verified/" + sha
-      : new URL("./weights/" + sha, location.href).href;
+  if (persist && !folder && !cache) throw Error("Enable browser storage or select a model folder.");
+  const key = weightKey(sha);
   const hit = await cache?.match(key);
+  signal?.throwIfAborted();
   if (hit) {
     const bytes=new Uint8Array(await hit.arrayBuffer());
     await verifyModel(bytes,sha);
+    signal?.throwIfAborted();
     if (folder) await folder.writeModel(sha,bytes);
     return bytes;
   }
   const res = await fetch(url, {
+    signal,
     cache: "no-store",
     credentials: "omit",
     referrerPolicy: "no-referrer",
@@ -78,13 +105,14 @@ export async function weights(name, progress, asset = models[name]) {
     pieces.push(value);
     total += value.length;
     if (Date.now() - last > 300) {
-      progress(`Downloading ${name} · ${(total / 1e6).toFixed(1)} MB`);
+      progress?.(`Downloading ${name} · ${(total / 1e6).toFixed(1)} MB`);
       last = Date.now();
     }
   }
   const blob = new Blob(pieces),
     bytes = await blob.arrayBuffer();
   await verifyModel(bytes,sha);
+  signal?.throwIfAborted();
   if (folder) {
     const data=new Uint8Array(bytes);
     await folder.writeModel(sha,data);
@@ -93,7 +121,7 @@ export async function weights(name, progress, asset = models[name]) {
   try {
     await cache?.put(key, new Response(blob));
   } catch {
-    /* Inference also works when durable browser storage is full. */
+    if (persist) throw Error("Model could not be saved. Check free space or choose a model folder.");
   }
   return new Uint8Array(bytes);
 }

@@ -2,7 +2,7 @@ name: Check local transcription and separation
 on:
   push:
     branches: [studio-0.7]
-    paths-ignore: ['.github/workflows/market-check.yml', 'tests/live_audio.cjs', 'tests/portable.cjs', '.github/workflows/verify-pages.yml', '.github/workflows/local-audio.yml', '.github/workflows/narrator-check.yml', 'tests/turkish_profiles.py', '.github/workflows/metal-verify.yml']
+    paths-ignore: ['.github/workflows/lyrics-check.yml', '.github/workflows/market-check.yml', 'tests/live_audio.cjs', 'tests/portable.cjs', '.github/workflows/verify-pages.yml', '.github/workflows/local-audio.yml', '.github/workflows/narrator-check.yml', 'tests/turkish_profiles.py', '.github/workflows/metal-verify.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,6 +41,7 @@ jobs:
           node tests/hex.cjs
           node tests/bridge.cjs
           node tests/stems.mjs target/web
+          node tests/web-market.mjs target/web
       - name: Exercise the Production queue with the local server
         run: VM_DAW_SCREENSHOT=/tmp/vm node tests/ui_smoke.cjs target/debug/voice-map
       - name: Review the synthetic session at full and narrow widths

@@ -85,7 +85,33 @@ def key(value):
     ).hexdigest()[:16]
 
 
-def fetch(url, dest, expected=None, limit=None):
+def _download_with_progress(command, pending, total):
+    """Report large transfers from the private staging file, not curl output."""
+    process = subprocess.Popen(command)
+    previous = -1
+    try:
+        while True:
+            try:
+                code = process.wait(timeout=1.5)
+                if code:
+                    raise subprocess.CalledProcessError(code, command)
+                return
+            except subprocess.TimeoutExpired:
+                try:
+                    count = pending.stat().st_size
+                except FileNotFoundError:
+                    continue
+                percent = min(99, 100 * count // total)
+                if percent != previous:
+                    status(f"Downloading · {percent}% · {count / 1e6:.0f} of {total / 1e6:.0f} MB")
+                    previous = percent
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
+def fetch(url, dest, expected=None, limit=None, report=False):
     model_file(dest)
     if dest.is_file() and (expected is None or digest(dest) == expected):
         return dest
@@ -109,7 +135,12 @@ def fetch(url, dest, expected=None, limit=None):
         ]
         if limit:
             cmd.extend(["--max-filesize", str(limit)])
-        subprocess.run([*cmd, "--output", str(pending), url], check=True)
+        cmd += ["--output", str(pending), url]
+        if report and limit and limit > 1024**2:
+            _download_with_progress(cmd, pending, limit)
+            status("Checking SHA-256 · " + dest.name)
+        else:
+            subprocess.run(cmd, check=True)
         if expected and digest(pending) != expected:
             raise ValueError("The downloaded file failed its checksum. Please retry.")
         os.replace(pending, model_file(dest))

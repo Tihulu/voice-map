@@ -1060,6 +1060,7 @@ details .field {
   font-size: 11px;
   font-weight: 400;
 }
+#channelMenu [data-channel-action^="send"] { color:#b9c9ff; }
 #channelMenu [data-channel-action="up"] svg { transform: rotate(-90deg); }
 #channelMenu [data-channel-action="down"] svg { transform: rotate(90deg); }
 #renameChannel .lineBtns {

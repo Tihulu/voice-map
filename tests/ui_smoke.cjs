@@ -20,7 +20,11 @@ for _ in range(600):
     if (root / ("finish-" + item["action"])).exists():
         break
     time.sleep(0.05)
-if item["action"] == "recipe":
+if item["action"] == "lyrics":
+    assert item["topic"]=="İzmir" and item["language"]=="tr"
+    assert "lyrics" not in item and "source" not in item
+    result = dict(lyrics="Taslak", language="tr")
+elif item["action"] == "recipe":
     # Echo the editor's silent context. No model or generated audio is involved.
     source = item["source"]
     folder = Path(source).parent
@@ -346,6 +350,23 @@ async function exerciseArranger(cmd, evaluate, waitFor) {
   await count(5);
   await click("undo");
   console.log("PASS · Automatic take insertion, alternatives muted, replay guard, stale session, atomic undo and redo.");
+  // The files below contain only the existing silent test fixture.
+  const partPaths=["voice","guitar","keys"].map(k=>path.join(projectDir,k+".wav"));
+  for (const f of partPaths) fs.copyFileSync(JSON.parse(file),f);
+  await evaluate(`(async()=>{
+    const audio=${file}, parts=${JSON.stringify(partPaths)};
+    const layers=["vocals","guitar","keyboard"].map((instrument,i)=>({instrument,path:parts[i]}));
+    await productionDone({goal:"music",recipe:{mode:"compose",outputMode:"layers"},files:[audio,...parts],
+      takes:[{number:1,seed:42,audio,files:[audio,...parts],layers}]},
+      {request:{project,goal:"music",mode:"compose",outputMode:"layers"},musicSession:musicDesk.sessionId()});
+  })()`);
+  await count(7);
+  assert.deepEqual((await channelStates()).slice(2),[["Song · Take 1","true"],["Vocals · Take 1","false"],
+    ["Guitar · Take 1","false"],["Keyboard · Take 1","false"]]);
+  await click("undo");
+  await count(3);
+  assert.deepEqual(await regions(),before,"Undo must remove the guide and all parts");
+  console.log("PASS · Separate vocal, guitar and keyboard files, muted guide and atomic undo.");
   await evaluate(`${q(".daw-name")}.click()`);
   await click('track-action="stems"');
   await waitFor('document.querySelector(".daw-stems[open]")');
@@ -685,6 +706,28 @@ async function run() {
   await evaluate("document.getElementById('closeJobs').click()");
   console.log("PASS · Production navigation, immutable queue, scoped stop, job history and pending cancellation.");
   await exerciseArranger(cmd, evaluate, waitFor);
+  await evaluate(`activateModel({id:"acestep-v15-sft-Q8_0",name:"ACE-Step 1.5 · SFT · Q8_0",
+    role:"compose",category:"music",steps:50, installed:true})`);
+  await waitFor('document.querySelector("#p_mode")?.value==="compose"');
+  assert.deepEqual(await evaluate('[currentRecipe().steps,currentRecipe().musicModel,marketMusicArgs("rework").musicModel||null]'),
+    [50,"acestep-v15-sft-Q8_0",null]);
+  await setField("p_outputMode","layers");
+  assert.equal(await evaluate('document.querySelectorAll(".instruments input").length'),12);
+  await evaluate('document.querySelector(".instruments [value=keyboard]").click()');
+  assert.deepEqual(await evaluate('currentRecipe().instruments'),["vocals","drums","bass","guitar","keyboard"]);
+  await setField("p_lyrics","Keep this");
+  await evaluate('document.querySelector("#lyricWriter").open=true');
+  await setField("lyricLanguage","tr");
+  await setField("lyricTopic","İzmir");
+  fs.writeFileSync(path.join(dataDir,"finish-lyrics"),"");
+  await evaluate('document.querySelector("#generateLyrics").click()');
+  await waitFor('document.querySelector("#lyricPreview")?.value==="Taslak"');
+  assert.equal(await evaluate("currentRecipe().lyrics"),"Keep this");
+  await setField("lyricPreview","Edited");
+  await evaluate('document.querySelector("#appendLyrics").click()');
+  assert.deepEqual(await evaluate('[currentRecipe().lyrics,currentRecipe().songLanguage,"lyricTopic" in currentRecipe()]'),
+    ["Keep this\n\nEdited","tr",false]);
+  console.log("PASS · SFT routing, 12 instrument choices and editable Turkish drafts with explicit append.");
   await evaluate("document.querySelector('nav [data-page=home]').click()");
   assert.equal(errors.length, 0);
   if (process.env.VM_SCREENSHOT) {

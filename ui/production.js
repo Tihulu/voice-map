@@ -40,11 +40,13 @@ function productionSnapshot() {
     results: productionResults,
     lastGoal: goal,
     modelDefaults,
+    marketSelections,
   };
 }
 function restoreProduction(saved) {
   if (!saved) return;
   modelDefaults = saved.modelDefaults || {};
+  restoreMarket(saved.marketSelections);
   productionDrafts = saved.drafts || {};
   productionResults = saved.results || {};
   if (studioWorkflows[saved.lastGoal]) goal = saved.lastGoal;
@@ -369,6 +371,7 @@ function mountMusic() {
     $("production").append(host,drawer);
     musicDesk = createArranger(host,{
       save:saveMusic,
+      ...productionTransfers(),
       separate:window.voiceMapStemPort ? desktopStems : nativeStems,
       fullStems:!!window.voiceMapStemPort,
       fill:requestRegionEdit,
@@ -426,6 +429,56 @@ async function arrangeOutput(path, take) {
 }
 // A layer also exports the complete mix, and an extension also exports
 // the continuation. Only one of each pair belongs on the timeline.
+const instrumentChoices=["vocals","backing_vocals","drums","bass","guitar","keyboard","percussion","strings","synth","brass","woodwinds","fx"];
+function partTitle(name) {
+  return name==="fx"?"FX":name[0].toUpperCase()+name.slice(1).replaceAll("_"," ");
+}
+function outputControls(mode,draft) {
+  const box=el("div");
+  const layout=field("Channels after rendering","outputMode","select","mix",[
+    ["mix","Stereo mix"],
+    ...(mode==="compose" ? [["layers","Generate separate instrument tracks"]] : []),
+    ["pair","Split mix · vocals + instrumental"],
+    ...(window.voiceMapStemPort ? [["four","Split mix · vocals, drums, bass, other"]] : []),
+  ]);
+  const select=layout.querySelector("select");
+  if (select.selectedIndex<0) select.value="mix";
+  const tip=el("p","","hint");
+  const group=el("fieldset",null,"layerChoices");
+  const choices=el("div",null,"instruments");
+  const parts=draft.instruments || ["vocals","drums","bass","guitar"];
+  const count=el("p","","hint");
+  function summary() {
+    const n=choices.querySelectorAll("input:checked").length;
+    count.textContent=n ? "Per take · 1 guide + "+n+" separate renders using "+(marketSelections.edit?.name || "ACE-Step 1.5 Base")+". First use downloads missing models." : "Choose at least one instrument.";
+  }
+  for (const part of instrumentChoices) {
+    const label=el("label",null,"checkLine"), input=el("input");
+    input.type="checkbox";
+    input.value=part;
+    input.checked=parts.includes(part);
+    input.onchange=()=>{
+      draft.instruments=Array.from(choices.querySelectorAll(":checked"),c=>c.value);
+      summary();
+      saveSoon();
+    };
+    label.append(input,document.createTextNode(partTitle(part)));
+    choices.append(label);
+  }
+  group.append(el("legend","Parts to generate"),choices,count);
+  function refresh() {
+    group.hidden=select.value!=="layers";
+    tip.textContent=select.value==="layers"
+      ? "Each part is a new performance based on the same muted guide. It may differ from the mix. Each part takes a separate render."
+      : select.value==="mix" ? "One track per take. Alternative takes start muted."
+      : "Separate the finished mix. The source stays muted for comparison. Some sounds may overlap.";
+    summary();
+  }
+  box.append(layout,tip,group);
+  select.addEventListener("change",refresh);
+  refresh();
+  return box;
+}
 function musicTake(take, recipe) {
   const mode = recipe?.mode;
   const layer = mode === "layer";
@@ -434,7 +487,12 @@ function musicTake(take, recipe) {
     : ({extend:"Extended song",restyle:"Restyled",rework:"Revised"})[mode] || "Song";
   const name = title[0].toUpperCase()+title.slice(1)+" · Take "+take.number;
   const gain = layer ? recipe.gain ?? -3 : 0;
-  return {path,name,gain,load:signal=>readOutput(path,signal)};
+  const outputMode = layer ? "mix" : recipe?.outputMode || "mix";
+  const layers=outputMode==="layers" ? take.layers?.map(part=>({
+    name:partTitle(part.instrument)+" · Take "+take.number,
+    path:part.path, load:signal=>readOutput(part.path,signal),
+  })) : undefined;
+  return {path,name,gain,outputMode,layers,load:signal=>readOutput(path,signal)};
 }
 function refreshTakeButtons() {
   for (const button of $("prodOutput").querySelectorAll("[data-take-path]"))
@@ -451,6 +509,7 @@ async function placeTakes(takes, folder, session) {
   try {
     const count = await musicDesk.addTakes(takes,valid);
     note(!count ? "Music already in the arrangement."
+      : takes.some(t=>t.outputMode!=="mix") ? "Added "+count+" tracks including muted reference mixes. Undo removes the batch."
       : count === 1 ? "Added a music track. Use Undo to remove it."
       : "Added "+count+" music tracks. Alternative takes start muted.");
     if (goal === "music" && page === "production" && !$("musicDrawer").hidden)
@@ -672,20 +731,7 @@ function drawProduction() {
             "instrument",
             "select",
             "guitar",
-            [
-              "guitar",
-              "bass",
-              "drums",
-              "keyboard",
-              "strings",
-              "percussion",
-              "synth",
-              "brass",
-              "woodwinds",
-              "vocals",
-              "backing_vocals",
-              "fx",
-            ].map((x) => [x, x.replaceAll("_", " ")]),
+            instrumentChoices.map(x=>[x,partTitle(x)]),
           ),
         );
       if (mode === "rework")
@@ -726,6 +772,7 @@ function drawProduction() {
             null,
             "Use [Verse] and [Chorus] for structure. Leave blank for instrumental music.",
           ),
+          lyricWriter(d),
         );
       const primary = [
         field("Tempo (BPM)", "bpm", "number", 100, [30, 300, 1]),
@@ -743,8 +790,9 @@ function drawProduction() {
           ["4", "4 takes"],
         ]),
       );
-      fields.push(group(...primary),
-        el("p","Each take adds a track to this arrangement. Alternative takes start muted."));
+      fields.push(group(...primary));
+      if (mode!=="layer") fields.push(outputControls(mode,d));
+      fields.push(musicModelControls(mode));
       const stepId = mode === "compose" ? "stepsTurbo" : "stepsBase";
       const adv = [
         field("Meter", "meter", "select", "4", [
@@ -758,7 +806,7 @@ function drawProduction() {
           "Sampling steps",
           stepId,
           "number",
-          mode === "compose" ? 8 : 50,
+          mode === "compose" ? (marketSelections.compose?.steps || 8) : 50,
           [1, 100, 1],
         ),
         field(
@@ -853,6 +901,12 @@ function currentRecipe() {
   if (goal === "narrate" && args.mode === "dialogue") args.cast = draft.cast;
   if (args.target) Object.assign(args, voiceSettings(draft));
   if (args.takes !== undefined) args.takes = Number(args.takes);
+  if (goal==="music" && args.mode!=="master") Object.assign(args,marketMusicArgs(args.mode));
+  if (goal==="music" && args.outputMode==="layers") {
+    args.instruments=Array.from($("prodControls").querySelectorAll(".instruments input:checked"),c=>c.value);
+    if (!args.instruments.length) throw Error("Choose at least one part to generate.");
+    if (marketSelections.edit) args.layerModel=marketSelections.edit.id;
+  }
   return args;
 }
 function outputRows(files, labels = {}, take) {
@@ -919,9 +973,10 @@ function drawProductionOutputs() {
           if (recipe.steps != null)
             recipe[recipe.mode === "compose" ? "stepsTurbo" : "stepsBase"] =
               recipe.steps;
-          if (action === "repeat")
+          if (action === "repeat") {
+            restoreRecipeModels(recipe);
             Object.assign(recipe, { seed: take.seed, takes: 1 });
-          else
+          } else
             Object.assign(recipe, {
               mode: action,
               source: take.audio,
@@ -939,7 +994,7 @@ function drawProductionOutputs() {
           btn("Extend this take", () => use("extend"), "compact"),
           btn("Restyle this take", () => use("restyle"), "compact"),
         );
-        section.append(head, outputRows(take.files,{},musicTake(take,r.recipe)), actions);
+        section.append(head, outputRows(take.files,take.layers ? r.labels : {},musicTake(take,r.recipe)), actions);
         card.append(section);
       }
     } else card.append(outputRows(r.files, r.labels));
@@ -976,6 +1031,9 @@ function productionDone(result, item) {
   if (result.goal === "music" && item?.request.project && item.request.project !== project) {
     note("Music exported to the previous project folder. Open Activity to show the files.");
     return;
+  }
+  if (result.goal === "music" && item?.request.outputMode) {
+    result = {...result, recipe:{...result.recipe,outputMode:item.request.outputMode}};
   }
   productionResults[result.goal] = { ...result, savedAt: Date.now() };
   drawRecent();

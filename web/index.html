@@ -18,6 +18,7 @@
     />
     <link rel="stylesheet" href="./studio.css" />
     <link rel="stylesheet" href="./arranger.css" />
+    <link rel="stylesheet" href="./market.css" />
     <title>Voice Map Studio</title>
   </head>
   <body>
@@ -73,6 +74,7 @@
         <button data-tab="midi" data-icon="piano">Audio to MIDI</button>
         <button data-tab="narrate" data-icon="square-pen">Narration</button>
         <div class="navTitle">Production</div>
+        <button id="aiMarket" data-icon="layers">AI Market</button>
         <button data-view="models" data-icon="library">Voice library</button>
         <button data-view="training" data-icon="radio">Voice training</button>
         <button data-view="music" data-icon="music-2">Music production</button>
@@ -389,6 +391,10 @@
       <button role="menuitem" tabindex="-1" data-channel-action="stems" data-icon="audio-lines">
         <span>Separate stems<small>Vocals and instruments</small></span>
       </button>
+      <button role="menuitem" tabindex="-1" data-channel-action="send" data-icon="music-2"
+        title="Append this track to Music production">Copy to Production</button>
+      <button role="menuitem" tabindex="-1" data-channel-action="send-all" data-icon="layers"
+        title="Append all tracks, including muted tracks, to Music production">Copy all to Production</button>
       <button role="menuitem" tabindex="-1" data-channel-action="export" data-icon="download"
         title="Only this track, from zero to the end of the session. Includes gain and pan. Ignores mute and solo.">
         <span>Export aligned WAV<small>Only this track · full timeline</small></span>

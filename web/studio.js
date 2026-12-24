@@ -1,7 +1,9 @@
+import { editorTransfer, readTransfer, receiveTransfer, sendTransfer } from "./transfer.js";
+import { initMarket, marketBusy } from "./market.js";
 import { JobQueue } from "./jobs.js";
 import { jobTray } from "./job-tray.js";
 import { stemPanel, removeMusic, setStemMode } from "./stem-panel.js";
-import { transcriptPanel, closeTranscript, followTranscript } from "./transcript.js";
+import { transcriptPanel, closeTranscript, followTranscript, useBrowserWhisper } from "./transcript.js";
 import { cutTranscript } from "./words.js";
 import { bounds, fits, patch } from "./edits.js";
 import { createTimeline } from "./timeline.js";
@@ -2001,6 +2003,7 @@ channelMenu.onclick = e => {
   const i = tracks.indexOf(t), action = item.dataset.channelAction;
   if (i < 0 || jobs.exclusive) return;
   if (action === "rename") return renameChannel(t, rack);
+  if (action === "send" || action === "send-all") return copyToProduction(action==="send" ? [t] : tracks);
   if (action === "stems") {
     selected = t.id;
     setStemMode(t, "pair", transport.range);
@@ -2808,9 +2811,56 @@ if (window.voiceMapDesktop) window.addEventListener("message",e=>{
   port.postMessage({ready:true});
 });
 
+function copyToProduction(sources) {
+  if (recording()) return showError(Error("Finish recording before copying tracks."));
+  const snapshot = sources.map(t=>({...t}));
+  return work("Copying to Production…",async signal=>{
+    transport.pause();
+    comparison?.pause();
+    if (window.voiceMapDesktop) {
+      await openProduction("music");
+      await sendTransfer(editorTransfer(snapshot),signal);
+    } else {
+      await musicProduction(true);
+      await musicDesk.receive(snapshot,signal);
+    }
+    return "Copied "+snapshot.length+(snapshot.length===1?" track":" tracks")+" to Music production.";
+  },{targets:[],lane:"file",name:"Editor"});
+}
+async function receiveFromProduction(file,external) {
+  external.throwIfAborted();
+  if (recording() || jobs.exclusive || jobs.pending.length>=32)
+    throw Error("The main editor is busy. Finish its current operation and try again.");
+  let committed = false, failure;
+  const finished = work("Copying from Production…",async local=>{
+    try {
+      const signal = AbortSignal.any([external,local]);
+      const rows = await readTransfer(file,signal,256-tracks.length,
+        (name,n)=>updateJob(local,"Reading "+name,n));
+      signal.throwIfAborted();
+      if (tracks.length+rows.length>256) throw Error("A session supports up to 256 tracks.");
+      const job = validateCommit(local);
+      tracks.push(...rows);
+      changedTracks(job,rows[0].id,true);
+      committed = true;
+      return "Copied "+rows.length+(rows.length===1?" track":" tracks")+" from Music production.";
+    } catch (e) { failure = e; throw e; }
+  },{targets:[],lane:"file",name:"Editor"});
+  const entry = jobs.pending.find(j=>j.finished===finished);
+  const cancel = ()=>jobs.cancel(entry);
+  external.addEventListener("abort",cancel,{once:true});
+  try { await finished; }
+  finally { external.removeEventListener("abort",cancel); }
+  if (!committed) throw failure || new DOMException("Copy cancelled.","AbortError");
+}
+if (window.voiceMapDesktop) window.addEventListener("message",e=>{
+  if (e.source===window && e.data==="vm:receive-tracks" && e.ports.length===1)
+    receiveTransfer(e.ports[0],receiveFromProduction);
+});
+
 let musicDesk, musicDialog;
-async function musicProduction() {
-  if (desktop) return openProduction("music");
+async function musicProduction(local = false) {
+  if (desktop && !local) return openProduction("music");
   if (recording()) throw Error("Finish your recording first.");
   transport.pause();
   comparison?.pause();
@@ -2830,11 +2880,15 @@ async function musicProduction() {
     };
     musicDesk = createArranger(host,{
       copy:()=>tracks, close, separate:separateChannel,
+      send:async (file,signal)=>{
+        await receiveFromProduction(file,signal);
+        close();
+      },
       save:(blob,name)=>download(blob,name,new AbortController().signal),
     });
     musicDialog.addEventListener("cancel",e=>{ e.preventDefault(); close(); });
   }
-  musicDialog.showModal();
+  if (!musicDialog.open) musicDialog.showModal();
   musicDesk.refresh();
 }
 for (const b of document.querySelectorAll("[data-view]"))
@@ -3088,6 +3142,20 @@ recording = recorder({
   report: (msg, error) => status(msg, undefined, error),
 });
 resetHistory();
-initEngine(attached, () => jobs.busy || recording());
+initEngine(attached, () => jobs.busy || recording() || marketBusy());
+initMarket({desktop:()=>desktop, openProduction, engineSettings,
+  use:({id,tool,narrator})=>{
+    if (jobs.exclusive) return;
+    if (narrator) draft.language=narrator;
+    if (tool==="speakers") conversation.mode="group";
+    if (id==="whisper") useBrowserWhisper();
+    const source=track();
+    if (id==="openvoice" && source?.rvc.mode==="rvc") {
+      rememberSelection();
+      settings(source,"mode","ref");
+    }
+    openTool(tool);
+  },
+});
 render();
 window.studioReady = true;

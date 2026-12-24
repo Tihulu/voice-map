@@ -3,6 +3,8 @@ import { recognize } from "./recognize.js";
 import { duration } from "./media.js";
 
 let language="auto", engine="auto", autoPlay=true;
+// Market activation also applies when the user has yet to import audio.
+export function useBrowserWhisper() { engine="browser"; }
 let highlight;
 export function followTranscript(position){ highlight?.(position); }
 export function closeTranscript() {

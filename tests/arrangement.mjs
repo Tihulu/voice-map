@@ -143,3 +143,71 @@ await malformed(o => o.arrangement.channels[0].pan = 2);
 await malformed(o => o.arrangement.meter = 0);
 await malformed(o => o.tracks[0].untrimmed = 1234);
 console.log("PASS · Production clip boundaries, undo snapshots, mixer, project compatibility and validation.");
+
+const {editorTransfer,arrangementTransfer,readTransfer,sendTransfer,receiveTransfer} = await load("transfer.js");
+const token = new AbortController().signal;
+const twoClips = duplicateTrack(track);
+twoClips.clips[1].start += .25;
+twoClips.mute = true;
+twoClips.takePath = "/private/production.wav";
+const packet = await arrangementTransfer([twoClips, second],token);
+const received = await readTransfer(packet,token,2);
+assert.equal(received.length,2);
+assert.equal(received[0].name,twoClips.name);
+assert.equal(received[0].start,1);
+assert.equal(received[0].meta.frames,Math.round(1.23*rate));
+assert.equal(received[0].gain,-3);
+assert.equal(received[0].pan,-.5);
+assert.equal(received[0].solo,true);
+assert.equal(received[0].mute,true);
+assert.equal(received[1].meta.frames,9);
+assert.equal(received[1].meta.channels,1);
+assert.equal(received[1].original,received[1].blob);
+assert(!new TextDecoder().decode(await packet.slice(0,2000).arrayBuffer()).includes("/private"));
+const roundTrip = await readTransfer(editorTransfer(received),token,2);
+assert.notEqual(roundTrip[0].id,received[0].id);
+assert.equal(roundTrip[0].start,received[0].start);
+assert.equal(roundTrip[0].meta.frames,received[0].meta.frames);
+await assert.rejects(readTransfer(packet,token,1),/space/);
+await assert.rejects(readTransfer(packet.slice(0,-1),token,2),/Incomplete/);
+await assert.rejects(arrangementTransfer([track],controller.signal),{name:"AbortError"});
+// Exercise the actual MessagePort request/acknowledgement with no Electron.
+let delivered;
+globalThis.window = Object.assign(new EventTarget(),{
+  postMessage(name,origin,[port]) {
+    assert.equal(name,"vm:send-tracks");
+    receiveTransfer(port,async (file,signal)=>{delivered = await readTransfer(file,signal,2);});
+  }
+});
+await sendTransfer(packet,token);
+assert.deepEqual(delivered.map(t=>t.name),[twoClips.name,second.name]);
+await assert.rejects(sendTransfer(packet.slice(0,-1),token),/Incomplete/);
+delete globalThis.window;
+console.log("PASS · Channel copy in both directions, trim boundaries, gaps, mixer settings and private ports.");
+
+const {takeTracks,takeWidth} = await load("channel-stems.js");
+const mockSeparate = async ({blob},settings)=>{
+  const labels = settings.mode==="pair"?["Vocals","Instrumental"]:settings.selected;
+  return labels.map(name=>({name,blob}));
+};
+const source = newTrack({blob,meta,name:"Test take",gain:-2.5,start:0},1);
+source.takePath = "/test-only.wav";
+const opts = {separate:mockSeparate};
+assert.deepEqual(await takeTracks(source,undefined,opts,null,token),[source]);
+assert.equal(takeWidth(),1);
+assert.throws(()=>takeWidth("bad"),/layout/);
+for (const mode of ["pair","four"]) {
+  const group = await takeTracks(source,mode,opts,()=>{},token);
+  assert.equal(group.length,mode==="pair"?3:5);
+  assert.equal(group[0].mute,true);
+  assert.equal(group[0].takePath,source.takePath);
+  assert(group.slice(1).every(t=>!t.mute && t.gain===source.gain &&
+    !t.takePath && t.clips[0].meta.frames===rate));
+  assert.equal(source.mute,false);
+  const alternate = await takeTracks({...source,mute:true},mode,opts,()=>{},token);
+  assert(alternate.every(t=>t.mute));
+}
+await assert.rejects(takeTracks(source,"four",{...opts,fullStems:false},()=>{},token),/desktop/);
+await assert.rejects(takeTracks(source,"pair",{separate:async()=>[]},()=>{},token),/every requested stem/);
+await assert.rejects(takeTracks(source,"four",opts,()=>{},controller.signal),{name:"AbortError"});
+console.log("PASS · Generated take layouts, muted originals and alternatives, missing stems and cancellation.");

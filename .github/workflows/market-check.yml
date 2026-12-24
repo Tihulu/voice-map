@@ -2,7 +2,7 @@ name: Verify AI Market catalog
 on:
   push:
     branches: [studio-0.7]
-    paths: ['.github/workflows/market-check.yml', 'engine/market.py', 'tests/market.py']
+    paths: ['.github/workflows/market-check.yml', 'engine/market.py', 'tests/market.py', 'tests/test_layers.py', 'engine/workflow.py', 'engine/market_data.py']
 permissions:
   contents: read
 jobs:
@@ -17,3 +17,39 @@ jobs:
           curl -fsSL --retry 3 'https://huggingface.co/api/models/Serveurperso/ACE-Step-1.5-GGUF/tree/666ac70204440867d8c01ba4b119cc79c95b370a?limit=100' -o "$RUNNER_TEMP/ace-list.json"
           jq -r '.[]|select(.path|endswith(".gguf"))|[.path,.size,.lfs.oid]|@tsv' "$RUNNER_TEMP/ace-list.json"
           jq -e 'any(.[]; .path == "acestep-v15-turbo-Q4_K_M.gguf" and .lfs.oid == "55b4d8514850f3d0f82536f37e99673aaf48df802b5ae5b153eea32a2e2daa5e")' "$RUNNER_TEMP/ace-list.json"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test model routing and download integrity
+        run: |
+          python3 tests/market.py
+          python3 tests/test_layers.py
+          curl -fsSL --retry 3 'https://huggingface.co/api/models/dcx514ai/piper-tr-turkish-tts-high/tree/3e5aedb158846c9fd8f1f0f11d160b800e90328f' | jq -r '.[]|select(.path|startswith("last.onnx"))|[.path,.size]|@tsv' || true
+      - name: Search online and verify an SFT install to a temporary model drive
+        run: |
+          set -euo pipefail
+          export VM_DATA="$RUNNER_TEMP/test-data" VM_MODEL_HOME="$RUNNER_TEMP/External disk"
+          mkdir -p "$VM_DATA" "$VM_MODEL_HOME"
+          bash engine/runtime.sh market <<<'{"mode":"search","query":"ACE-Step"}' > "$RUNNER_TEMP/search.log"
+          bash engine/runtime.sh market <<<'{"mode":"install","modelId":"acestep-v15-sft-Q8_0"}' | tee "$RUNNER_TEMP/install.log" | grep -v '^VM_RESULT ' || { tail -c 260 "$RUNNER_TEMP/install.log"; exit 1; }
+          PYTHONPATH=engine python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          from market_data import GGUF_FILES
+          def read(name):
+              lines=(Path(os.environ["RUNNER_TEMP"]) / (name+".log")).read_text().splitlines()
+              return json.loads(next(l[10:] for l in lines if l.startswith("VM_RESULT ")))
+          search=read("search")
+          print(search["scope"],sum(not m["available"] for m in search["items"]),"public results")
+          assert any(m["id"]=="acestep-v15-sft-Q8_0" for m in search["items"])
+          data=read("install")
+          key="acestep-v15-sft-Q8_0"
+          assert data["external"] and data["installedId"]==key
+          item=next(r for r in data["items"] if r["id"]==key)
+          assert item["installed"] and item["downloadBytes"]==0 and len(item["dependencies"])==2
+          for name in [key,*item["dependencies"]]:
+              f=Path(os.environ["VM_MODEL_HOME"])/"assets/production/ace-step"/(name+".gguf")
+              with f.open("rb") as file:
+                  assert (f.stat().st_size,hashlib.file_digest(file,"sha256").hexdigest())==GGUF_FILES[name]
+              print("PASS",name,f.stat().st_size)
+          PY

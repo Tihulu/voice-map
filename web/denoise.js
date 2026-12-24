@@ -1,12 +1,6 @@
 import { readFrames } from "./media.js";
-import { weights } from "./models.js";
+import { weights, noiseModel as model } from "./models.js";
 
-// The same GTCRN weights used by the desktop speech restoration engine.
-// https://github.com/Xiaobin-Rong/gtcrn
-const model = [
-  "https://huggingface.co/OpenVoiceOS-Model-Exports/gtcrn/resolve/2b680bfb7d1a43ba99adb15c3468697699d9af03/gtcrn_simple.onnx",
-  "e77603ac0c23dac3227dd2d7135b3a585cbee2679048aecfa886657d3ae1b534",
-];
 const rate = 16000,
   size = 512,
   hop = 256;
