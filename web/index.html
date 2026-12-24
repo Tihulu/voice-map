@@ -61,6 +61,7 @@
         <button data-tab="mixer" data-icon="sliders-vertical">Mixer</button>
         <div class="navTitle">Audio tools</div>
         <button data-tab="speakers" data-icon="users-round">Speakers</button>
+        <button data-tab="transcript" data-icon="text-cursor">Transcript</button>
         <button data-tab="repair" data-icon="wand-sparkles">
           Audio repair
         </button>
@@ -310,7 +311,7 @@
             <button data-start="speakers">
               <span data-icon="users-round" class="glyph"></span
               ><strong>Separate voices</strong>
-              <small>Keep both sides of a conversation</small>
+              <small>Find speakers, even during overlap</small>
             </button>
             <button data-start="repair">
               <span data-icon="wand-sparkles" class="glyph"></span
@@ -333,6 +334,7 @@
           <button data-start="tune" data-icon="chart-spline">Auto tune</button>
           <button id="exportTrack" data-icon="download">WAV</button>
         </section>
+        <section id="scriptDock" aria-label="Timed transcript" hidden></section>
         <section id="mixRack" hidden>
           <h2>Channel strips</h2>
           <div id="strips"></div>
@@ -414,9 +416,9 @@
         </p>
         <h3>Edit a conversation</h3>
         <p>
-          Choose Speakers → Two voices for a shared mic, even when both people
-          talk at once. For separate left and right mics choose Stereo mics. Use
-          Speaker turns for longer groups. Try an excerpt before a long render.
+          Choose Speakers → Group conversation to estimate the number of people.
+          Overlap separation is experimental for three to four voices. Choose Two voices
+          for duets, or Stereo mics for microphones recorded on separate sides.
         </p>
         <p>
           Select a track and drag across its waveform. Use I and O to mark the
@@ -425,8 +427,13 @@
           and use Swap with. Unselected samples are kept. Esc clears the
           selection. V moves clips and R selects time.
         </p>
+        <h3>Find a word</h3>
+        <p>Open Transcript and select a language. Use the installed Hex Helper
+          engine, local Whisper or a timed caption file. Search the transcript
+          and click a word to seek. Save the project to keep the transcript.</p>
         <h3>Clean and tune</h3>
         <p>
+          Choose Remove background music to keep speech, or use Stem splitter → Custom to pick multiple parts.
           Preview Audio repair, Voice map or Auto tune on the selection. Neural
           cleaning is for spoken dialogue. Use light spectral cleanup for
           singing, then choose the vocal key and scale. The full mix always

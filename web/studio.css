@@ -1947,3 +1947,96 @@ dialog::backdrop {
     margin-top: 5px;
   }
 }
+
+/* Selectable stem routing, speech cleanup and the transcript dock. */
+#panel .stemModes, #panel .stemlist, #panel .batchNames {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:7px;
+}
+#panel .stemModes, .stemlist {margin-top:12px}
+#panel .stemChoice {
+  justify-content:flex-start;
+  white-space:normal;
+  gap:8px;
+  padding:10px;
+}
+.stemChoice::before {
+  content:"";
+  width:9px; height:9px;
+  border:1px solid var(--track);
+  border-radius:3px;
+  flex:none;
+}
+.stemChoice[aria-pressed=true] {
+  border-color:color-mix(in srgb,var(--track) 45%,var(--line));
+  background:color-mix(in srgb,var(--track) 11%,var(--panel));
+  color:var(--track);
+}
+.stemChoice[aria-pressed=true]::before {background:var(--track)}
+.stemChoice:disabled {opacity:1;cursor:default}
+.stemSummary {font-size:12px;color:var(--mint);overflow-wrap:anywhere}
+#panel .audition {flex-wrap:wrap}
+#panel .audition button {white-space:normal;overflow-wrap:anywhere}
+.voiceCleanup {
+  padding:14px; border:1px solid #3c3657;border-radius:12px;
+  background:linear-gradient(130deg,#232034,#1c1c27);
+  display:grid;gap:10px;margin-bottom:20px;
+}
+.voiceCleanup h3,.voiceCleanup p {margin:0}
+.voiceCleanup .link {border:0;background:transparent;color:var(--accent);padding:3px 4px}
+.voiceCleanup .audition {margin:0}
+#scriptDock {
+  margin-top:14px;
+  padding:16px;
+  border:1px solid var(--line);border-radius:12px;background:var(--panel);
+}
+.scriptHeading,.scriptPages,.scriptSearch {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:10px;
+}
+.scriptHeading h3 {margin:0;font-size:15px}
+.scriptHeading small,.scriptPages span {font-size:11px;color:var(--dim)}
+.scriptSearch {margin:14px 0}
+.scriptSearch input[type=search] {
+  border-radius:8px;
+  background:var(--recess);color:var(--fg);
+  border:1px solid #353743; padding:8px 11px;flex:1;
+  width:100%;
+}
+.scriptSearch .check {margin:0}
+.scriptCues {
+  max-height:clamp(204px,39vh,540px);
+  overflow:auto;scrollbar-width:thin;scrollbar-color:#454858 transparent;
+}
+.scriptLine {
+  display:grid;
+  grid-template-columns:72px minmax(0,1fr);gap:8px;align-items:baseline;
+  padding:12px 0;border-top:1px solid var(--line);
+  font-size:11px;
+}
+.scriptWord,.scriptStamp{
+  display:inline;
+  color:#e4e6f4;border:none;border-radius:4px;
+  background:transparent;padding:1px 2px;
+  white-space:normal;overflow-wrap:anywhere;
+  font-size:14px;font-weight:450;line-height:1.75;
+}
+.scriptStamp {
+  font:11px/1.6 ui-monospace,monospace;
+  color:var(--mint);text-align:left;
+}
+.scriptWord:hover,.scriptStamp:hover{background:#363249;color:white}
+.scriptWord.found {box-shadow:inset 0 -2px var(--orange)}
+.scriptWord[aria-current] {background:var(--accent);color:#16131e}
+.scriptPages {padding-top:12px;border-top:1px solid var(--line)}
+.scriptPages button {font-size:11px;padding:6px 9px}
+.loadCaptions {width:100%;white-space:normal}
+#panel .batchNames button {white-space:normal}
+@media(max-width:600px){
+  .scriptLine {grid-template-columns:1fr;gap:3px}
+  #scriptDock {padding:12px}
+}

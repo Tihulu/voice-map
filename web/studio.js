@@ -1,3 +1,6 @@
+import { stemPanel, removeMusic, setStemMode } from "./stem-panel.js";
+import { transcriptPanel, closeTranscript, followTranscript } from "./transcript.js";
+import { cutTranscript } from "./words.js";
 import { sliceAiff } from "./aiff.js";
 import { bounds, fits, patch } from "./edits.js";
 import { createTimeline } from "./timeline.js";
@@ -255,7 +258,7 @@ function renderMixer() {
   }
   $("zoom").disabled = full || !tracks.length;
   $("console").hidden = !full;
-  $("mixRack").hidden = !!full || !tracks.length;
+  $("mixRack").hidden = !!full || !tracks.length || tab === "transcript";
   $("strips").replaceChildren();
   $("console").replaceChildren();
   const rack = full ? $("console") : $("strips");
@@ -414,6 +417,7 @@ function splitClip(t) {
       );
       Object.assign(row, {
         start: t.start + first / t.meta.rate,
+        transcript: cutTranscript(t.transcript,first/t.meta.rate,last/t.meta.rate),
         pan: t.pan,
         gain: t.gain,
         mute: t.mute,
@@ -542,6 +546,7 @@ function editSelection(action, target) {
       const clip = await clipPart(t, first, last, signal, true);
       const trimmed = await freshVersion(t, clip.blob, null, signal);
       trimmed.start = start;
+      trimmed.transcript = cutTranscript(t.transcript,first/t.meta.rate,last/t.meta.rate);
       trimmed.pair = undefined;
       commitVersions([trimmed], signal);
       return "Trimmed to the selection at its original time.";
@@ -615,7 +620,7 @@ function audition(t, convert, compare = "Mapped") {
         container.replaceChildren(preview);
         let player;
         const pairs = Array.isArray(out)
-          ? out.map((x, i) => [i === 0 ? "Voice A" : "Voice B", x.blob])
+          ? out.map((x, i) => [x.previewLabel || x.name || ("Voice " + (i+1)), x.blob])
           : [[compare, out]];
         for (const [label, blob] of [["Original", source.blob], ...pairs]) {
           const u = URL.createObjectURL(blob);
@@ -662,12 +667,33 @@ function strategy(options, active, set) {
   return box;
 }
 const conversation = {
-  mode: "twoVoices",
-  count: 4,
+  mode: "group",
+  count: 0,
   soloRetention: 0.75,
   clean: false,
 };
 function speakers(p, t) {
+  const members=t.batch?tracks.filter(x=>x.batch===t.batch):[];
+  if(members.length>2 && !t.mute){
+    p.append(node("h3","Review "+members.length+" voices"),
+      textLine("Select a voice and solo it to check the split. Choose a passage to repair or swap."));
+    const list=node("div",null,"resultNames batchNames");
+    for(const x of members) {
+      const b=button(x.name,()=>choose(x));
+      b.style.setProperty("--track",colors[x.color]);
+      b.classList.toggle("active",x===t);
+      b.prepend(node("span"));list.append(b);
+    }
+    p.append(list,group(button(t.solo?"Hear all":"Solo selected",()=>{
+      const on=!t.solo;
+      for(const row of tracks)row.solo=on&&row===t;
+      mark();transport.levels();render();
+    }),button("Edit channel",()=>openTool("channel"))),
+    tile("Transcribe this voice","text-cursor",()=>openTool("transcript")),
+    tile("Clean this voice","wand-sparkles",()=>openTool("repair")),
+    tile("Map to another voice","mic-vocal",()=>openTool("voice")));
+    return;
+  }
   const other = tracks.find(
     (x) => t.pair && t.pair === x.pair && t !== x && !x.mute,
   );
@@ -700,6 +726,7 @@ function speakers(p, t) {
       ),
     );
     p.append(
+      tile("Transcribe this voice", "text-cursor", () => openTool("transcript")),
       tile("Clean this voice", "wand-sparkles", () => openTool("repair")),
       tile("Map to another voice", "mic-vocal", () => openTool("voice")),
       tile("Auto tune", "chart-spline", () => openTool("tune")),
@@ -719,6 +746,12 @@ function speakers(p, t) {
     strategy(
       [
         [
+          "group",
+          "Group conversation",
+          "Detect people and separate overlapping speech.",
+          "audio-lines",
+        ],
+        [
           "twoVoices",
           "Two voices",
           "Both people can talk at once.",
@@ -733,7 +766,7 @@ function speakers(p, t) {
         [
           "speakers",
           "Speaker turns",
-          "2–8 people taking turns.",
+          "Faster when people take turns.",
           "audio-lines",
         ],
       ],
@@ -744,18 +777,23 @@ function speakers(p, t) {
       },
     ),
   );
-  if (mode === "speakers") {
+  if (mode === "speakers" || mode === "group") {
     p.append(
       select(
         "Number of speakers",
-        Array.from({ length: 7 }, (_, i) => [String(i + 2), String(i + 2)]),
+        [["0","Auto detect · 1–8"],...Array.from({length:8},(_,i)=>[String(i+1),String(i+1)])],
         String(conversation.count),
         (v) => (conversation.count = +v),
       ),
       textLine(
-        "Groups speech by person. Simultaneous voices may share a track. About 36 MB on first use.",
+        mode==="group"
+          ? "Up to four simultaneous voices · experimental. Similar voices can bleed or switch. Try a busy passage first."
+          : "Groups speech by person. Overlapping voices may share a track. About 36 MB on first use.",
       ),
     );
+    if(mode==="group")p.append(tweaks("Separation settings",
+      slider("Keep solo speech",conversation.soloRetention,0,1,.05,v=>conversation.soloRetention=v,pct),
+      textLine("First use downloads speech models. A short preview estimates only the people in that excerpt.")));
   } else if (mode === "twoVoices") {
     p.append(
       textLine(
@@ -831,11 +869,11 @@ function speakers(p, t) {
       ? "Separate selection"
       : mode === "speakers"
         ? "Separate speakers"
-        : "Create two tracks",
+        : mode === "group" ? "Separate voices" : "Create two tracks",
     () =>
       work("Separating voices…", async (signal) => {
         const results = await separate(await effectInput(t, signal), signal);
-        await insertSeparation(t, results, signal);
+        await insertSeparation(t, results, signal, true);
         return (
           results.length + " channels aligned. Select a channel to edit it."
         );
@@ -853,6 +891,18 @@ function speakers(p, t) {
     p.append(tile("Load speaker tracks", "layers", loadSpeakerTracks));
 }
 function repairPanel(p, t) {
+  const remove=(source,signal)=>removeMusic(source,signal,processAudio);
+  const card=node("div",null,"voiceCleanup");
+  card.append(node("h3","Keep speech only"),
+    textLine("Reduce backing music and keep voices together on one track."),
+    button("Remove background music",()=>work("Separating voice from music…",async signal=>{
+      const source=await effectInput(t,signal);
+      const blob=await remove(source,signal);
+      return commitEffect(t,blob,t.name+" · Voice only",signal);
+    }),"primary"),
+    audition(t,remove,"Voice only"),
+    button("Choose stems instead",()=>{setStemMode(t,"custom");openTool("stems")},"link"));
+  p.append(card);
   const preset = t.repair?.preset || "Speech";
   const cfg = {
     ...repairPresets.Speech,
@@ -948,7 +998,6 @@ function repairPanel(p, t) {
       ),
     );
   p.append(
-    tile("Remove backing music", "layers", () => openTool("stems")),
     tile("Advanced restoration", "wind", () => openProduction("restore")),
   );
 }
@@ -1330,7 +1379,7 @@ function lock() {
   for (const id of ["editBar", "editActions", "workflowBar"])
     $(id).inert = !!task;
   $("lanes").inert = !!task;
-  for (const id of ["console", "strips", "tasks", "rail"]) $(id).inert = !!task;
+  for (const id of ["console", "strips", "tasks", "rail", "scriptDock"]) $(id).inert = !!task;
   updateHistory();
 }
 async function work(label, fn, done) {
@@ -1375,7 +1424,7 @@ async function processAudio(data, signal) {
     });
     const pause = $("pauseJob");
     let paused = false;
-    if (data.op === "twoVoices") {
+    if (["twoVoices","group","speakers","split"].includes(data.op)) {
       pause.hidden = false;
       pause.disabled = false;
       pause.textContent = "Pause";
@@ -1540,6 +1589,7 @@ function updateClock() {
   const t = transport.position,
     all = endTime(tracks);
   $("clock").textContent = formatTime(t);
+  followTranscript(t);
   $("end").textContent = formatTime(all);
   const shape = transport.playing ? "pause" : "play";
   if ($("play").dataset.icon !== shape) {
@@ -1807,7 +1857,8 @@ function channel(p, t) {
     ),
   );
 }
-async function insertSeparation(t, results, signal) {
+async function insertSeparation(t, results, signal, voices = false) {
+  if(!results.length) throw Error("No usable audio detected. Try a different section.");
   const span = transport.range;
   const { start } = currentRange(t);
   const muted = span
@@ -1821,14 +1872,15 @@ async function insertSeparation(t, results, signal) {
   await addResults(t, results, signal, {
     start,
     muted,
-    paired: results.length === 2,
+    paired: voices && results.length === 2,
+    batch: voices && results.length>2 ? crypto.randomUUID() : undefined,
   });
 }
 async function addResults(
   source,
   results,
   signal,
-  { start = source.start, muted, paired = false } = {},
+  { start = source.start, muted, paired = false, batch } = {},
 ) {
   const pair = paired
     ? crypto.randomUUID()
@@ -1852,6 +1904,8 @@ async function addResults(
     Object.assign(t, {
       start,
       pair,
+      batch,
+      transcript: results.length===1 && !muted && Math.abs(duration(source)-duration(t))<.02 ? source.transcript : undefined,
       repair: source.repair,
       tune: source.tune,
       gain: source.gain,
@@ -1876,57 +1930,14 @@ async function addResults(
   mark();
   render();
 }
-function stems(p, t) {
-  p.append(
-    node("h3", "Separate vocals and instruments"),
-    textLine(
-      transport.range
-        ? "Create four aligned tracks and silence only this passage in the source."
-        : "Create four aligned tracks. The source stays in the arrangement, muted for comparison.",
-    ),
-  );
-  const tags = node("div", null, "stemlist");
-  ["Vocals", "Drums", "Bass", "Other"].forEach((n, i) => {
-    const label = node("span", n);
-    label.style.setProperty("--track", colors[i]);
-    tags.append(label);
-  });
-  p.append(tags);
-  let selectedDevice = device;
-  p.append(
-    select(
-      "Processing device",
-      [
-        ["auto", "Automatic · WebGPU / WASM"],
-        ["wasm", "WASM · CPU"],
-      ],
-      selectedDevice,
-      (v) => {
-        selectedDevice = v;
-      },
-    ),
-    button(
-      transport.range ? "Separate selection" : "Separate into four tracks",
-      () =>
-        work("Preparing separation…", async (signal) => {
-          const result = await processAudio(
-            {
-              op: "split",
-              track: await effectInput(t, signal),
-              device: selectedDevice,
-            },
-            signal,
-          );
-          for (const r of result) r.name = t.name + " · " + r.name;
-          await insertSeparation(t, result, signal);
-          return "Four aligned stems added.";
-        }),
-      "primary",
-    ),
-    textLine(
-      "The first run downloads about 79 MB of models. Other contains instruments outside the vocals, drums and bass groups.",
-    ),
-  );
+function stems(p,t){
+  stemPanel(p,t,{node,textLine,button,check,select,actionRow,colors,audition,device,
+    transport,work,processAudio,effectInput,insertSeparation,clearAudition});
+}
+function transcript(p,t) {
+  transcriptPanel(p,t,{node,button,check,select,textLine,group,work,status,mark,transport,
+    currentRange,desktop,download,inspector,report:showError,locked:()=>!!task||recording(),
+    refreshRange:()=>timeline.drawRange()});
 }
 function settings(t, k, v, field) {
   t.rvc[k] = v;
@@ -2243,6 +2254,7 @@ const titles = {
   mixer: "Mixer",
   voice: "Voice map",
   speakers: "Speakers",
+  transcript: "Transcript",
   stems: "Stem splitter",
   repair: "Audio repair",
   tune: "Auto tune",
@@ -2257,6 +2269,7 @@ function clearAudition() {
 }
 function inspector() {
   clearAudition();
+  closeTranscript();
   timeline.drawRange();
   const p = $("panel"),
     t = track(),
@@ -2296,7 +2309,8 @@ function inspector() {
       voice:
         "Start with a solo vocal, then choose a reference recording or a local RVC weight.",
       speakers:
-        "Start with a shared-mic recording to separate two overlapping voices or a group of 2–8 people taking turns.",
+        "Import a conversation to find speakers and separate overlapping voices.",
+      transcript: "Import a recording to transcribe on this device or link timed captions from Hex Helper.",
       stems:
         "Import a mix to isolate vocals, drums, bass and other instruments.",
       repair:
@@ -2326,6 +2340,7 @@ function inspector() {
   ({
     channel,
     mixer: channel,
+    transcript,
     stems,
     voice,
     speakers,
