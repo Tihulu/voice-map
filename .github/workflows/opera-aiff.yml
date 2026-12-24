@@ -25,5 +25,8 @@ jobs:
           dpkg-deb -x "$RUNNER_TEMP/opera.deb" "$RUNNER_TEMP/opera"
       - name: Load a 132-minute recording through the file picker
         run: |
+          # Opera queries the GNOME wallpaper schema even in headless mode.
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends gsettings-desktop-schemas
           export BROWSER="$RUNNER_TEMP/opera/usr/lib/x86_64-linux-gnu/opera-stable/opera"
           xvfb-run -a "$RUNNER_TEMP/driver/bin/python" tests/aiff_browser.py target/web

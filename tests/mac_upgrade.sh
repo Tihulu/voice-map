@@ -14,7 +14,7 @@ fixture() {
   /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $id" "$plist"
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $release" "$plist"
 }
-fixture "$app" 0.3.0
+fixture "$app" 0.6.0
 fixture "$shared" 0.4.0
 fixture "$user/Voice Map 2.app" 0.5.0
 fixture "$user/Voice Map newer.app" 99.0.0
@@ -25,6 +25,10 @@ mkdir -p "$data"
 echo preserve > "$data/upgrade-test"
 curl -fsSL --retry 3 "https://raw.githubusercontent.com/Tihulu/voice-map/$GITHUB_SHA/install.sh" | sh -s -- --remove-old
 codesign --verify --deep --strict "$app"
+expected="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+installed="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+[[ -n "$expected" && "$installed" == "$expected" ]]
+echo "Verified installed Voice Map $installed after upgrading 0.6.0."
 [[ ! -e "$shared" && ! -e "$user/Voice Map 2.app" ]]
 [[ -d "$user/Voice Map newer.app" && -d "$user/Voice Map other.app" && -L "$user/Voice Map link.app" ]]
 [[ "$(cat "$data/upgrade-test")" == preserve ]]
