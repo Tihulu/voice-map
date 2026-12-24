@@ -15,7 +15,7 @@ export const speakerModels = {
 const rate = 16000,
   windowSize = rate * 10,
   stride = rate * 8;
-async function recording(track, start, size) {
+export async function recording(track, start, size) {
   const channels = await atRate(track.blob, track.meta, start, size, rate);
   const x = channels[0];
   if (channels.length > 1)
@@ -107,12 +107,12 @@ function featureExtractor() {
   };
 }
 
-function dot(a, b) {
+export function dot(a, b) {
   let sum = 0;
   for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
   return sum;
 }
-function normalized(v) {
+export function normalized(v) {
   const norm = Math.sqrt(dot(v, v));
   if (!Number.isFinite(norm) || norm < 1e-10)
     throw Error("Unable to identify a voice in this passage.");
@@ -120,7 +120,7 @@ function normalized(v) {
   return v;
 }
 
-async function infer(session, input) {
+export async function infer(session, input) {
   let output;
   try {
     const result = await session.run({ [session.inputNames[0]]: input });
@@ -191,15 +191,20 @@ function activeIntervals(x) {
   return runs;
 }
 
-async function detectTurns(
-  track,
-  length,
-  ort,
-  segment,
-  identify,
-  features,
-  progress,
-) {
+export function speakerEncoder(ort, identify) {
+  const features = featureExtractor();
+  return async (samples) => {
+    const data = features(samples);
+    return normalized(
+      await infer(
+        identify,
+        new ort.Tensor("float32", data, [1, data.length / 80, 80]),
+      ),
+    );
+  };
+}
+
+async function detectTurns(track, length, ort, segment, encode, progress) {
   const turns = [];
   for (let pos = 0; pos < length; pos += stride) {
     progress(
@@ -246,13 +251,7 @@ async function detectTurns(
           n += take;
           if (n === excerpt.length) break;
         }
-        const data = features(excerpt);
-        vector = normalized(
-          await infer(
-            identify,
-            new ort.Tensor("float32", data, [1, data.length / 80, 80]),
-          ),
-        );
+        vector = await encode(excerpt);
       }
       turns.push({
         start: a,
@@ -488,8 +487,7 @@ export async function separateSpeakers(track, count, progress, weights) {
       length,
       ort,
       segment,
-      identify,
-      featureExtractor(),
+      speakerEncoder(ort, identify),
       progress,
     );
   } finally {

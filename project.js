@@ -13,6 +13,9 @@ const simple = (t) => ({
   color: t.color,
   character: t.character ?? 1,
   rvc: t.rvc || {},
+  pair: t.pair,
+  repair: t.repair,
+  tune: t.tune,
 });
 export function packProject(title, tracks, references = new Map()) {
   const assets = [],
@@ -119,6 +122,9 @@ export async function unpackProject(file) {
       solo: !!t.solo,
       color: Number.isInteger(t.color) ? Math.abs(t.color) % 8 : 0,
       rvc: t.rvc && typeof t.rvc === "object" ? t.rvc : {},
+      pair: typeof t.pair === "string" ? t.pair.slice(0, 40) : undefined,
+      repair: t.repair && typeof t.repair === "object" ? t.repair : undefined,
+      tune: t.tune && typeof t.tune === "object" ? t.tune : undefined,
       original: blobs[t.source],
       originalMeta: meta[t.source],
       blob: blobs[t.render],

@@ -1,33 +1,66 @@
 import { clamp, pcmHeader, readFrames, WaveWriter } from "./media.js";
 
 export const repairPresets = {
-  Speech: { denoise: 0.55, highpass: 80, compression: 0.35, gainDb: 0 },
-  Vocal: { denoise: 0.25, highpass: 55, compression: 0.2, gainDb: 0 },
-  Gentle: { denoise: 0.15, highpass: 35, compression: 0.1, gainDb: 0 },
+  Speech: {
+    mode: "neural",
+    denoise: 0.97,
+    highpass: 0,
+    compression: 0.05,
+    gainDb: 0,
+    mix: 1,
+    gateDb: -58,
+  },
+  Vocal: {
+    mode: "spectral",
+    denoise: 0.32,
+    highpass: 55,
+    compression: 0.2,
+    gainDb: 0,
+    mix: 1,
+    gateDb: -80,
+  },
+  Gentle: {
+    mode: "spectral",
+    denoise: 0.18,
+    highpass: 35,
+    compression: 0.1,
+    gainDb: 0,
+    mix: 1,
+    gateDb: -80,
+  },
 };
 
 // Match the Rust FFT and its 75% overlap. Three frames of history surround
 // every output block so an edit never restarts its window at a block boundary.
-const bins = 1024;
 const hop = 1024;
 const fftSize = 4096;
 const margin = fftSize - hop;
 const block = 64 * hop;
 const windowCount = (block + margin) / hop;
-const fftBins = fftSize / 2 + 1;
+const bins = fftSize / 2 + 1;
 
-function spectralFilter(dsp, channels, amount) {
+function spectralFilter(dsp, { channels, rate }, amount) {
   const { d, alloc, array } = dsp;
   const samples = alloc(block + 2 * margin);
   const spectra = Array.from({ length: channels }, () =>
-    alloc(windowCount * fftBins * 2),
+    alloc(windowCount * bins * 2),
   );
-  const mask = alloc(windowCount * bins);
+  // The shared stem DSP uses a 1024-band mask. Work on its full complex
+  // spectrum before reconstruction so the upper octaves get their own gains.
+  const mask = alloc(windowCount * 1024);
+  const weights = new Float32Array(windowCount * bins);
   const power = new Float32Array(windowCount * bins);
   const noise = new Float32Array(bins);
   const smoothed = new Float32Array(bins);
   const gain = new Float32Array(bins).fill(1);
-  const floor = 10 ** ((-22 * amount) / 20);
+  const history = new Float32Array(3 * bins);
+  const floor = 10 ** ((-24 * amount) / 20);
+  const sensitivity = 1.15 + 0.45 * amount;
+  const rejection = 1.4 + 1.1 * amount;
+  const follow = (seconds) => 1 - Math.exp(-hop / (rate * seconds));
+  const averagePower = follow(0.04),
+    open = follow(0.009),
+    close = follow(0.045);
 
   function analyse(input, offset, frames) {
     power.fill(0);
@@ -36,9 +69,9 @@ function spectralFilter(dsp, channels, amount) {
       buf.fill(0);
       buf.set(input[c], offset);
       d.analyse(samples, frames, spectra[c], mask);
-      const magnitude = array(mask, frames * bins);
-      for (let k = 0; k < magnitude.length; k++)
-        power[k] += (magnitude[k] * magnitude[k]) / channels;
+      const spec = array(spectra[c], frames * bins * 2);
+      for (let k = 0; k < frames * bins; k++)
+        power[k] += (spec[2 * k] ** 2 + spec[2 * k + 1] ** 2) / channels;
     }
   }
 
@@ -47,7 +80,7 @@ function spectralFilter(dsp, channels, amount) {
   async function profile(track) {
     const { blob, meta } = track;
     const windows = [];
-    const probes = Math.min(6, Math.ceil(meta.frames / block));
+    const probes = Math.min(8, Math.ceil(meta.frames / block));
     const length = Math.min(block, meta.frames);
     if (length < fftSize) return;
     const count = 1 + Math.floor((length - fftSize) / hop);
@@ -76,16 +109,18 @@ function spectralFilter(dsp, channels, amount) {
         sum += average[j];
         n++;
       }
-      noise[k] = Math.min(average[k], (2 * sum) / n);
+      const floor = sum / n;
+      noise[k] =
+        0.7 * Math.min(average[k], 2 * floor) +
+        0.3 * Math.min(floor, 2 * average[k]);
     }
   }
 
   function process(input, pad, length, first) {
     const frames = Math.ceil(length / hop) + 3;
     analyse(input, pad, frames);
-    const weights = array(mask, frames * bins);
-    // The overlap represents the same windows as the previous block.
-    // Reuse the exact masks so smoothing advances only on new frames.
+    // Reuse masks on overlapping frames. Linked gains and short temporal
+    // and spectral smoothing prevent isolated, ringing noise peaks.
     if (!first) weights.set(history);
     for (let frame = first ? 0 : 3; frame < frames; frame++) {
       const base = frame * bins;
@@ -96,28 +131,43 @@ function spectralFilter(dsp, channels, amount) {
             2 * power[i] +
             power[k + 1 < bins ? i + 1 : i]) /
           4;
-        smoothed[k] += 0.42 * (local - smoothed[k]);
-        const level = Math.max(smoothed[k], local * 0.7);
+        smoothed[k] += averagePower * (local - smoothed[k]);
+        const level = Math.max(smoothed[k], local * 0.65);
         const ratio = noise[k] / (level + 1e-12);
-        const target = Math.sqrt(
-          Math.max(floor * floor, 1 - 1.8 * amount * ratio),
-        );
-        // Open quickly for consonants, close gradually between syllables.
-        gain[k] += (target > gain[k] ? 0.9 : 0.36) * (target - gain[k]);
-        weights[i] = gain[k];
+        // A continuous knee rounds the noise transition. Keep immediate
+        // access to rising transients, even after long silent passages.
+        const excess = Math.max(0, 1 - sensitivity * ratio);
+        const speech = excess ** 2 / (excess ** 2 + rejection * ratio ** 2);
+        const target = floor + (1 - floor) * speech;
+        gain[k] += (target > gain[k] ? open : close) * (target - gain[k]);
+      }
+      for (let k = 0; k < bins; k++) {
+        const mean =
+          (gain[k ? k - 1 : k] + 2 * gain[k] + gain[k + 1 < bins ? k + 1 : k]) /
+          4;
+        weights[base + k] = Math.max(gain[k], mean);
       }
     }
-    history.set(weights.subarray((frames - 3) * bins));
+    history.set(weights.subarray((frames - 3) * bins, frames * bins));
+    array(mask, frames * 1024).fill(1);
     return spectra.map((spectrum) => {
+      const spec = array(spectrum, frames * bins * 2);
+      for (let i = 0; i < frames * bins; i++) {
+        spec[2 * i] *= weights[i];
+        spec[2 * i + 1] *= weights[i];
+      }
       d.reconstruct(spectrum, mask, frames, samples);
       return array(samples, margin + length).slice(margin);
     });
   }
-  const history = new Float32Array(3 * bins);
   return { profile, process };
 }
 
-function outputStage(rate, channels, { highpass, compression, gainDb }) {
+function outputStage(
+  rate,
+  channels,
+  { highpass, compression, gainDb, gateDb, mix },
+) {
   // Butterworth high-pass in transposed direct form II. Filter state is
   // independent per channel, while gain reduction is linked for stereo.
   const k = Math.tan((Math.PI * highpass) / rate);
@@ -126,15 +176,25 @@ function outputStage(rate, channels, { highpass, compression, gainDb }) {
   const a2 = (1 - Math.SQRT2 * k + k * k) * norm;
   const z1 = new Float64Array(channels),
     z2 = new Float64Array(channels);
-  const attack = 1 - Math.exp(-1 / (0.008 * rate));
-  const release = 1 - Math.exp(-1 / (0.14 * rate));
+  const time = (seconds) => 1 - Math.exp(-1 / (seconds * rate));
+  const attack = time(0.008),
+    release = time(0.14);
   const step = Math.max(1, Math.round(rate / 1000));
   const trim = 10 ** (gainDb / 20);
+  const threshold = 10 ** (gateDb / 10);
+  const gateAttack = time(0.001),
+    gateRelease = time(0.075),
+    detect = time(0.003);
+  const hold = Math.round(rate * 0.06);
+  let gateLevel = 1,
+    gatePower = 0,
+    remainingHold = 0,
+    isOpen = true;
   let envelope = 0,
     reduction = 1,
     increment = 0,
     remaining = 0;
-  return (input) => {
+  return (input, dry) => {
     for (let i = 0; i < input[0].length; i++) {
       let peak = 0;
       for (let c = 0; c < channels; c++) {
@@ -147,8 +207,21 @@ function outputStage(rate, channels, { highpass, compression, gainDb }) {
         }
         peak = Math.max(peak, Math.abs(input[c][i]));
       }
+      const power = peak * peak;
+      if (gateDb > -80) {
+        // Reopen at the selected RMS threshold, then hold through breath
+        // pauses and release only after falling a further 4 dB.
+        gatePower += detect * (power - gatePower);
+        if (gatePower >= threshold) {
+          isOpen = true;
+          remainingHold = hold;
+        } else if (remainingHold > 0) remainingHold--;
+        else if (gatePower < threshold * 0.398) isOpen = false;
+        gateLevel += isOpen
+          ? gateAttack * (1 - gateLevel)
+          : gateRelease * (0.01585 - gateLevel);
+      }
       if (compression) {
-        const power = peak * peak;
         envelope += (power - envelope) * (power > envelope ? attack : release);
         if (!remaining) {
           const target = Math.max(1, envelope / 0.01) ** (-0.4 * compression);
@@ -158,10 +231,48 @@ function outputStage(rate, channels, { highpass, compression, gainDb }) {
         reduction += increment;
         remaining--;
       }
-      // Apply one ceiling to both sides to preserve the stereo image.
-      const level = Math.min(trim * reduction, 0.999 / Math.max(peak, 1e-12));
-      for (let c = 0; c < channels; c++) input[c][i] *= level;
+      const level = trim * reduction * gateLevel;
+      for (let c = 0; c < channels; c++)
+        input[c][i] = dry[c][i] * (1 - mix) + input[c][i] * level * mix;
     }
+  };
+}
+
+// A stereo-linked lookahead limiter protects both the wet and blended signal.
+// Carry just the final two milliseconds until the next block arrives. Flush
+// the exact tail once, without inserting silence or shifting any sample.
+function limiter(rate, writer) {
+  const ahead = Math.ceil(rate * 0.002);
+  const release = 1 - Math.exp(-1 / (rate * 0.065));
+  let tail,
+    level = 1;
+  return (input, last) => {
+    const offset = tail?.[0].length ?? 0;
+    const n = input[0].length + offset;
+    const count = last ? n : Math.max(0, n - ahead);
+    const planes = input.map((x, c) => {
+      if (!offset) return x;
+      const out = new Float32Array(n);
+      out.set(tail[c]);
+      out.set(x, offset);
+      return out;
+    });
+    const limit = new Float32Array(n);
+    let next = 1;
+    for (let i = n - 1; i >= 0; i--) {
+      const peak = Math.max(
+        Math.abs(planes[0][i]),
+        planes.length === 2 ? Math.abs(planes[1][i]) : 0,
+      );
+      next = Math.min(1, next + 1 / ahead, 0.995 / Math.max(peak, 1e-12));
+      limit[i] = next;
+    }
+    for (let i = 0; i < count; i++) {
+      level = Math.min(limit[i], level + release * (1 - level));
+      for (let c = 0; c < planes.length; c++) planes[c][i] *= level;
+    }
+    tail = planes.map((x) => x.slice(count));
+    if (count) writer.write(planes.map((x) => x.subarray(0, count)));
   };
 }
 
@@ -173,40 +284,76 @@ export async function repair(
 ) {
   const { blob, meta } = track;
   const { rate, channels, frames } = meta;
-  const values = { ...repairPresets.Speech, ...settings };
+  // Saved projects without a mode should retain the offline spectral path.
+  const values = {
+    mode: "spectral",
+    denoise: 0.55,
+    highpass: 80,
+    compression: 0.35,
+    gainDb: 0,
+    mix: 1,
+    gateDb: -80,
+    ...(settings.mode === "neural" ? repairPresets.Speech : {}),
+    ...settings,
+  };
+  if (!["neural", "spectral"].includes(values.mode))
+    throw Error("Choose a speech or spectral repair mode.");
   const options = {};
   for (const [name, min, max] of [
     ["denoise", 0, 1],
     ["highpass", 0, 250],
     ["compression", 0, 1],
     ["gainDb", -24, 18],
+    ["mix", 0, 1],
+    ["gateDb", -80, -18],
   ]) {
     if (!Number.isFinite(values[name]))
       throw Error("Check the audio repair settings.");
     options[name] = clamp(values[name], min, max);
   }
-  if (!Object.values(options).some(Boolean))
+  const { denoise, highpass, compression, gainDb, mix, gateDb } = options;
+  if (
+    !mix ||
+    (!denoise && !highpass && !compression && !gainDb && gateDb === -80)
+  )
     return [{ name: "Original audio", blob }];
   pcmHeader(rate, channels, frames);
   const writer = new WaveWriter(rate, channels);
   const shape = outputStage(rate, channels, options);
-  let filter;
-  if (options.denoise) {
-    progress("WASM · measuring background noise", 0);
-    filter = spectralFilter(await wasmDsp(), channels, options.denoise);
-    await filter.profile(track);
+  const write = limiter(rate, writer);
+  if (values.mode === "neural" && denoise) {
+    const { speechBlocks } = await import("./denoise.js");
+    for await (const { dry, wet, end } of speechBlocks(track, progress)) {
+      if (denoise < 1)
+        for (let c = 0; c < channels; c++)
+          for (let i = 0; i < wet[c].length; i++)
+            wet[c][i] = dry[c][i] + denoise * (wet[c][i] - dry[c][i]);
+      shape(wet, dry);
+      write(wet, end === frames);
+      progress("GTCRN · enhancing speech", end / frames);
+    }
+  } else {
+    let filter;
+    if (denoise) {
+      progress("WASM · measuring background noise", 0);
+      filter = spectralFilter(await wasmDsp(), meta, denoise);
+      await filter.profile(track);
+    }
+    for (let start = 0; start < frames; start += block) {
+      const n = Math.min(block, frames - start);
+      const from = filter ? Math.max(0, start - margin) : start;
+      const end = filter ? Math.min(frames, start + n + margin) : start + n;
+      const input = await readFrames(blob, meta, from, end - from);
+      const dry = input.map((x) => x.subarray(start - from, start - from + n));
+      const output = filter
+        ? filter.process(input, start ? 0 : margin, n, start === 0)
+        : dry.map((x) => x.slice());
+      shape(output, dry);
+      write(output, start + n === frames);
+      progress("Cleaning the recording", (start + n) / frames);
+    }
   }
-  for (let start = 0; start < frames; start += block) {
-    const n = Math.min(block, frames - start);
-    const from = filter ? Math.max(0, start - margin) : start;
-    const end = filter ? Math.min(frames, start + n + margin) : start + n;
-    const input = await readFrames(blob, meta, from, end - from);
-    const output = filter
-      ? filter.process(input, start ? 0 : margin, n, start === 0)
-      : input;
-    shape(output);
-    writer.write(output);
-    progress("Cleaning the recording", (start + n) / frames);
-  }
+  if (writer.frames !== frames)
+    throw Error("The audio repair output is incomplete.");
   return [{ name: "Cleaned audio", blob: writer.finish() }];
 }

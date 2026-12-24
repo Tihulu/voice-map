@@ -323,7 +323,26 @@ async function transpose(track, semis, formants) {
     throw Error("Transposition lost its alignment.");
   return [{ name: "Transposed", blob: writer.finish() }];
 }
+let pauseRequested = false,
+  resume;
+async function checkpoint(fraction) {
+  if (!pauseRequested) return;
+  await new Promise((resolve) => {
+    resume = resolve;
+    postMessage({ type: "paused", fraction });
+  });
+}
 self.onmessage = async ({ data }) => {
+  if (data.op === "pause") {
+    pauseRequested = true;
+    return;
+  }
+  if (data.op === "resume") {
+    pauseRequested = false;
+    resume?.();
+    resume = null;
+    return;
+  }
   try {
     let tracks;
     if (data.op === "voice" && data.character === 0)
@@ -350,6 +369,21 @@ self.onmessage = async ({ data }) => {
         progress("Switching to the WASM CPU backend");
         tracks = await render(false);
       }
+    } else if (data.op === "twoVoices") {
+      const { separateDuet } = await import("./duet.js");
+      tracks = await separateDuet(
+        data.track,
+        { ...data.settings, device: data.device },
+        progress,
+        weights,
+        checkpoint,
+      );
+    } else if (data.op === "stereoMics") {
+      const { stereoMics } = await import("./edits.js");
+      tracks = await stereoMics(data.track, progress);
+    } else if (data.op === "tune") {
+      const { tune } = await import("./tune.js");
+      tracks = await tune(data.track, data.settings, progress);
     } else if (data.op === "repair")
       tracks = await repair(data.track, data.settings, progress, wasmDsp);
     else if (data.op === "midi")

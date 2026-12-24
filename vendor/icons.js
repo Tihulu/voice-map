@@ -6,14 +6,29 @@ export default {"activity":[
     }
   ]
 ],
+"arrow-down-to-line":[
+  ["path", { d: "M12 17V3" }],
+  ["path", { d: "m6 11 6 6 6-6" }],
+  ["path", { d: "M19 21H5" }]
+],
 "arrow-right":[
   ["path", { d: "M5 12h14" }],
   ["path", { d: "m12 5 7 7-7 7" }]
+],
+"arrow-right-left":[
+  ["path", { d: "m16 3 4 4-4 4" }],
+  ["path", { d: "M20 7H4" }],
+  ["path", { d: "m8 21-4-4 4-4" }],
+  ["path", { d: "M4 17h16" }]
 ],
 "arrow-up-from-line":[
   ["path", { d: "m18 9-6-6-6 6" }],
   ["path", { d: "M12 3v14" }],
   ["path", { d: "M5 21h14" }]
+],
+"arrow-up-right":[
+  ["path", { d: "M7 7h10v10" }],
+  ["path", { d: "M7 17 17 7" }]
 ],
 "audio-lines":[
   ["path", { d: "M2 10v3" }],
@@ -31,6 +46,10 @@ export default {"activity":[
     }
   ]
 ],
+"blend":[
+  ["circle", { cx: "9", cy: "9", r: "7" }],
+  ["circle", { cx: "15", cy: "15", r: "7" }]
+],
 "cable":[
   ["path", { d: "M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z" }],
   ["path", { d: "M17 21v-2" }],
@@ -40,9 +59,21 @@ export default {"activity":[
   ["path", { d: "M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z" }],
   ["path", { d: "M7 5V3" }]
 ],
+"chart-spline":[
+  ["path", { d: "M3 3v16a2 2 0 0 0 2 2h16" }],
+  ["path", { d: "M7 16c.5-2 1.5-7 4-7 2 0 2 3 4 3 2.5 0 4.5-5 5-7" }]
+],
 "check":[["path", { d: "M20 6 9 17l-5-5" }]],
+"check-check":[
+  ["path", { d: "M18 6 7 17l-5-5" }],
+  ["path", { d: "m22 10-7.5 7.5L13 16" }]
+],
 "chevron-down":[["path", { d: "m6 9 6 6 6-6" }]],
 "chevron-right":[["path", { d: "m9 18 6-6-6-6" }]],
+"circle-check":[
+  ["circle", { cx: "12", cy: "12", r: "10" }],
+  ["path", { d: "m9 12 2 2 4-4" }]
+],
 "circle-play":[
   [
     "path",
@@ -56,6 +87,10 @@ export default {"activity":[
   ["circle", { cx: "12", cy: "12", r: "10" }],
   ["path", { d: "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" }],
   ["path", { d: "M12 17h.01" }]
+],
+"columns-2":[
+  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
+  ["path", { d: "M12 3v18" }]
 ],
 "cpu":[
   ["path", { d: "M12 20v2" }],
@@ -122,6 +157,15 @@ export default {"activity":[
     }
   ]
 ],
+"headset":[
+  [
+    "path",
+    {
+      d: "M3 11h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5Zm0 0a9 9 0 1 1 18 0m0 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z"
+    }
+  ],
+  ["path", { d: "M21 16v2a4 4 0 0 1-4 4h-5" }]
+],
 "laptop":[
   [
     "path",
@@ -152,6 +196,13 @@ export default {"activity":[
   ["path", { d: "M8 8v12" }],
   ["path", { d: "M4 4v16" }]
 ],
+"list-music":[
+  ["path", { d: "M16 5H3" }],
+  ["path", { d: "M11 12H3" }],
+  ["path", { d: "M11 19H3" }],
+  ["path", { d: "M21 16V5" }],
+  ["circle", { cx: "18", cy: "16", r: "3" }]
+],
 "mic":[
   ["path", { d: "M12 19v3" }],
   ["path", { d: "M19 10v2a7 7 0 0 1-14 0v-2" }],
@@ -171,6 +222,11 @@ export default {"activity":[
   ["rect", { width: "20", height: "14", x: "2", y: "3", rx: "2" }],
   ["line", { x1: "8", x2: "16", y1: "21", y2: "21" }],
   ["line", { x1: "12", x2: "12", y1: "17", y2: "21" }]
+],
+"move-horizontal":[
+  ["path", { d: "m18 8 4 4-4 4" }],
+  ["path", { d: "M2 12h20" }],
+  ["path", { d: "m6 8-4 4 4 4" }]
 ],
 "music-2":[
   ["circle", { cx: "8", cy: "18", r: "4" }],
@@ -241,6 +297,12 @@ export default {"activity":[
   ],
   ["path", { d: "M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" }],
   ["path", { d: "M7 3v4a1 1 0 0 0 1 1h7" }]
+],
+"scan":[
+  ["path", { d: "M3 7V5a2 2 0 0 1 2-2h2" }],
+  ["path", { d: "M17 3h2a2 2 0 0 1 2 2v2" }],
+  ["path", { d: "M21 17v2a2 2 0 0 1-2 2h-2" }],
+  ["path", { d: "M7 21H5a2 2 0 0 1-2-2v-2" }]
 ],
 "settings":[
   [
@@ -316,6 +378,11 @@ export default {"activity":[
     }
   ]
 ],
+"text-cursor":[
+  ["path", { d: "M17 22h-1a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4h1" }],
+  ["path", { d: "M7 22h1a4 4 0 0 0 4-4v-1" }],
+  ["path", { d: "M7 2h1a4 4 0 0 1 4 4v1" }]
+],
 "undo-2":[
   ["path", { d: "M9 14 4 9l5-5" }],
   ["path", { d: "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" }]
@@ -339,6 +406,16 @@ export default {"activity":[
   ],
   ["path", { d: "M16 9a5 5 0 0 1 0 6" }],
   ["path", { d: "M19.364 18.364a9 9 0 0 0 0-12.728" }]
+],
+"volume-x":[
+  [
+    "path",
+    {
+      d: "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"
+    }
+  ],
+  ["line", { x1: "22", x2: "16", y1: "9", y2: "15" }],
+  ["line", { x1: "16", x2: "22", y1: "9", y2: "15" }]
 ],
 "wand-sparkles":[
   [
