@@ -1,0 +1,37 @@
+name: Check deployed studio on a long local recording
+on:
+  push:
+    branches: [studio-0.7]
+    paths: ['tests/live_audio.cjs', '.github/workflows/verify-pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put speech in the last twelve seconds of a 200-minute AIFF
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.7.6/samples/jfk.wav -o /tmp/spoken.wav
+          python3 - <<'PY'
+          import wave,struct
+          with wave.open('/tmp/spoken.wav') as w:
+              assert w.getnchannels()==1 and w.getsampwidth()==2
+              hz=w.getframerate()
+              samples=memoryview(w.readframes(w.getnframes())).cast('h')
+          frames=120561*4410
+          data=frames*3
+          header=b'FORM'+struct.pack('>I',data+46)+b'AIFFCOMM'+struct.pack('>IHIH',18,1,frames,24)+bytes.fromhex('400eac44000000000000')+b'SSND'+struct.pack('>III',data+8,0,0)
+          with open('/tmp/spoken.aiff','wb') as f:
+              f.write(header)
+              f.seek(len(header)+12044*44100*3)
+              for i in range(len(samples)*44100//hz):
+                  f.write((samples[i*hz//44100]*256).to_bytes(3,'big',signed=True))
+              f.truncate(len(header)+data)
+          PY
+      - name: Check time navigation and repeat transcription without a network
+        run: |
+          npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/qa/node_modules" node tests/live_audio.cjs /tmp/spoken.aiff
