@@ -67,6 +67,34 @@ with tempfile.TemporaryDirectory() as work:
         text="Listen to the sound in the studio. We can make music here.",
         language="en",
     )[0]
+    dialogue, left, right, subs, cues = run(
+        "narrate",
+        mode="dialogue",
+        script="Alex: Ready to record?\nCan: Evet, başlayalım.",
+        cast=[
+            dict(name="Alex", language="en-amy", pause=0.4),
+            dict(name="Can", language="tr-fahrettin", speed=1.05),
+        ],
+    )
+    with cues.open() as f:
+        lines = list(csv.DictReader(f))
+    assert [l["speaker"] for l in lines] == [
+        "Alex",
+        "Can",
+    ] and "Can: Evet" in subs.read_text()
+    assert (
+        abs(float(lines[1]["start_seconds"]) - float(lines[0]["end_seconds"]) - 0.4)
+        < 0.00005
+    )
+
+    def pcm16(path):
+        with wave.open(str(path)) as f:
+            assert f.getframerate() == 40000
+            return array.array("h", f.readframes(f.getnframes()))
+
+    mix, a, b = map(pcm16, (dialogue, left, right))
+    assert len(mix) == len(a) == len(b) and any(a) and any(b)
+    assert all(x + y == m and not (x and y) for m, x, y in zip(mix, a, b))
     clean = run("restore", source=str(narration), mode="speech", strength=0.8)[-1]
     with wave.open(str(clean)) as f:
         assert f.getframerate() == 16000 and f.getnframes() > 16000
@@ -104,6 +132,46 @@ with tempfile.TemporaryDirectory() as work:
     assert mean_square_pcm24(vocal) > 16 * mean_square_pcm24(backing)
     mastered = run("music", mode="master", source=str(vocal), lufs=-14)[0]
     assert wave_format(mastered)[:2] == (48000, 2)
+    python = next((root / "data" / "runtime").glob("v2-audio-*/bin/python"))
+    subprocess.run(
+        [
+            str(python),
+            str(Path(__file__).with_name("timeline_smoke.py")),
+            str(engine),
+            str(narration),
+        ],
+        env=env,
+        check=True,
+    )
+    if os.environ.get("VM_TEST_AUDIO_EDIT") == "1":
+        revised = run(
+            "music",
+            mode="rework",
+            prompt="Keep the spoken reading dry and clear, with the original room tone.",
+            source=str(narration),
+            start=1.5,
+            end=1.8,
+            seed=203,
+            steps=4,
+        )[0]
+        ref = narration.parent / "timeline-fixtures" / "reference.wav"
+
+        def pcm24(path):
+            raw = path.read_bytes()
+            p = raw.index(b"data", raw.index(b"fmt ") + 24)
+            size = struct.unpack_from("<I", raw, p + 4)[0]
+            return raw[p + 8 : p + 8 + size]
+
+        dry, edit = pcm24(ref), pcm24(revised)
+        assert (
+            len(dry) == len(edit)
+            and edit[:432000] == dry[:432000]
+            and edit[518400:] == dry[518400:]
+        )
+        assert (
+            json.loads(revised.with_name("settings.json").read_text())["task_type"]
+            == "repaint"
+        )
     if os.environ.get("VM_TEST_MUSIC") == "1":
         song = run(
             "music",

@@ -11,6 +11,7 @@ import tempfile
 
 import numpy as np
 import soundfile as sf
+from common import publish_folder
 from common import digest, ffmpeg, key, paths, result, status, workspace
 from studio_assets import ACE, DENOISE, ROOT, SONG_PLANNER, UVR, VOICES
 
@@ -150,43 +151,62 @@ def clean(src, tmp, args):
 def narrate(tmp, args):
     import sherpa_onnx as sh
 
-    text = args.get("text", "").strip()
-    voice_id = args.get("language", "en")
-    voice = VOICES[voice_id][0]
+    from textwrap import wrap
+
+    entries = args.get("entries")
+    texts = entries if entries is not None else [args.get("text", "")]
+    if (
+        not isinstance(texts, list)
+        or not 1 <= len(texts) <= 400
+        or not all(isinstance(t, str) and t.strip() for t in texts)
+        or sum(map(len, texts)) > 80000
+    ):
+        raise ValueError("Enter a script of 1–80,000 characters.")
+    voice = VOICES[args.get("language", "en")][0]
     p = ROOT / ("vits-piper-" + voice)
     speed = number(args.get("speed", 1), 0.6, 1.6, "Reading speed")
-    if not text or len(text) > 80000:
-        raise ValueError("Enter a script of 1–80,000 characters.")
+    pause = number(args.get("sentencePause", 0.14), 0, 3, "Sentence pause")
     cfg = sh.OfflineTtsConfig()
     cfg.model.vits.model = str(p / (voice + ".onnx"))
     cfg.model.vits.tokens = str(p / "tokens.txt")
     cfg.model.vits.data_dir = str(p / "espeak-ng-data")
+    cfg.model.vits.noise_scale = number(
+        args.get("timbreVariation", 0.667), 0, 1.4, "Timbre variation"
+    )
+    cfg.model.vits.noise_scale_w = number(
+        args.get("rhythmVariation", 0.8), 0, 1.4, "Rhythm variation"
+    )
     cfg.model.num_threads = THREADS
     tts = sh.OfflineTts(cfg)
-    out = tmp / "narration.wav"
     status("Piper VITS · CPU · " + voice)
-    sentences = [
-        part.strip() for part in re.split(r"(?<=[.!?…])\s+|\n+", text) if part.strip()
-    ]
-    from textwrap import wrap
-
-    chunks = [
-        s
-        for sentence in sentences
-        for s in wrap(
-            sentence, width=420, break_long_words=True, break_on_hyphens=False
-        )
-    ]
-    with sf.SoundFile(out, "w", tts.sample_rate, 1, subtype="PCM_24") as dest:
-        for i, sentence in enumerate(chunks):
-            status(f"Reading passage {i + 1}/{len(chunks)}")
-            samples = np.asarray(tts.generate(sentence, sid=0, speed=speed).samples)
-            if len(samples) == 0 or not np.isfinite(samples).all():
-                raise RuntimeError("The selected voice could not read this passage.")
-            if i:
-                dest.write(np.zeros(round(tts.sample_rate * 0.14), np.float32))
-            dest.write(samples)
-    return [out]
+    files = []
+    for line_no, text in enumerate(texts, 1):
+        sentences = [
+            p.strip() for p in re.split(r"(?<=[.!?…])\s+|\n+", text) if p.strip()
+        ]
+        chunks = [
+            c
+            for sentence in sentences
+            for c in wrap(
+                sentence, width=420, break_long_words=True, break_on_hyphens=False
+            )
+        ]
+        out = tmp / ("narration.wav" if entries is None else f"line_{line_no:03}.wav")
+        with sf.SoundFile(out, "w", tts.sample_rate, 1, subtype="PCM_24") as dest:
+            for i, sentence in enumerate(chunks):
+                status(
+                    f"Reading line {line_no}/{len(texts)} · passage {i + 1}/{len(chunks)}"
+                )
+                samples = np.asarray(tts.generate(sentence, sid=0, speed=speed).samples)
+                if not len(samples) or not np.isfinite(samples).all():
+                    raise RuntimeError(
+                        "The selected voice could not read this passage."
+                    )
+                if i:
+                    dest.write(np.zeros(round(tts.sample_rate * pause), np.float32))
+                dest.write(samples)
+        files.append(out)
+    return files
 
 
 def master(src, out, target):
@@ -281,12 +301,66 @@ def native_music(command, tmp):
         raise RuntimeError(f"The CPU music engine stopped with exit code {code}.")
 
 
+def extension_reference(original, tmp, args):
+    with sf.SoundFile(original) as f:
+        point = args.get("continueAt", -1)
+        cursor = (
+            len(f)
+            if point in ("", None, -1, "-1")
+            else round(number(point, 0, len(f) / 48000, "Continue at") * 48000)
+        )
+        if cursor < 48000:
+            raise ValueError(
+                "Keep at least one second of source audio before the extension."
+            )
+        added = round(
+            number(args.get("extension", 15), 5, 120, "Extension length") * 48000
+        )
+        tail = min(cursor, 20 * 48000)
+        f.seek(cursor - tail)
+        ref = tmp / "extension-context.wav"
+        with sf.SoundFile(ref, "w", 48000, 2, subtype="PCM_24") as dest:
+            dest.write(f.read(tail, dtype="float32", always_2d=True))
+            silence = np.zeros((48000, 2), np.float32)
+            for at in range(0, added, 48000):
+                dest.write(silence[: min(48000, added - at)])
+    return ref, cursor, tail, added
+
+
+def join_extension(original, generated, tmp, cursor, tail, added):
+    full, part = tmp / "extended-song.wav", tmp / "continuation.wav"
+    with (
+        sf.SoundFile(original) as dry,
+        sf.SoundFile(generated) as wet,
+        sf.SoundFile(full, "w", 48000, 2, subtype="PCM_24") as mix,
+        sf.SoundFile(part, "w", 48000, 2, subtype="PCM_24") as stem,
+    ):
+        for at in range(0, cursor, 48000):
+            x = dry.read(min(48000, cursor - at), dtype="float32", always_2d=True)
+            mix.write(x)
+        last = x[-1].copy()
+        wet.seek(tail)
+        for at in range(0, added, 48000):
+            count = min(48000, added - at)
+            x = wet.read(count, dtype="float32", always_2d=True)
+            if len(x) != count:
+                raise ValueError("The continuation ended before its requested length.")
+            if at == 0:
+                ramp = np.linspace(0, 1, min(480, len(x)), dtype=np.float32)[:, None]
+                x[: len(ramp)] = last * (1 - ramp) + x[: len(ramp)] * ramp
+            mix.write(x)
+            stem.write(x)
+    generated.unlink()
+    return [full, part]
+
+
 def music(tmp, args, src):
     mode = args.get("mode", "compose")
     task = {
         "compose": "text2music",
         "layer": "lego",
         "rework": "repaint",
+        "extend": "repaint",
         "restyle": "cover",
     }[mode]
     caption = args.get("prompt", "").strip()
@@ -319,7 +393,9 @@ def music(tmp, args, src):
         inference_steps=steps,
         output_format="wav24",
         synth_model=f"acestep-v15-{variant}-Q4_K_M.gguf",
-        guidance_scale=1.0,
+        guidance_scale=number(args.get("guidance", 1), 1, 12, "Style guidance")
+        if variant == "base"
+        else 1.0,
         shift=3.0 if variant == "turbo" else 1.0,
     )
     binary = Path(
@@ -344,13 +420,25 @@ def music(tmp, args, src):
     original = tmp / "reference.wav"
     if src:
         convert(src, original, 48000, 2)
-        length = sf.info(original).duration
-        if not 1 <= length <= 600:
-            raise ValueError(
-                "Source-based music edits accept 1–600 seconds. Select a shorter source excerpt for this edit."
+        reference = original
+        if mode == "extend":
+            reference, cursor, tail, added = extension_reference(original, tmp, args)
+            length = (tail + added) / 48000
+            req.update(
+                repainting_start=max(0, tail / 48000 - 0.20), repainting_end=length
+            )
+        else:
+            length = sf.info(original).duration
+            if not 1 <= length <= 600:
+                raise ValueError(
+                    "Source-based music edits accept 1–600 seconds. Select a shorter source excerpt for this edit."
+                )
+        if mode == "restyle":
+            req["audio_cover_strength"] = number(
+                args.get("sourceInfluence", 1), 0, 1, "Source influence"
             )
         req["duration"] = length
-        command += ["--src-audio", str(original)]
+        command += ["--src-audio", str(reference)]
         if mode == "layer":
             req["track"] = args.get("instrument", "guitar")
             if req["track"] not in TRACKS:
@@ -365,6 +453,9 @@ def music(tmp, args, src):
         planner = binary.with_name("ace-lm")
         plan = tmp / "plan.json"
         req["lm_model"] = SONG_PLANNER + ".gguf"
+        req["lm_temperature"] = number(
+            args.get("lyricTemperature", 0.85), 0.1, 1.5, "Arrangement variation"
+        )
         plan.write_text(json.dumps(req, ensure_ascii=False))
         status("Arranging the vocal performance from your lyrics and musical settings…")
         # Five semantic codes per second plus space for the prompt and metadata.
@@ -418,11 +509,15 @@ def music(tmp, args, src):
         "compose": "song.wav",
         "layer": "instrument.wav",
         "rework": "revised.wav",
+        "extend": "generated-context.wav",
         "restyle": "restyled.wav",
     }[mode]
     out = tmp / name
     generated.rename(out)
     files = [out]
+    if mode == "extend":
+        files = join_extension(original, out, tmp, cursor, tail, added)
+        reference.unlink()
     if mode == "layer":
         mix = tmp / "full-mix.wav"
         mix_stereo(original, out, mix, args.get("gain", -3))
@@ -526,7 +621,7 @@ def run(action, args):
             else:
                 raise ValueError("Unknown production operation.")
             (tmp / "outputs.json").write_text(json.dumps([p.name for p in files]))
-            tmp.rename(dest)
+            publish_folder(tmp, dest)
     result(
         files=[
             str(dest / name) for name in json.loads((dest / "outputs.json").read_text())

@@ -6,6 +6,7 @@
     <title>Voice Map • Production studio</title>
     <link rel="stylesheet" href="/app.css" />
     <script defer src="/app.js"></script>
+    <script defer src="/voice-tools.js"></script>
     <script defer src="/production.js"></script>
   </head>
   <body>
@@ -25,6 +26,7 @@
         <button data-page="home" class="selected">Overview</button
         ><span class="railLabel">Voice &amp; dialogue</span
         ><button data-page="studio">Conversation</button
+        ><button data-goal="voice">Voice changer</button
         ><button data-goal="restore">Audio repair</button
         ><button data-goal="narrate">Script narration</button
         ><span class="railLabel">Music</span
@@ -55,6 +57,13 @@
                 voice.</span
               >
             </button>
+            <button class="goal" data-goal="voice">
+              <strong>Change a voice</strong
+              ><span
+                >Choose a weight, compare a short passage, then convert the full
+                recording.</span
+              >
+            </button>
             <button class="goal" data-goal="restore">
               <strong>Clean a recording</strong
               ><span
@@ -64,8 +73,8 @@
             <button class="goal" data-goal="narrate">
               <strong>Narrate a script</strong
               ><span
-                >Turn written dialogue into speech and audition it in a target
-                voice.</span
+                >Direct a narrator or cast a dialogue and export each voice on
+                its own track.</span
               >
             </button>
             <button class="goal" data-goal="vocals">
@@ -78,8 +87,8 @@
             <button class="goal" data-goal="music">
               <strong>Produce music</strong
               ><span
-                >Write a song from lyrics, add an instrument, revise a section,
-                or master a mix.</span
+                >Make alternate takes from lyrics, extend a song, or edit an
+                existing mix.</span
               >
             </button>
             <button class="goal" data-goal="midi">

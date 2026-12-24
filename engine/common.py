@@ -1,5 +1,6 @@
 """Small shared utilities for local jobs. Audio stays on the machine."""
 
+import errno
 import hashlib
 import json
 import os
@@ -74,6 +75,15 @@ def workspace(args):
     p = Path(args["project"]).expanduser().resolve()
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def publish_folder(stage, destination):
+    """Publish a complete content-addressed folder; another session may finish first."""
+    try:
+        stage.rename(destination)
+    except OSError as exc:
+        if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not destination.is_dir():
+            raise
 
 
 def ffmpeg():

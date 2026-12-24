@@ -67,7 +67,8 @@ jobs:
         run: python3 tests/engine_smoke.py "target/${{ matrix.target }}/release/voice-map"
       - name: Validate local production workflows with real models
         env:
-          VM_TEST_MUSIC: '1'
+          VM_TEST_AUDIO_EDIT: '1'
+          VM_TEST_MUSIC: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
         run: python3 tests/production_smoke.py "target/${{ matrix.target }}/release/voice-map" engine target/native-music/ace-synth
       - uses: actions/upload-artifact@v4
         with:

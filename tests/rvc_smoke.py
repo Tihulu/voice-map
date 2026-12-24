@@ -79,10 +79,19 @@ with tempfile.TemporaryDirectory() as home:
     )
     assert Path(model["weight"]).is_file()
     ident = model["models"][0]["id"]
+    tuned = dict(
+        path=str(short),
+        model=ident,
+        pitch=2,
+        indexRate=0.55,
+        protection=0.65,
+        dynamics=0.8,
+        correction=0.15,
+    )
     export = job(
         "map",
         channels=[
-            {"path": str(short), "model": ident, "pitch": 0},
+            tuned,
             {"path": str(short), "model": "", "pitch": 0},
         ],
     )
@@ -95,4 +104,15 @@ with tempfile.TemporaryDirectory() as home:
             assert any(audio)
             if i == 0:
                 assert audio != original
-    print("RVC_TRAIN_AND_RENDER_PASSED")
+    half = job("map", channels=[dict(tuned, blend=0.5)])["tracks"][0]
+    bypass = job("map", channels=[dict(tuned, blend=0)])["tracks"][0]
+
+    def samples(p):
+        with wave.open(str(p)) as f:
+            return array.array("h", f.readframes(f.getnframes()))
+
+    dry, wet, mixed = samples(short), samples(export["tracks"][0]), samples(half)
+    assert samples(bypass) == dry
+    assert len(dry) == len(wet) == len(mixed)
+    assert max(abs((a + b) / 2 - c) for a, b, c in zip(dry, wet, mixed)) <= 1
+    print("RVC_TRAIN_TUNING_AND_BLEND_PASSED")

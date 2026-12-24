@@ -1,5 +1,10 @@
 "use strict";
 const studioWorkflows = {
+  voice: [
+    "Voice changer",
+    "Map a speech or singing recording to a voice in your library. Audition a passage before rendering the whole file.",
+    "Convert full recording",
+  ],
   restore: [
     "Audio repair",
     "Clean dialogue or preserve the full bandwidth of a singing voice.",
@@ -7,7 +12,7 @@ const studioWorkflows = {
   ],
   narrate: [
     "Script narration",
-    "Read a script with a local neural voice. Optionally route the performance through an installed RVC model.",
+    "Choose a narrator or direct a cast. Set each voice’s pace and export the dialogue for editing in your DAW.",
     "Render narration",
   ],
   vocals: [
@@ -34,10 +39,12 @@ function productionSnapshot() {
     drafts: productionDrafts,
     results: productionResults,
     lastGoal: goal,
+    modelDefaults,
   };
 }
 function restoreProduction(saved) {
   if (!saved) return;
+  modelDefaults = saved.modelDefaults || {};
   productionDrafts = saved.drafts || {};
   productionResults = saved.results || {};
   if (studioWorkflows[saved.lastGoal]) goal = saved.lastGoal;
@@ -80,12 +87,15 @@ function field(label, id, kind, defaults, options, help) {
   } else row.append(input);
   function record() {
     productionDrafts[goal][id] = input.value;
+    if (id === "source")
+      for (const p of $("prodControls").querySelectorAll("[data-preview-slot]"))
+        p.updateStatus();
     saveSoon();
   }
   input.addEventListener("input", record);
   input.addEventListener("change", () => {
     record();
-    if (id === "mode") drawProduction();
+    if (id === "mode" || id === "target") drawProduction();
   });
   if (help) row.append(el("p", help, "hint"));
   return row;
@@ -136,6 +146,118 @@ function targetField(required = false) {
       : "Import a weight or train a voice in the Model library.",
   );
 }
+const narrators = [
+  ["en", "English · Lessac"],
+  ["en-amy", "English · Amy"],
+  ["de", "German · Thorsten"],
+  ["tr", "Turkish · Fettah"],
+  ["tr-fahrettin", "Turkish · Fahrettin"],
+];
+const deliveryParameters = [
+  ["Sentence pause (s)", "sentencePause", 0.14, [0, 3, 0.01]],
+  ["Voice variation", "timbreVariation", 0.667, [0, 1.4, 0.001]],
+  ["Rhythm variation", "rhythmVariation", 0.8, [0, 1.4, 0.01]],
+];
+function dialogueCast(d) {
+  const roles = (d.cast ??= [
+    { name: "Alex", language: "en" },
+    { name: "Sam", language: "en-amy" },
+  ]);
+  const block = el("div", null, "castEditor"),
+    heading = el("div", null, "castHeading"),
+    list = el("div", null, "castList");
+  const add = btn(
+    "Add a speaker",
+    () => {
+      if (roles.length >= 8) return;
+      let n = 1;
+      while (roles.some((r) => r.name === `Voice ${n}`)) n++;
+      roles.push({ name: `Voice ${n}`, language: "en" });
+      draw();
+      saveSoon();
+    },
+    "compact",
+  );
+  heading.append(el("h3", "Cast"), add);
+  block.append(heading, list);
+  function draw() {
+    list.replaceChildren();
+    add.disabled = roles.length >= 8;
+    roles.forEach((role, i) => {
+      const card = el("div", null, "castMember");
+      function edit(label, key, kind, initial, options) {
+        const box = el("div", null, "formRow"),
+          name = el("label", label),
+          input = el(kind === "select" ? "select" : "input");
+        if (kind === "select")
+          for (const [v, t] of options) input.add(new Option(t, v));
+        else {
+          input.type = kind;
+          if (options) [input.min, input.max, input.step] = options;
+        }
+        input.id = "cast-" + ++voiceInputId;
+        name.htmlFor = input.id;
+        input.dataset.roleSetting = key;
+        input.value = role[key] ?? initial;
+        if (key === "name") {
+          input.maxLength = 48;
+          input.required = true;
+        }
+        const write = () => {
+          role[key] = kind === "number" ? Number(input.value) : input.value;
+          saveSoon();
+        };
+        input.oninput = write;
+        input.onchange = () => {
+          write();
+          if (key === "target") draw();
+        };
+        box.append(name, input);
+        return box;
+      }
+      const top = el("div", null, "castTop"),
+        rm = btn(
+          "Remove",
+          () => {
+            roles.splice(i, 1);
+            draw();
+            saveSoon();
+          },
+          "compact",
+        );
+      rm.disabled = roles.length === 1;
+      top.append(
+        edit("Script name", "name", "text", ""),
+        edit("Narrator", "language", "select", "en", narrators),
+        rm,
+      );
+      const performance = el("details", null, "roleDelivery");
+      performance.append(
+        el("summary", "Delivery and output voice"),
+        group(
+          edit("Reading speed", "speed", "number", 1, [0.6, 1.6, 0.05]),
+          edit("Pause after line (s)", "pause", "number", 0.3, [0, 5, 0.05]),
+          ...deliveryParameters.map(([lab, key, initial, bounds]) =>
+            edit(lab, key, "number", initial, bounds),
+          ),
+        ),
+        edit("Output voice", "target", "select", "", [
+          ["", "Use the narrator’s own voice"],
+          ...library.map((m) => [m.id, m.name]),
+        ]),
+      );
+      if (role.target) {
+        performance.open = true;
+        performance.append(voiceTuner(role, role.target));
+      }
+      card.append(top, performance);
+      list.append(card);
+    });
+  }
+  draw();
+  return block;
+}
+
 function enterGoal(name) {
   if (!studioWorkflows[name]) return;
   goal = name;
@@ -152,7 +274,24 @@ function drawProduction() {
   box.replaceChildren();
   let fields = [];
   const choice = (items, def) => field("Task", "mode", "select", def, items);
-  if (goal === "restore") {
+  if (goal === "voice") {
+    fields = [sourceField(), targetField(true)];
+    if (d.target) {
+      const audition = auditionControls(
+        d,
+        () => $("p_source")?.value ?? d.source ?? "",
+        () => d.target,
+        "direct",
+      );
+      fields.push(
+        voiceTuner(d, d.target, () => {
+          saveSoon();
+          audition.updateStatus();
+        }),
+        audition,
+      );
+    }
+  } else if (goal === "restore") {
     fields = [
       choice(
         [
@@ -166,25 +305,60 @@ function drawProduction() {
       field("Noise reduction (0–1)", "strength", "number", 0.8, [0, 1, 0.05]),
     ];
   } else if (goal === "narrate") {
+    const mode = d.mode || "single";
     fields = [
-      field(
-        "Script",
-        "text",
-        "textarea",
-        "",
-        null,
-        "Punctuation and paragraph breaks guide the reading.",
+      choice(
+        [
+          ["single", "Single narrator"],
+          ["dialogue", "Multi-speaker dialogue"],
+        ],
+        "single",
       ),
-      group(
-        field("Narrator", "language", "select", "en", [
-          ["en", "English · Lessac"],
-          ["de", "German · Thorsten"],
-          ["tr", "Turkish · Fettah"],
-        ]),
-        field("Reading speed", "speed", "number", 1, [0.6, 1.6, 0.05]),
-      ),
-      targetField(),
     ];
+    if (mode === "dialogue") {
+      fields.push(
+        dialogueCast(d),
+        field(
+          "Dialogue script",
+          "script",
+          "textarea",
+          "",
+          null,
+          "Write one line per turn, beginning with a cast member’s name and a colon. Each speaker gets an aligned WAV alongside the mix, subtitles and cue sheet.",
+        ),
+      );
+      const script = fields.at(-1).querySelector("textarea");
+      script.rows = 7;
+      script.placeholder =
+        (d.cast[0]?.name || "Alex") +
+        ": Ready to record?\n" +
+        (d.cast[1]?.name || d.cast[0]?.name || "Sam") +
+        ": Let’s start.";
+    } else {
+      fields.push(
+        field(
+          "Script",
+          "text",
+          "textarea",
+          "",
+          null,
+          "Punctuation and paragraph breaks guide the reading.",
+        ),
+        group(
+          field("Narrator", "language", "select", "en", narrators),
+          field("Reading speed", "speed", "number", 1, [0.6, 1.6, 0.05]),
+        ),
+        advanced(
+          group(
+            ...deliveryParameters.map(([l, k, v, b]) =>
+              field(l, k, "number", v, b),
+            ),
+          ),
+        ),
+        targetField(),
+      );
+      if (d.target) fields.push(voiceTuner(d, d.target));
+    }
   } else if (goal === "vocals") {
     const mode = d.mode || "stems";
     fields = [
@@ -203,7 +377,6 @@ function drawProduction() {
         targetField(true),
         advanced(
           group(
-            field("Pitch (semitones)", "pitch", "number", 0, [-24, 24, 1]),
             field("Vocal gain (dB)", "gain", "number", 0, [-36, 12, 0.5]),
             field(
               "Vocal noise reduction",
@@ -215,6 +388,7 @@ function drawProduction() {
           ),
         ),
       );
+    if (mode === "replace" && d.target) fields.push(voiceTuner(d, d.target));
     if (mode === "learn")
       fields.push(
         field("New voice name", "name", "text", ""),
@@ -238,6 +412,7 @@ function drawProduction() {
       choice(
         [
           ["compose", "Generate a new song"],
+          ["extend", "Extend a song"],
           ["layer", "Add an instrument track"],
           ["rework", "Revise a time range"],
           ["restyle", "Restyle a recording"],
@@ -299,7 +474,28 @@ function drawProduction() {
             field("End (seconds)", "end", "number", 10, [0.1, 600, 0.1]),
           ),
         );
-      if (mode === "compose" || mode === "restyle")
+      if (mode === "extend")
+        fields.push(
+          group(
+            field(
+              "Continue at (s)",
+              "continueAt",
+              "number",
+              -1,
+              [-1, 999999, 0.1],
+              "Use −1 for the end, or choose a point at least 1 s into the song. Audio before that point stays in the export.",
+            ),
+            field(
+              "New music (s)",
+              "extension",
+              "number",
+              20,
+              [5, 120, 0.1],
+              "The continuation is also exported as a separate WAV.",
+            ),
+          ),
+        );
+      if (["compose", "rework", "extend", "restyle"].includes(mode))
         fields.push(
           field(
             "Lyrics (optional)",
@@ -318,6 +514,14 @@ function drawProduction() {
         primary.push(
           field("Length (seconds)", "duration", "number", 30, [10, 600, 1]),
         );
+      primary.push(
+        field("Number of takes", "takes", "select", "1", [
+          ["1", "1 take"],
+          ["2", "2 takes"],
+          ["3", "3 takes"],
+          ["4", "4 takes"],
+        ]),
+      );
       fields.push(group(...primary));
       const stepId = mode === "compose" ? "stepsTurbo" : "stepsBase";
       const adv = [
@@ -343,6 +547,38 @@ function drawProduction() {
           [-1, 2147483647, 1],
         ),
       ];
+      if (mode !== "compose")
+        adv.push(
+          field(
+            "Style guidance",
+            "guidance",
+            "number",
+            1,
+            [1, 12, 0.1],
+            "Higher values give the written direction more weight.",
+          ),
+        );
+      if (mode === "restyle")
+        adv.push(
+          field(
+            "Source influence",
+            "sourceInfluence",
+            "number",
+            1,
+            [0, 1, 0.05],
+          ),
+        );
+      if (mode === "compose")
+        adv.push(
+          field(
+            "Lyric arrangement variation",
+            "lyricTemperature",
+            "number",
+            0.85,
+            [0.1, 1.5, 0.05],
+            "Applies when written lyrics are supplied.",
+          ),
+        );
       if (mode === "layer")
         adv.push(
           field("Layer gain (dB)", "gain", "number", -3, [-36, 12, 0.5]),
@@ -379,7 +615,7 @@ function drawProduction() {
 function currentRecipe() {
   const args = { goal };
   for (const input of $("prodControls").querySelectorAll(
-    "input,select,textarea",
+    "input[id^=p_],select[id^=p_],textarea[id^=p_]",
   )) {
     const k = input.id.slice(2);
     args[k] =
@@ -391,13 +627,17 @@ function currentRecipe() {
   }
   if (args.stepsTurbo !== undefined || args.stepsBase !== undefined)
     args.steps = args.stepsTurbo ?? args.stepsBase;
+  const draft = productionDrafts[goal];
+  if (goal === "narrate" && args.mode === "dialogue") args.cast = draft.cast;
+  if (args.target) Object.assign(args, voiceSettings(draft));
+  if (args.takes !== undefined) args.takes = Number(args.takes);
   return args;
 }
-function outputRows(files) {
+function outputRows(files, labels = {}) {
   const box = el("div");
   for (const path of files) {
     const row = el("div", null, "assetLine");
-    row.append(el("strong", filename(path)));
+    row.append(el("strong", labels[path] || filename(path)));
     if (/\.wav$/i.test(path)) {
       row.append(
         audio(path),
@@ -437,7 +677,45 @@ function drawProductionOutputs() {
   const r = productionResults[goal];
   if (r?.files?.length) {
     const card = el("article");
-    card.append(el("h2", "Exports"), outputRows(r.files));
+    card.append(el("h2", r.takes?.length ? "Music takes" : "Exports"));
+    if (r.takes?.length) {
+      for (const take of r.takes) {
+        const section = el("div", null, "take"),
+          head = el("div", null, "takeHead"),
+          actions = el("div", null, "takeActions");
+        head.append(
+          el("h3", "Take " + take.number),
+          el("span", "Seed " + take.seed, "seed"),
+        );
+        function use(action) {
+          const recipe = { ...r.recipe };
+          if (recipe.steps != null)
+            recipe[recipe.mode === "compose" ? "stepsTurbo" : "stepsBase"] =
+              recipe.steps;
+          if (action === "repeat")
+            Object.assign(recipe, { seed: take.seed, takes: 1 });
+          else
+            Object.assign(recipe, {
+              mode: action,
+              source: take.audio,
+              seed: -1,
+              takes: 1,
+              continueAt: -1,
+            });
+          Object.assign(productionDrafts.music, recipe);
+          enterGoal("music");
+          saveSoon();
+          $("prodTitle").scrollIntoView({ block: "start" });
+        }
+        actions.append(
+          btn("Reuse settings and seed", () => use("repeat"), "compact"),
+          btn("Extend this take", () => use("extend"), "compact"),
+          btn("Restyle this take", () => use("restyle"), "compact"),
+        );
+        section.append(head, outputRows(take.files), actions);
+        card.append(section);
+      }
+    } else card.append(outputRows(r.files, r.labels));
     b.append(card);
   }
 }

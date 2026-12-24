@@ -14,6 +14,14 @@ def main():
         onnxruntime.disable_telemetry_events()
     args = json.load(sys.stdin)
     act = sys.argv[1]
+    if act in ("audition", "dialogue", "scene-export"):
+        from scenes import audition_audio, assemble, export_scene
+
+        return {
+            "audition": audition_audio,
+            "dialogue": assemble,
+            "scene-export": export_scene,
+        }[act](args)
     if act in (
         "isolate",
         "clean",

@@ -68,6 +68,43 @@ pub fn mix(out: &Path, tracks: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
+// A gain increase is peak-checked before writing. Time alignment is kept in PCM frames.
+pub fn blend(dry: &Path, wet: &Path, amount: f64, db: f64, out: &Path) -> Result<()> {
+    if !(0.0..=1.0).contains(&amount) || !(-36.0..=12.0).contains(&db) {
+        return Err("Invalid voice blend or output gain.".into());
+    }
+    let mut original = WavReader::open(dry)?;
+    let mut converted = WavReader::open(wet)?;
+    let spec = original.spec();
+    if spec != pcm_spec(40000)
+        || converted.spec() != spec
+        || original.duration().abs_diff(converted.duration()) > 1
+    {
+        return Err("Voice blend requires aligned 40 kHz mono PCM16 tracks.".into());
+    }
+    let length = converted.duration();
+    let mut gain = 10_f64.powf(db / 20.);
+    let average = |a: i16, b: i16| (1. - amount) * f64::from(a) + amount * f64::from(b);
+    if gain > 1. {
+        let mut peak = 1_f64;
+        let mut d = original.samples::<i16>();
+        for s in converted.samples::<i16>() {
+            peak = peak.max(average(d.next().transpose()?.unwrap_or(0), s?).abs());
+        }
+        gain = gain.min(32767. / peak);
+        original.seek(0)?;
+        converted.seek(0)?;
+    }
+    let mut d = original.samples::<i16>();
+    let mut w = WavWriter::create(out, spec)?;
+    for s in converted.samples::<i16>().take(length as usize) {
+        let value = average(d.next().transpose()?.unwrap_or(0), s?) * gain;
+        w.write_sample(value.round().clamp(-32768., 32767.) as i16)?;
+    }
+    w.finalize()?;
+    Ok(())
+}
+
 // Keep speech and its immediate context in bounded clips suitable for RVC training.
 pub fn collect(input: &Path, dest: &Path) -> Result<()> {
     let mut r = WavReader::open(input)?;

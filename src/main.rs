@@ -436,6 +436,10 @@ fn handle(app: Arc<App>, mut req: Request) {
                 "text/javascript; charset=utf-8",
                 include_bytes!("../ui/app.js"),
             )),
+            "/voice-tools.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../ui/voice-tools.js"),
+            )),
             "/production.js" => Some((
                 "text/javascript; charset=utf-8",
                 include_bytes!("../ui/production.js"),
@@ -559,6 +563,7 @@ fn main() -> Res<()> {
     match args.first().map(String::as_str){
         Some("--version")=>{println!("Voice Map {}",env!("CARGO_PKG_VERSION"));return Ok(());}
         Some("--mix") if args.len()>=3=>return audio::mix(Path::new(&args[1]),&args[2..].iter().map(PathBuf::from).collect::<Vec<_>>()).map_err(|e|e.to_string().into()),
+        Some("--voice-blend") if args.len()==6 => return audio::blend(Path::new(&args[1]),Path::new(&args[2]),args[3].parse()?,args[4].parse()?,Path::new(&args[5])).map_err(|e|e.to_string().into()),
         Some("--collect") if args.len()==3=>return audio::collect(Path::new(&args[1]),Path::new(&args[2])).map_err(|e|e.to_string().into()),
         None|Some("--headless")=>{},
         _=>return Err("voice-map [--headless | --version | --mix OUT.wav TRACK... | --collect SOURCE.wav DIR]".into())

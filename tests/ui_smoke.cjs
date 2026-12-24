@@ -174,6 +174,92 @@ async function run() {
   );
   await evaluate("document.querySelector('nav [data-goal=narrate]').click()");
   assert(await evaluate("document.getElementById('p_text') !== null"));
+  const setField = (id, value) =>
+    evaluate(
+      `(() => {const e=document.getElementById(${JSON.stringify(id)}); e.value=${JSON.stringify(value)}; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change'));})()`,
+    );
+  await setField("p_mode", "dialogue");
+  assert.equal(
+    await evaluate("document.querySelectorAll('.castMember').length"),
+    2,
+  );
+  await setField("p_script", "Alex: First line.\nSam: Second line.");
+  assert.equal(await evaluate("currentRecipe().cast[1].language"), "en-amy");
+  await evaluate("document.querySelector('.castHeading button').click()");
+  assert.equal(await evaluate("currentRecipe().cast.length"), 3);
+  await evaluate("document.querySelectorAll('.castTop button')[2].click()");
+  await evaluate(
+    "library=[{id:'0000000000000001',name:'Indexed voice',index:true},{id:'0000000000000002',name:'Plain weight',index:false}];document.querySelector('nav [data-goal=voice]').click()",
+  );
+  await setField("p_source", "/take.wav");
+  await setField("p_target", "0000000000000001");
+  assert.equal(
+    await evaluate(
+      "document.querySelectorAll('#prodControls [data-setting]').length",
+    ),
+    7,
+  );
+  await evaluate(
+    "const f=document.querySelector('[data-setting=blend]');f.value='0.42';f.dispatchEvent(new Event('input'))",
+  );
+  assert.equal(await evaluate("currentRecipe().blend"), 0.42);
+  await evaluate(
+    "[...document.querySelectorAll('#prodControls button')].find(b=>b.textContent==='Save model preset').click()",
+  );
+  await evaluate(
+    "[...document.querySelectorAll('#prodControls button')].find(b=>b.textContent==='Reset controls').click()",
+  );
+  assert.equal(await evaluate("currentRecipe().blend"), 1);
+  await evaluate(
+    "[...document.querySelectorAll('#prodControls button')].find(b=>b.textContent==='Use model preset').click()",
+  );
+  assert.equal(await evaluate("currentRecipe().blend"), 0.42);
+  await setField("p_target", "0000000000000002");
+  assert(
+    await evaluate(
+      "document.querySelector('#prodControls [data-setting=indexRate]').disabled",
+    ),
+  );
+  await evaluate(
+    `const previewAudio = document.getElementById('samples').value; showVoicePreview({slot:'direct',signature:'test',original:previewAudio,mapped:previewAudio,start:1,duration:1});`,
+  );
+  await evaluate(
+    "document.querySelectorAll('#prodControls .abButtons button')[1].click()",
+  );
+  assert.equal(
+    await evaluate(
+      "document.querySelectorAll('#prodControls .abButtons button')[1].getAttribute('aria-pressed')",
+    ),
+    "true",
+  );
+  await evaluate("document.querySelector('nav [data-goal=music]').click()");
+  await setField("p_mode", "extend");
+  await setField("p_takes", "3");
+  await setField("p_continueAt", "12.5");
+  assert.deepEqual(
+    await evaluate(
+      "[currentRecipe().takes,currentRecipe().continueAt,currentRecipe().mode]",
+    ),
+    [3, 12.5, "extend"],
+  );
+  await evaluate(
+    `productionDone({goal:'music',files:['/one.wav'],recipe:{mode:'compose',prompt:'Test directions',steps:9},takes:[{number:1,seed:1234,files:['/one.wav'],audio:'/one.wav'}]}); [...document.querySelectorAll('.takeActions button')].find(b=>b.textContent==='Reuse settings and seed').click()`,
+  );
+  assert.deepEqual(
+    await evaluate(
+      "[currentRecipe().mode,currentRecipe().seed,currentRecipe().steps]",
+    ),
+    ["compose", 1234, 9],
+  );
+  await evaluate(
+    "[...document.querySelectorAll('.takeActions button')].find(b=>b.textContent==='Extend this take').click()",
+  );
+  assert.deepEqual(
+    await evaluate(
+      "[currentRecipe().mode,currentRecipe().source,currentRecipe().takes]",
+    ),
+    ["extend", "/one.wav", 1],
+  );
   await evaluate("document.querySelector('nav [data-page=hardware]').click()");
   for (
     let n = 0;
@@ -200,7 +286,7 @@ async function run() {
   }
   ws.close();
   console.log(
-    "Studio navigation, form validation and PixIT controls and local microphone recording passed in Chrome.",
+    "Voice controls, preset recall, A/B switching, dialogue cast, music branches and local microphone capture passed in Chrome.",
   );
 }
 run()

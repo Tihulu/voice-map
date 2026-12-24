@@ -763,3 +763,139 @@ aside {
     right: 4vw;
   }
 }
+.track {
+  grid-template-columns: minmax(126px, 1.5fr) minmax(145px, 1fr) auto auto;
+}
+.trackTools {
+  min-width: 0;
+}
+.voiceTune,
+.castEditor,
+.audition {
+  margin: 12px 0;
+}
+.voiceTune summary,
+.roleDelivery summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.tuneGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 16px 24px;
+  margin: 17px 0;
+}
+.knobCap,
+.castHeading,
+.takeHead,
+.abButtons,
+.takeActions,
+.tunePresets {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.knobCap,
+.castHeading {
+  justify-content: space-between;
+}
+.knob label,
+.knob input,
+.knob output {
+  margin: 0;
+}
+.knob output,
+.seed {
+  font-size: 0.8rem;
+  color: var(--mint);
+  font-variant-numeric: tabular-nums;
+}
+.knob input[type="range"] {
+  width: 100%;
+  margin: 7px 0 3px;
+  padding: 0;
+  accent-color: var(--mint);
+  background: transparent;
+  min-height: 20px;
+}
+.knob small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.77rem;
+  line-height: 1.45;
+}
+.audition {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.auditionFields {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.auditionFields .formRow {
+  max-width: 145px;
+  margin: 0;
+}
+.auditionFields input {
+  margin: 0;
+}
+.auditionFields button {
+  min-height: 37px;
+}
+.abButtons button[aria-pressed="true"] {
+  border-color: var(--mint);
+  color: var(--mint);
+}
+.abCompare .player {
+  width: 100%;
+  margin-top: 8px;
+}
+.castHeading h3,
+.takeHead h3 {
+  margin: 0;
+}
+.castMember,
+.take {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.castMember:first-child {
+  margin-top: 12px;
+}
+.castTop {
+  display: grid;
+  grid-template-columns: minmax(85px, 1fr) minmax(130px, 1.5fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+.castTop .formRow,
+.castTop input,
+.castTop select {
+  margin: 0;
+}
+.roleDelivery {
+  margin: 10px 0 0;
+}
+.takeActions {
+  margin: 6px 0 0;
+}
+@media (max-width: 650px) {
+  .track {
+    grid-template-columns: 1fr auto auto;
+  }
+  .track > strong {
+    grid-column: 1/-1;
+  }
+  .castTop {
+    grid-template-columns: 1fr;
+  }
+  .castTop button {
+    justify-self: start;
+  }
+  .auditionFields .formRow {
+    max-width: 115px;
+  }
+}

@@ -2,10 +2,13 @@
 
 import json
 import os
+import secrets
 from pathlib import Path
 import subprocess
 import sys
 from common import result, status, workspace
+from scenes import parse_scene
+from voice_controls import controls
 
 
 def run(args):
@@ -13,6 +16,9 @@ def run(args):
     source = args.get("source", "")
     goal = args.get("goal")
     files = []
+    labels = {}
+    takes = []
+    recipe = {}
 
     def job(action, **params):
         env = dict(os.environ)
@@ -59,15 +65,65 @@ def run(args):
         files.extend(data["files"])
         return data["files"]
 
-    def convert_voice(wav, target):
-        data = job(
-            "map", channels=[dict(path=wav, model=target, pitch=args.get("pitch", 0))]
-        )
+    def convert_voice(wav, target, options):
+        data = job("map", channels=[dict(path=wav, model=target, **controls(options))])
         files.append(data["tracks"][0])
         return data["tracks"][0]
 
-    if goal not in ("restore", "narrate", "vocals", "music", "midi"):
+    def narration_settings(opts):
+        return {
+            k: opts[k]
+            for k in (
+                "language",
+                "speed",
+                "sentencePause",
+                "timbreVariation",
+                "rhythmVariation",
+            )
+            if k in opts
+        }
+
+    if goal not in (
+        "restore",
+        "narrate",
+        "vocals",
+        "music",
+        "midi",
+        "voice",
+        "preview",
+    ):
         raise ValueError("Choose a production workflow.")
+    if goal in ("voice", "preview"):
+        if not source or not args.get("target"):
+            raise ValueError("Choose a source recording and an installed target voice.")
+        controls(args)
+        clip = job(
+            "audition",
+            source=source,
+            whole=goal == "voice",
+            start=args.get("previewStart", -1),
+            length=args.get("previewLength", 6),
+        )
+        original = clip["files"][0]
+        changed = convert_voice(original, args["target"], args)
+        if goal == "preview":
+            result(
+                goal=goal,
+                slot=str(args.get("slot", "")),
+                signature=str(args.get("signature", "")),
+                original=original,
+                mapped=changed,
+                start=clip["start"],
+                duration=clip["duration"],
+            )
+        else:
+            result(
+                goal=goal,
+                files=[changed],
+                labels={changed: "Converted recording"},
+                folder=str(Path(changed).parent),
+            )
+        return
     if goal in ("restore", "vocals", "midi") and not source:
         raise ValueError("Choose a source file.")
     if goal == "vocals" and args.get("mode") == "replace" and not args.get("target"):
@@ -87,14 +143,59 @@ def run(args):
             strength=args.get("strength", 0.8),
         )
     elif goal == "narrate":
-        wav = audio(
-            "narrate",
-            text=args.get("text", ""),
-            speed=args.get("speed", 1),
-            language=args.get("language", "en"),
-        )[0]
-        if args.get("target"):
-            convert_voice(wav, args["target"])
+        if args.get("mode") == "dialogue":
+            cast, lines = parse_scene(args.get("cast"), str(args.get("script", "")))
+            for role in cast:
+                controls(role)
+                if not 0 <= float(role.get("pause", 0.30)) <= 5:
+                    raise ValueError("Use a line pause between 0 and 5 seconds.")
+                own = [l for l in lines if l["role"] == role["name"]]
+                rendered = job(
+                    "narrate",
+                    entries=[l["text"] for l in own],
+                    **narration_settings(role),
+                )["files"]
+                if len(rendered) != len(own):
+                    raise RuntimeError(
+                        "The narrator did not finish all dialogue lines."
+                    )
+                for l, path in zip(own, rendered):
+                    l.update(path=path, pause=role.get("pause", 0.30))
+            names = [r["name"] for r in cast]
+            scene = job("dialogue", names=names, lines=lines)
+            rows = [
+                dict(path=wav, model=r.get("target", ""), **controls(r))
+                for r, wav in zip(cast, scene["tracks"])
+            ]
+            if any(row["model"] or row["gainDb"] for row in rows):
+                route = job(
+                    "map" if any(row["model"] for row in rows) else "mix", channels=rows
+                )
+                scene = job(
+                    "scene-export",
+                    names=names,
+                    tracks=route["tracks"],
+                    mix=route["mix"],
+                    cues=scene["cues"],
+                )
+            files.extend([scene["mix"], *scene["tracks"], *scene["cues"]])
+            labels.update(
+                {
+                    scene["mix"]: "Full dialogue mix",
+                    **{
+                        p: n + " · aligned voice"
+                        for p, n in zip(scene["tracks"], names)
+                    },
+                }
+            )
+        else:
+            wav = audio(
+                "narrate", text=args.get("text", ""), **narration_settings(args)
+            )[0]
+            labels[wav] = "Original narration"
+            if args.get("target"):
+                changed = convert_voice(wav, args["target"], args)
+                labels[changed] = "Mapped narration"
     elif goal == "vocals":
         vocal, backing = audio("isolate", source=source)
         if args.get("mode") in ("learn", "replace"):
@@ -113,7 +214,7 @@ def run(args):
                 if data.get("index"):
                     files.append(data["index"])
             else:
-                voice = convert_voice(vocal, args["target"])
+                voice = convert_voice(vocal, args["target"], args)
                 audio("remix", source=backing, layer=voice, gain=args.get("gain", 0))
     elif goal == "music":
         mode = args.get("mode", "compose")
@@ -139,10 +240,39 @@ def run(args):
                     "start",
                     "end",
                     "songLanguage",
+                    "guidance",
+                    "sourceInfluence",
+                    "lyricTemperature",
+                    "continueAt",
+                    "extension",
                 )
                 if k in args
             }
-            audio("music", source=source if mode != "compose" else "", **settings)
+            settings["mode"] = mode
+            recipe = dict(settings, source=source if mode != "compose" else "")
+            count = int(args.get("takes", 1))
+            if not 1 <= count <= 4:
+                raise ValueError("Choose 1–4 takes.")
+            seed = int(args.get("seed", -1))
+            if not -1 <= seed <= 2147483647:
+                raise ValueError("Choose a valid seed or −1 for a new set.")
+            if seed == -1:
+                seed = secrets.randbelow(2147483648)
+            for i in range(count):
+                current = (seed + i) % 2147483648
+                status(f"Take {i + 1}/{count} · seed {current}")
+                rendered = audio(
+                    "music",
+                    source=source if mode != "compose" else "",
+                    **dict(settings, seed=current),
+                )
+                primary = rendered[-1] if mode == "layer" else rendered[0]
+                takes.append(
+                    dict(number=i + 1, seed=current, files=rendered, audio=primary)
+                )
+                for f in rendered:
+                    labels[f] = f"Take {i + 1} · " + Path(f).name
+
     else:
         if args.get("removeMusic"):
             source = audio("isolate", source=source)[0]
@@ -153,7 +283,14 @@ def run(args):
             minNote=args.get("minNote", 100),
             program=args.get("program", 0),
         )
-    result(files=files, folder=str(Path(files[-1]).parent), goal=goal)
+    result(
+        files=files,
+        folder=str(Path(files[-1]).parent),
+        goal=goal,
+        labels=labels,
+        takes=takes,
+        recipe=recipe,
+    )
 
 
 if __name__ == "__main__":

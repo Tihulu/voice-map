@@ -12,6 +12,14 @@ ACE = ROOT / "ace-step"
 SONG_PLANNER = "acestep-5Hz-lm-0.6B-Q8_0"
 SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
 VOICES = {
+    "en-amy": (
+        "en_US-amy-medium",
+        "9a5d1fc497f85e8022b785bff5f8105203b1e33099ee6265203efc70b0cb0264",
+    ),
+    "tr-fahrettin": (
+        "tr_TR-fahrettin-medium",
+        "2ee3c18b5dc0a5faf913f995b027163befa6e7a6ad2f5c6b8a2e99fe1aad8b6d",
+    ),
     "en": (
         "en_US-lessac-medium",
         "9e3febfacf0abf4270172d2958bcec246032b7e88efc2720840cc80c93de334e",

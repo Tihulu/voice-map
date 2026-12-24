@@ -115,15 +115,19 @@ function go(name) {
 function showJobs() {
   $("jobs").hidden = false;
 }
+function audioURL(path) {
+  return (
+    "/audio?key=" +
+    encodeURIComponent(token) +
+    "&path=" +
+    encodeURIComponent(path)
+  );
+}
 function audio(p) {
   const a = el("audio", undefined, "player");
   a.controls = true;
   a.preload = "none";
-  a.src =
-    "/audio?key=" +
-    encodeURIComponent(token) +
-    "&path=" +
-    encodeURIComponent(p);
+  a.src = audioURL(p);
   return a;
 }
 function preview(where, path) {
@@ -220,26 +224,12 @@ function drawChannels() {
     select.onchange = () => {
       c.model = select.value;
       saveSoon();
-    };
-    const pitch = el("input");
-    pitch.type = "number";
-    pitch.min = "-24";
-    pitch.max = "24";
-    pitch.value = c.pitch || 0;
-    pitch.title = "Pitch (semitones)";
-    pitch.setAttribute(
-      "aria-label",
-      "Speaker " + (i + 1) + " pitch (semitones)",
-    );
-    pitch.onchange = () => {
-      c.pitch = Number(pitch.value);
-      saveSoon();
+      drawChannels();
     };
     const player = el("div", undefined, "full");
     row.append(
       title,
       select,
-      pitch,
       btn("Listen", () => preview(player, c.path), "compact"),
       btn(
         "Remove",
@@ -253,6 +243,21 @@ function drawChannels() {
       ),
       player,
     );
+    if (c.model) {
+      const audition = auditionControls(
+        c,
+        () => c.path,
+        () => c.model,
+        "track:" + c.path,
+      );
+      const tuning = voiceTuner(c, c.model, () => {
+        saveSoon();
+        audition.updateStatus();
+      });
+      const tools = el("div", null, "full trackTools");
+      tools.append(tuning, audition);
+      row.append(tools);
+    }
     list.append(row);
     menu.add(
       new Option("Speaker " + (i + 1) + " · " + filename(c.path), c.path),
@@ -577,8 +582,13 @@ async function complete(j) {
     return;
   }
   if (j.action === "recipe") {
-    productionDone(r);
-    await refresh();
+    if (r.goal === "preview") {
+      showVoicePreview(r);
+      $("jobs").hidden = true;
+    } else {
+      productionDone(r);
+      await refresh();
+    }
   } else if (j.action === "split" || j.action === "pixit") {
     channels = r.tracks.map((path) => ({ path, model: "", pitch: 0 }));
     report = r.report;

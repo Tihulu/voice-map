@@ -27,6 +27,8 @@ from common import (
     workspace,
 )
 
+from voice_controls import DEFAULTS, controls, neural_settings
+
 RATE = 40000
 
 
@@ -239,7 +241,7 @@ def mask(audio, sr, converted):
     )
 
 
-def convert_part(reader, start, end, model, pitch, engine, tmp):
+def convert_part(reader, start, end, model, settings, engine, tmp):
     import soxr
 
     sr = reader.samplerate
@@ -269,10 +271,7 @@ def convert_part(reader, start, end, model, pitch, engine, tmp):
         str(dest),
         str(model / "voice.pth"),
         str(index) if index.exists() else "",
-        pitch=pitch,
-        volume_envelope=0.25,
-        protect=0.33,
-        index_rate=0.65 if index.exists() else 0.0,
+        **settings,
         inference_engine="torch",
         f0_method="rmvpe",
     )
@@ -293,7 +292,7 @@ def convert_part(reader, start, end, model, pitch, engine, tmp):
     return restored[offset : offset + needed]
 
 
-def write_track(src, model, pitch, engine, cache, dest):
+def write_track(src, model, settings, engine, cache, dest):
     seconds = 12 if str(engine.config.device).startswith("cuda") else 6
     if seconds != 12:
         cache = cache / f"blocks-{seconds}s"
@@ -307,7 +306,7 @@ def write_track(src, model, pitch, engine, cache, dest):
             end = min(start + step, total)
             part = cache / f"{start}.npy"
             if not part.is_file():
-                data = convert_part(f, start, end, model, pitch, engine, tmp)
+                data = convert_part(f, start, end, model, settings, engine, tmp)
                 pending = tmp / "part.npy"
                 np.save(pending, data, allow_pickle=False)
                 os.replace(pending, part)
@@ -335,8 +334,32 @@ def write_track(src, model, pitch, engine, cache, dest):
         os.replace(pending, dest)
 
 
+def save_voice(dry, wet, blend, gain, dest):
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        pending = Path(tmp) / "voice.wav"
+        if gain == 0 and (blend in (0, 1) or dry == wet):
+            source = wet if blend == 1 else dry
+            try:
+                os.link(source, pending)
+            except OSError:
+                shutil.copyfile(source, pending)
+        else:
+            subprocess.run(
+                [
+                    BINARY,
+                    "--voice-blend",
+                    str(dry),
+                    str(wet),
+                    str(blend),
+                    str(gain),
+                    str(pending),
+                ],
+                check=True,
+            )
+        os.replace(pending, dest)
+
+
 def render(args):
-    from shutil import copyfile
 
     project = workspace(args)
     rows = args["channels"]
@@ -347,15 +370,13 @@ def render(args):
     mapping = []
     for r in rows:
         ident = r.get("model", "")
-        pitch = int(r.get("pitch", 0))
+        params = controls(r)
         if ident and (
             not re.fullmatch("[0-9a-f]{16}", ident)
             or not (MODELS / ident / "voice.pth").is_file()
         ):
             raise ValueError("The selected voice was not found in your library.")
-        if abs(pitch) > 24:
-            raise ValueError("Pitch must be within 24 semitones of the original.")
-        mapping.append((ident, pitch))
+        mapping.append((ident, params))
     infos = [sf.info(str(p)) for p in sources]
     if (
         min(i.frames for i in infos) == 0
@@ -364,12 +385,20 @@ def render(args):
         raise ValueError(
             "Tracks must be aligned WAVs of equal duration. Keep their leading and trailing silence."
         )
-    root = project / ("render-" + key([4, APPLIO_REV, hashes, mapping]))
+    legacy = all(
+        all(v == DEFAULTS[k] for k, v in p.items() if k != "pitch") for _, p in mapping
+    )
+    route = (
+        [4, APPLIO_REV, hashes, [(m, p["pitch"]) for m, p in mapping]]
+        if legacy
+        else [5, APPLIO_REV, hashes, mapping]
+    )
+    root = project / ("render-" + key(route))
     root.mkdir(exist_ok=True)
     engine = None
     tracks = []
     try:
-        for i, (src, h, (identifier, pitch)) in enumerate(
+        for i, (src, h, (identifier, params)) in enumerate(
             zip(sources, hashes, mapping), 1
         ):
             dest = root / f"voice_{i}.wav"
@@ -380,14 +409,23 @@ def render(args):
                 f"Track {i}/{len(rows)} · "
                 + ("RVC" if identifier else "Original voice")
             )
-            if not identifier:
-                decode(src, dest, RATE)
+
+            def original():
+                return decode(src, project / ".voice-map" / (h + "-40k.wav"), RATE)
+
+            if not identifier or params["blend"] == 0:
+                dry = original()
+                save_voice(dry, dry, 0, params["gainDb"], dest)
                 continue
-            local = (
-                project
-                / ".voice-map"
-                / ("vc-" + key([3, APPLIO_REV, h, identifier, pitch]))
+            has_index = (MODELS / identifier / "voice.index").is_file()
+            settings = neural_settings(params, has_index)
+            standard = neural_settings(dict(DEFAULTS, pitch=params["pitch"]), has_index)
+            identity = (
+                [3, APPLIO_REV, h, identifier, params["pitch"]]
+                if settings == standard
+                else [4, APPLIO_REV, h, identifier, settings]
             )
+            local = project / ".voice-map" / ("vc-" + key(identity))
             local.mkdir(parents=True, exist_ok=True)
             baked = local / "complete.wav"
             if not baked.exists():
@@ -416,16 +454,9 @@ def render(args):
                             configuration.x_max,
                         ) = configuration.device_config()
                     engine = ResidentConverter(config=configuration)
-                write_track(src, MODELS / identifier, pitch, engine, local, baked)
-            temp = root / (dest.name + ".partial")
-            try:
-                os.link(baked, temp)
-            except FileExistsError:
-                temp.unlink()
-                os.link(baked, temp)
-            except OSError:
-                copyfile(baked, temp)
-            os.replace(temp, dest)
+                write_track(src, MODELS / identifier, settings, engine, local, baked)
+            dry = original() if params["blend"] < 1 else baked
+            save_voice(dry, baked, params["blend"], params["gainDb"], dest)
     finally:
         if engine is not None:
             from rvc.infer.infer import VoiceConverter

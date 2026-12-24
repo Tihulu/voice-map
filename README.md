@@ -7,10 +7,10 @@ Voice Map is a local voice and music production studio for Debian/Ubuntu/Pop!_OS
 Run this line on Debian, Ubuntu, Pop!_OS or Apple Silicon macOS.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.2.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.3.0/install.sh | sh
 ```
 
-[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.2.0) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.2.0/voice-map_0.2.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.2.0/Voice-Map-0.2.0-arm64.dmg)
+[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.3.0) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.3.0/voice-map_0.3.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.3.0/Voice-Map-0.3.0-arm64.dmg)
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
 
@@ -18,11 +18,12 @@ Linux installs a **Voice Map** application entry and the `voice-map` command. Th
 
 | Workspace | Input and controls | Local exports |
 | --- | --- | --- |
-| Conversation | One audio/video file, 2–8 speakers, optional solo reference times, independent RVC weight and pitch for each track | Aligned original speaker WAVs, converted 40 kHz WAVs, final mix |
+| Conversation | One audio/video file, 2–8 speakers, optional solo reference times, independent RVC weight, voice controls and short A/B preview for each track | Aligned original speaker WAVs, converted 40 kHz WAVs, final mix |
+| Voice changer | Recording, target weight, model presets and sample comparison | Full converted WAV and time-aligned A/B excerpts |
 | Audio repair | Optional background music removal with UVR MDX-Net, speech noise reduction with GTCRN, or full-bandwidth spectral cleanup for singing | Clean speech or polished vocals, plus separated stems when selected |
-| Script narration | English, German or Turkish text, local Piper narrator, reading speed and optional RVC target | Narration WAV and optional converted voice |
+| Script narration | Single narrator or up to eight speaking roles, five English/German/Turkish narrators, individual pacing and RVC mapping | Narrated WAV, or a full dialogue mix, one aligned stem per role, SRT and CSV cues |
 | Vocal studio | A recording of a song. Export vocals/backing, replace the singer, or learn a voice from isolated singing | Vocal and accompaniment, cleaned vocal, converted lead and stereo remix, or an RVC weight |
-| Music production | Style prompt, original lyrics or instrumental mode, language, tempo, key, meter, seed and duration. Add an instrument using source context, change a time range, restyle a recording, or master a mix | Stereo 48 kHz generation, separate new instrument and full mix, revised audio, or a two-pass loudness master |
+| Music production | Style prompt, original lyrics or instrumental mode, language, tempo, key, meter, seed, duration and up to four takes. Extend audio from a chosen point, add an instrument using source context, change a time range, restyle a recording, or master a mix | Stereo 48 kHz takes, full extension and separate continuation, separate new instrument and full mix, revised audio, or a two-pass loudness master |
 | Audio to MIDI | Pitched performance or isolated vocal, onset threshold, minimum note duration and General MIDI program | Standard MIDI and a CSV note list with onset, offset, pitch and amplitude |
 | Model library and voice training | Local `.pth` with optional `.index`, public Hugging Face model search, microphone takes, separate files or a speaker track | Installed voices and exported locally trained RVC weights and retrieval indexes |
 
@@ -34,6 +35,26 @@ Linux installs a **Voice Map** application entry and the `voice-map` command. Th
 
 Speaker-turn routing can include both voices during overlap. The optional **PixIT** mode separates simultaneous sources acoustically. Its local model handles up to three simultaneous voices in a window, and bleed is possible. Its first download requires accepting the two Hugging Face model conditions and entering a read token. Links appear in the studio. The token is not saved in project state.
 
+### Tune and compare a voice
+
+Open **Voice changer**, choose a file and an installed RVC weight, then open **Voice controls**. In **Conversation**, the same controls apply separately to every routed speaker. They are also available for a narrator, a dialogue role or an isolated singer. **Speech preset** and **Singing preset** set starting values. **Save model preset** stores your current choices for that weight on this computer. Select **Use model preset** on another track to recall them.
+
+| Control | What you hear |
+| --- | --- |
+| Converted voice (0–100%) | Mix the original and the converted performance. At 0% you hear the original. |
+| Pitch shift (−24 to +24 semitones) | Transpose in whole semitones. |
+| Index influence (0–100%) | Increase retrieval from the target voice’s companion `.index`. Available for indexed weights. |
+| Consonant protection (0–100%) | Preserve more unvoiced detail, including breaths, *s* and *t* sounds, when using an active index. |
+| Original dynamics (0–100%) | Follow more of the source performance’s loudness envelope. |
+| Pitch correction (0–100%) | Move voiced notes toward the chromatic scale. Set to 0% to retain slides and microtonal inflections. |
+| Output gain (−36 to +12 dB) | Adjust the track level with peak protection for positive boosts. |
+
+Use **Render A/B preview** for a 1–15 second excerpt. A start of **−1** finds the first audible passage on a sparse track. Switch between **A · Original** and **B · Converted** at the same playback position. Changes to blend or gain reuse the converted audio. When satisfied, render the full recording or all conversation tracks.
+
+### Direct a dialogue
+
+In **Script narration**, select **Multi-speaker dialogue**. Give each cast member a unique name, a narrator and an optional output weight. Under **Delivery and output voice**, set reading speed, pauses, timbre variation and rhythm variation independently. Enter one turn per line, for example `Alex: Are we ready?` followed on the next line by `Sam: Let's begin.` Render to export `dialogue.wav`, one aligned `cast_XX.wav` per speaking role, `dialogue.srt` and `cue-sheet.csv`. Import the WAVs at time zero. The cue sheet identifies which speaker owns each numbered track.
+
 ### Replace a singer or create a voice weight
 
 In **Vocal studio**, choose the song, then **Replace singer and rebuild the mix** or **Train an RVC voice from the isolated singer**. Both routes first separate the stereo backing and clean the lead. Replacement keeps the original backing, renders the new vocal, and exports both the vocal and the remix. For training, use recordings you have permission to use, and listen for backing vocals or residual instruments. Multiple clean takes of the same performer can be combined in **Voice training**. A short training run verifies the workflow. Natural-sounding results depend on the material and training settings.
@@ -43,6 +64,10 @@ In **Vocal studio**, choose the song, then **Replace singer and rebuild the mix*
 ### Produce and edit music
 
 **Generate a new song** accepts style, lyrics and musical settings. Leave lyrics empty for instrumental generation. Bracketed labels such as `[Verse]` and `[Chorus]` mark sections. Use a fixed seed to reproduce a take with the same backend. A different seed requests a different performance. Lyrics, style and timing guide a generative model and can vary in the result.
+
+Set **Number of takes** to 1–4 to compare alternatives. A fixed starting seed produces a repeatable set of request parameters. Seed −1 picks a new starting point. Each take displays its actual seed. **Reuse settings and seed** recalls the render settings. **Extend this take** and **Restyle this take** use the selected audio as the source for a new job. For written lyrics, **Lyric arrangement variation** controls the local planner. Base-model edits expose style guidance. Restyling also exposes source influence.
+
+**Extend a song** continues from the end or a chosen timestamp using up to the preceding 20 seconds as context. Choose 5–120 seconds of new audio per pass. `extended-song.wav` retains the 48 kHz source up to that point. `continuation.wav` contains the added section alone. Choosing an earlier timestamp starts a new ending. The source file stays available for another edit.
 
 **Add an instrument track** uses the source recording as context and generates the chosen instrument with ACE-Step's base model. You receive the part alone and combined with the source. **Revise a time range** preserves the original 48 kHz working copy outside the selected interval, with a short crossfade inside the edges. **Restyle a recording** transfers the overall musical direction. Source edits support up to ten minutes per take. **Master a mix** measures loudness on the first pass, then exports a stereo master with compressor and true-peak limiting. Audio-to-MIDI works best on one pitched instrument. Percussion transcription, printed sheet music and exact recovery of every instrument in a dense master are outside that workflow.
 
@@ -65,6 +90,6 @@ Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Applica
 
 Use Rust 1.91.1 or later. `cargo run --release` starts the studio. Build the native music helper with `packaging/build-music.sh metal`, `vulkan` or `cpu`; source runs can set `VM_MUSIC_BIN` to the resulting `target/native-music/ace-synth`. `packaging/build-linux.sh` creates a `.deb`, and `packaging/build-mac.sh` creates and verifies a native DMG. The helper is built from pinned ACE-Step C++ and GGML revisions; licenses are included in both packages.
 
-The release workflow exercises the installed app, local microphone capture in Chromium, source separation, partial speaker recovery, RVC training and conversion, then runs the published one-line installer on Debian and Apple Silicon. Production tests cover actual local narration, noise reduction, basic-pitch note output and stereo generation. Physical RTX 5080/M4 throughput and third-party voice-model quality vary with the hardware and material.
+The release workflow exercises the installed app, local microphone capture in Chromium, source separation, partial speaker recovery, RVC training and conversion, then runs the published one-line installer on Debian and Apple Silicon. Production tests exercise two-language cast narration, noise reduction, pitch-to-MIDI, real source-conditioned audio edits and sample-exact A/B and continuation exports. Deterministic fixtures verify music request fields and replay. Manually dispatched builds also exercise the sung-lyrics generation path. Physical RTX 5080/M4 throughput and third-party voice-model quality vary with the hardware and material.
 
 [Applio/RVC](https://github.com/IAHispano/Applio) · [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) · [PixIT](https://huggingface.co/pyannote/speech-separation-ami-1.0) · [Piper voices](https://huggingface.co/rhasspy/piper-voices) · [Basic Pitch](https://github.com/spotify/basic-pitch) · [ACE-Step 1.5 native engine](https://github.com/ServeurpersoCom/acestep.cpp) · [Quantized music weights](https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF)
