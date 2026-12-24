@@ -1,4 +1,46 @@
 import { inspectAiff, swapEncoding } from "./aiff.js";
+// Keep the main thread available to the transport and controls. In workers,
+// Node, and for short edits, keep the direct path to avoid startup overhead.
+const MediaWorker = typeof document === "undefined" ? null : globalThis.Worker;
+export function backgroundMedia(frames, data, signal, progress) {
+  signal?.throwIfAborted();
+  if (!MediaWorker || frames < 262144) return null;
+  const worker = new MediaWorker(new URL("./media-worker.js", import.meta.url), {
+    type: "module",
+  });
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      worker.terminate();
+      signal?.removeEventListener("abort", cancel);
+    };
+    const fail = (error) => {
+      stop();
+      reject(error);
+    };
+    const cancel = () => fail(signal.reason);
+    signal?.addEventListener("abort", cancel, { once: true });
+    worker.onmessage = ({ data: result }) => {
+      if (result.error) return fail(Error(result.error));
+      if (result.progress !== undefined) {
+        progress?.(result.progress);
+        return;
+      }
+      stop();
+      resolve(result.output);
+    };
+    worker.onerror = (e) => fail(Error(e.message || "Media worker failed."));
+    worker.onmessageerror = () => fail(Error("Unable to read media result."));
+    try {
+      worker.postMessage(data);
+    } catch (e) {
+      fail(e);
+    }
+  });
+}
+// A microtask yield alone would starve clicks and playback scheduling. Avoid
+// animation frames here because they stop when the user switches applications.
+const yieldControl = () =>
+  globalThis.scheduler?.yield?.() ?? new Promise((done) => setTimeout(done, 0));
 // PCM is read by range for playback, peak generation, inference and export.
 export const MIX_RATE = 44100;
 export const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -158,7 +200,17 @@ export async function* waveChunks({ blob, meta: m }, signal, progress) {
         .slice(start, start + Math.min(block, length - offset))
         .arrayBuffer(),
     );
-    swapEncoding(pcm, m);
+    // Swapping high-resolution AIFF can otherwise monopolize a whole frame.
+    const step = Math.floor(524288 / m.align) * m.align;
+    let deadline = performance.now() + 8;
+    for (let i = 0; i < pcm.length; i += step) {
+      swapEncoding(pcm.subarray(i, i + step), m);
+      if (performance.now() >= deadline) {
+        await yieldControl();
+        deadline = performance.now() + 8;
+      }
+      signal?.throwIfAborted();
+    }
     yield pcm;
     progress?.((offset + pcm.byteLength) / length);
   }
@@ -193,10 +245,12 @@ export class WaveWriter {
     return file;
   }
 }
-export async function importAudio(file, ctx) {
+export async function importAudio(file, ctx, signal) {
+  signal?.throwIfAborted();
   if (!file.size)
     throw Error("This file is empty. Choose a recording that contains audio.");
   const meta = await inspectWave(file);
+  signal?.throwIfAborted();
   if (meta) return { blob: file, meta };
   if (/\.(aif|aiff|aifc)$/i.test(file.name || ""))
     throw Error(
@@ -205,12 +259,16 @@ export async function importAudio(file, ctx) {
   let decoded;
   try {
     const context = typeof ctx === "function" ? ctx() : ctx;
-    decoded = await context.decodeAudioData(await file.arrayBuffer());
+    const bytes = await file.arrayBuffer();
+    signal?.throwIfAborted();
+    decoded = await context.decodeAudioData(bytes);
   } catch {
+    signal?.throwIfAborted();
     throw Error(
       "The system decoder could not open this format. Try uncompressed AIFF or PCM WAV. For long recordings, avoid compressed files.",
     );
   }
+  signal?.throwIfAborted();
   if (decoded.numberOfChannels > 2)
     throw Error(
       "Import mono or stereo tracks. Export multichannel files as separate stems first.",
@@ -219,8 +277,15 @@ export async function importAudio(file, ctx) {
   const planes = Array.from({ length: decoded.numberOfChannels }, (_, c) =>
     decoded.getChannelData(c),
   );
-  for (let i = 0; i < decoded.length; i += 65536)
+  let deadline = performance.now() + 8;
+  for (let i = 0; i < decoded.length; i += 65536) {
     writer.write(planes.map((x) => x.subarray(i, i + 65536)));
+    if (performance.now() >= deadline) {
+      await yieldControl();
+      signal?.throwIfAborted();
+      deadline = performance.now() + 8;
+    }
+  }
   const blob = writer.finish();
   return { blob, meta: await inspectWave(blob) };
 }
@@ -240,6 +305,13 @@ export async function peakEnvelope(
     m.frames,
   );
   const patch = previous?.length === bins && section;
+  const scan = backgroundMedia(
+    patch ? section.last - section.first : m.frames,
+    { op: "peaks", blob, meta: m, previous: patch ? previous : null, section },
+    signal,
+    progress,
+  );
+  if (scan) return scan;
   const peaks = patch ? previous.slice() : new Float32Array(bins);
   const first = patch ? Math.floor((section.first * bins) / m.frames) : 0;
   const last = patch ? Math.ceil((section.last * bins) / m.frames) : bins;
@@ -276,26 +348,36 @@ export function channelLevels(t, anySolo) {
     volume * (pan < 0 ? Math.cos((-pan * Math.PI) / 2) : 1),
   ];
 }
-export async function mixRange(tracks, first, count, rate = MIX_RATE) {
+export async function mixRange(tracks, first, count, rate = MIX_RATE, signal) {
   const planes = [new Float32Array(count), new Float32Array(count)];
   const anySolo = tracks.some((t) => t.solo);
-  await Promise.all(
-    tracks.map(async (t) => {
-      const gain = channelLevels(t, anySolo);
-      if (!gain[0] && !gain[1]) return;
-      const start = Math.round(t.start * rate),
-        total = Math.round(duration(t) * rate);
-      const a = Math.max(first, start),
-        b = Math.min(first + count, start + total);
-      if (b <= a) return;
-      const x = await atRate(t.blob, t.meta, a - start, b - a, rate);
+  // Limit in-flight PCM to four tracks even in a large multitrack session.
+  // Accumulate in project order so both passes round identically.
+  for (let batch = 0; batch < tracks.length; batch += 4) {
+    signal?.throwIfAborted();
+    const inputs = await Promise.all(
+      tracks.slice(batch, batch + 4).map(async (t) => {
+        const gain = channelLevels(t, anySolo);
+        if (!gain[0] && !gain[1]) return;
+        const start = Math.round(t.start * rate),
+          total = Math.round(duration(t) * rate);
+        const a = Math.max(first, start),
+          b = Math.min(first + count, start + total);
+        if (b <= a) return;
+        const x = await atRate(t.blob, t.meta, a - start, b - a, rate);
+        return { x, a, gain };
+      }),
+    );
+    for (const input of inputs) {
+      if (!input) continue;
+      const { x, a, gain } = input;
       for (let c = 0; c < 2; c++) {
         const ch = x[c] || x[0];
         for (let i = 0; i < ch.length; i++)
           planes[c][a - first + i] += ch[i] * gain[c];
       }
-    }),
-  );
+    }
+  }
   return planes;
 }
 export async function mixdown(tracks, from, to, onProgress, signal) {
@@ -303,6 +385,14 @@ export async function mixdown(tracks, from, to, onProgress, signal) {
     length = Math.round(to * MIX_RATE) - first;
   if (length <= 0) throw Error("Select audio to export.");
   pcmHeader(MIX_RATE, 2, length);
+  // Freeze both passes at the same fader settings. Do not copy peak maps,
+  // undo history, transcripts or references into the export worker.
+  tracks = tracks.map(({ blob, meta, start, gain, pan, mute, solo }) =>
+    ({ blob, meta, start, gain, pan, mute, solo }));
+  const job = backgroundMedia(
+    length * tracks.length, { op: "mix", tracks, from, to }, signal, onProgress,
+  );
+  if (job) return job;
   let peak = 0;
   const block = 65536;
   // One project-wide gain preserves the fader balance and avoids clipped exports.
@@ -312,11 +402,12 @@ export async function mixdown(tracks, from, to, onProgress, signal) {
       tracks,
       first + pos,
       Math.min(block, length - pos),
+      MIX_RATE, signal,
     );
     for (const ch of x)
       for (let i = 0; i < ch.length; i++)
         peak = Math.max(peak, Math.abs(ch[i]));
-    onProgress?.((0.5 * (pos + block)) / length);
+    onProgress?.(0.5 * Math.min(1, (pos + block) / length));
   }
   const scale = Math.min(1, 0.999 / Math.max(peak, 1e-12)),
     writer = new WaveWriter(MIX_RATE, 2);
@@ -326,11 +417,12 @@ export async function mixdown(tracks, from, to, onProgress, signal) {
       tracks,
       first + pos,
       Math.min(block, length - pos),
+      MIX_RATE, signal,
     );
     if (scale < 1)
       for (const ch of x) for (let i = 0; i < ch.length; i++) ch[i] *= scale;
     writer.write(x);
-    onProgress?.(0.5 + (0.5 * (pos + block)) / length);
+    onProgress?.(0.5 + 0.5 * Math.min(1, (pos + block) / length));
   }
   return writer.finish();
 }

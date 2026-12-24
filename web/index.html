@@ -90,6 +90,7 @@
               <h1 id="workspaceName">Arrangement</h1>
               <span id="trackCount">0 tracks</span>
             </div>
+            <button id="jobToggle" aria-expanded="false" aria-controls="jobDrawer">Jobs</button>
             <div class="history">
               <button
                 class="icon"
@@ -108,6 +109,16 @@
             </div>
             <button id="add" data-icon="plus" class="add">Import audio</button>
           </div>
+          <section id="jobDrawer" aria-label="Background jobs" hidden>
+            <div class="jobHeading">
+              <strong id="jobSummary">Recent jobs</strong>
+              <button id="clearJobs" hidden>Clear history</button>
+              <button id="jobClose" aria-label="Close jobs" class="icon" data-icon="x"></button>
+            </div>
+            <div id="jobList"></div>
+            <p id="jobEmpty" class="hint">Start a render and keep editing. Two independent audio jobs can run together.</p>
+            <div id="jobHistory"></div>
+          </section>
           <div class="transport">
             <button
               id="rewind"
@@ -296,6 +307,7 @@
           <div id="activity" role="status" aria-live="polite" hidden>
             <span id="activityText"></span
             ><progress id="progress" max="1"></progress
+            ><button id="showJobs" hidden>Manage jobs</button
             ><button id="pauseJob" hidden>Pause</button
             ><button id="cancel" hidden>Cancel</button
             ><button
@@ -418,6 +430,13 @@
           Use M to mute and S to solo. Save a portable .vmap project to keep
           your audio, references and controls.
         </p>
+        <h3>Background jobs</h3>
+        <p>Open Jobs above the timeline to follow work or cancel one task.
+          Two independent audio jobs can run together. Work on the same track waits in order.
+          Pause and resume are available for supported processes.</p>
+        <p>Keep listening, editing or recording while a job runs. Save and Export mix
+          use the audio ready when you click. Save again to include later results.
+          Keep the window open until the queue finishes.</p>
         <h3>Edit a conversation</h3>
         <p>
           Choose Speakers → Group conversation to estimate the number of people.

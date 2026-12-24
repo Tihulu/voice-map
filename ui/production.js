@@ -744,9 +744,8 @@ function drawRecent() {
 function productionDone(result) {
   productionResults[result.goal] = { ...result, savedAt: Date.now() };
   drawRecent();
-  drawProductionOutputs();
-  note("Export complete. Use Show in folder to open each file’s location.");
-  $("jobs").hidden = true;
+  if (goal === result.goal && page === "production") drawProductionOutputs();
+  note(studioWorkflows[result.goal][0] + " export complete. Open Activity to show the files.");
 }
 async function showCompute() {
   const data = await api("compute");

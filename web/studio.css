@@ -2063,3 +2063,21 @@ dialog::backdrop {
 #storageFolders section>div {display:flex;flex-wrap:wrap;gap:6px}
 #storageFolders button,#clearCache {font-size:12px;padding:8px 10px}
 #storageFolders .warning {color:#ffd69c}
+
+/* Jobs can stay open alongside the arrangement. */
+#jobToggle { font-size:12px; padding:6px 10px; }
+#jobToggle.working, #jobToggle[aria-expanded=true] { border-color:#7664ab; color:#d5caff; background:#322a4c; }
+#jobDrawer { border:1px solid #403c55; border-radius:11px; background:#181923; margin:0 0 12px; max-height:min(35vh,340px); overflow:auto; }
+.jobHeading, .jobRow { display:flex; align-items:center; gap:9px; padding:10px 12px; font-size:12px; }
+.jobHeading { position:sticky; top:0; z-index:1; background:#222331; }
+.jobHeading strong { margin-right:auto; }
+#jobDrawer button { padding:5px 9px; font-size:11px; }
+.jobInfo { display:grid; gap:5px; flex:1; min-width:0; }
+.jobInfo > * { min-width:0; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; }
+.jobInfo progress { width:100%; height:5px; accent-color:var(--accent); }
+.jobNote, .jobReceipt span { color:var(--muted); font-size:11px; }
+.jobRow[data-state=paused] .jobNote, .jobRow[data-state=queued] .jobNote { color:#dfcf87; }
+.jobReceipt, .jobRow { border-top:1px solid var(--line); }
+.jobReceipt { display:grid; font-size:11px; gap:3px; padding:8px 12px; overflow-wrap:anywhere; }
+.jobReceipt.failed span { color:#ffb1b8; }
+#jobEmpty { padding:8px 12px; }

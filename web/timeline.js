@@ -212,20 +212,32 @@ export function createTimeline({
     },
     true,
   );
-  function drawWave(c, peaks, color) {
-    const bounds = c.parentElement.getBoundingClientRect(),
-      width = c.parentElement.clientWidth;
-    if (!width) return;
-    const box = timeline.getBoundingClientRect(),
-      pad = box.width * 0.55;
-    const start = Math.max(0, Math.floor(box.left - bounds.left - pad)),
-      stop = Math.min(width, Math.ceil(box.right - bounds.left + pad));
-    if (stop <= start) return;
+  const painted = new WeakMap();
+  function drawWave({ c, peaks, color, bounds, width, height }, box) {
+    const pad = box.width * 0.55;
+    const left = Math.floor(box.left - bounds.left),
+      right = Math.ceil(box.right - bounds.left);
+    const start = Math.max(0, Math.floor(left - pad)),
+      stop = Math.min(width, Math.ceil(right + pad));
+    const old = painted.get(c);
+    // Keep an extra lane or two ready while scrolling. Reclaim old backing
+    // stores so a long project doesn't retain a large canvas for every track.
+    if (stop <= start || bounds.top > box.bottom + 180 || bounds.bottom < box.top - 180) {
+      if (old) {
+        c.width = 0;
+        painted.delete(c);
+      }
+      return;
+    }
     const d = Math.min(2, window.devicePixelRatio || 1);
+    if (old && old.peaks === peaks && old.color === color &&
+        old.width === width && old.height === height && old.d === d &&
+        old.start <= Math.max(0, left) && old.stop >= Math.min(width, right)) return;
+    painted.set(c, { peaks, color, width, height, d, start, stop });
     c.style.left = start + "px";
     c.style.width = stop - start + "px";
     c.width = Math.min(8192, Math.ceil((stop - start) * d));
-    c.height = Math.round(c.parentElement.clientHeight * d);
+    c.height = Math.round(height * d);
     const g = c.getContext("2d"),
       mid = c.height / 2;
     const grad = g.createLinearGradient(0, 0, 0, c.height);
@@ -279,15 +291,22 @@ export function createTimeline({
   }
   function draw() {
     if (timeline.hidden) return;
-    for (const t of all()) {
-      const c = $("lanes").querySelector('[data-id="' + t.id + '"] canvas');
-      if (c)
-        drawWave(
-          c,
-          t.peaks,
-          getComputedStyle(c).getPropertyValue("--track").trim(),
-        );
+    // Measure the layout in one pass before changing any canvas dimensions.
+    const box = timeline.getBoundingClientRect();
+    const tracks = new Map(all().map(t => [t.id, t]));
+    const waves = [];
+    for (const lane of $("lanes").children) {
+      const t = tracks.get(lane.dataset.id);
+      const c = lane.querySelector("canvas");
+      if (!t || !c) continue;
+      const clip = c.parentElement;
+      waves.push({
+        c, peaks: t.peaks, color: lane.style.getPropertyValue("--track").trim(),
+        bounds: clip.getBoundingClientRect(),
+        width: clip.clientWidth, height: clip.clientHeight,
+      });
     }
+    for (const wave of waves) drawWave(wave, box);
     ticks();
     drawRange();
     transport.update();

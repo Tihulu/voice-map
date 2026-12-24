@@ -334,12 +334,17 @@
           <div class="cardhead">
             <div>
               <h2>Activity</h2>
-              <p id="jobStatus">Ready</p>
+              <p id="jobStatus" role="status">Ready</p>
             </div>
             <button id="closeJobs">Close</button>
           </div>
-          <pre id="log"></pre>
           <button id="stop" class="danger" hidden>Stop job</button>
+          <div id="waitingJobs"></div>
+          <details id="recentActivity" hidden>
+            <summary>Recent jobs</summary>
+            <div id="recentJobs"></div>
+          </details>
+          <details><summary>Engine log</summary><pre id="log"></pre></details>
         </aside>
         <footer>
           <span id="platform">Voice Map</span

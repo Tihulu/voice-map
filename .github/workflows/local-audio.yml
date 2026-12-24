@@ -27,6 +27,8 @@ jobs:
         run: |
           cargo +1.91.1 build --locked
           python3 tests/model_home.py target/debug/voice-map
+          node tests/jobs.mjs target/web
+          node tests/responsive.mjs target/web
           node tests/storage.cjs
           node tests/browser-folders.mjs target/web
           node tests/model_store.mjs target/web
@@ -34,7 +36,10 @@ jobs:
           node tests/hex.cjs
           node tests/bridge.cjs
           node tests/stems.mjs target/web
+      - name: Exercise the Production queue with the local server
+        run: node tests/ui_smoke.cjs target/debug/voice-map
       - name: Check media and align the words to the playhead
+        if: success() || failure()
         run: |
           for f in web/*.js; do node --check "$f"; done
           python3 tests/web_studio.py target/web

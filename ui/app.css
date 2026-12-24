@@ -687,6 +687,26 @@ aside {
   box-sizing: border-box;
   box-shadow: 0 10px 45px #000b;
 }
+#jobs {
+  max-height: 76vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+#jobs .jobRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+#jobs .jobRow span {
+  flex: 1;
+}
+#jobs #stop, #jobs #waitingJobs:not(:empty), #jobs details {
+  margin-top: 12px;
+}
 #jobs pre {
   max-height: 36vh;
 }

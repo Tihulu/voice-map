@@ -125,7 +125,7 @@ def verify(ws, path):
             error: document.querySelector("#activity").classList.contains("error"),
             message: document.querySelector("#activityText").textContent,
             end: document.querySelector("#end").textContent,
-            ready: document.querySelectorAll(".lane").length === 1 && !document.querySelector("#panel").inert
+            ready: document.querySelectorAll(".lane").length === 1 && !window.studioBusy()
         })""")
         if status["error"]:
             raise RuntimeError(status["message"])

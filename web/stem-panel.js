@@ -23,7 +23,7 @@ export async function removeMusic(source, signal, processAudio) {
 export function stemPanel(panel, track, ui) {
   const {
     node, textLine, button, check, select, actionRow, colors, audition, device,
-    transport, work, processAudio, effectInput, insertSeparation, clearAudition,
+    transport, work, processAudio, effectInput, insertSeparation, clearAudition, jobFor,
   } = ui;
   const settings = {
     mode: "auto",
@@ -65,9 +65,10 @@ export function stemPanel(panel, track, ui) {
   const summary = node("p", null, "stemSummary");
   summary.setAttribute("aria-live", "polite");
 
+  const options = () => ({targets:[track],settings:{plan:settings,device:selectedDevice}});
   const run = (source, signal) =>
     processAudio(
-      { op: "split", track: source, settings, device: selectedDevice },
+      { op: "split", track: source, settings:jobFor(signal).settings.plan, device:jobFor(signal).settings.device },
       signal,
     );
 
@@ -76,7 +77,7 @@ export function stemPanel(panel, track, ui) {
     const labels = outputs.map(({ name }) => name).join(", ");
     summary.textContent = "In this preview · " + labels;
     return outputs.map(({ name, blob }) => ({ previewLabel: name, blob }));
-  });
+  }, "Stems", options);
   let player = preview();
   const render = button("", () =>
     work("Preparing separation…", async (signal) => {
@@ -86,7 +87,7 @@ export function stemPanel(panel, track, ui) {
       for (const out of outputs) out.name = track.name + " · " + out.name;
       await insertSeparation(track, outputs, signal);
       return "Added " + labels + ".";
-    }), "primary");
+    },options()), "primary");
 
   function refresh() {
     preferences.set(track, { ...settings });

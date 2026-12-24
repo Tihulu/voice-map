@@ -22,8 +22,6 @@ let project = "",
   library = [],
   report = null,
   rendered = null,
-  handled = -1,
-  active = 0,
   saveTimer,
   folder = "",
   detail = null;
@@ -72,7 +70,9 @@ async function api(url, data) {
     try {
       msg = (await response.json()).error;
     } catch {}
-    throw Error(msg || "Cannot reach this Voice Map session. Reopen the app.");
+    const error = Error(msg || "Cannot reach this Voice Map session. Reopen the app.");
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }
@@ -153,7 +153,8 @@ async function refresh() {
     (s.platform === "macos" ? "macOS" : "Linux") +
     " " +
     s.arch;
-  if (!project) {
+  const firstOpen = !project;
+  if (firstOpen) {
     const prev = s.saved || {};
     restoreProduction(prev.production);
     project = prev.project || s.project;
@@ -167,9 +168,23 @@ async function refresh() {
   }
   $("chooseProject").title = project;
   drawLibrary();
-  drawChannels();
-  drawResult();
-  modeNote();
+  if (firstOpen) {
+    drawChannels();
+    drawResult();
+    modeNote();
+  } else {
+    // Installing a voice must not rebuild another workspace's audio players
+    // or interrupt an edit to a routing or narration setting.
+    for (const select of document.querySelectorAll(
+      '#channels [data-model-picker], #p_target, select[data-role-setting="target"]',
+    )) {
+      const selected = select.value;
+      const known = new Set(Array.from(select.options, o => o.value));
+      for (const model of library)
+        if (!known.has(model.id)) select.add(new Option(model.name, model.id));
+      select.value = selected;
+    }
+  }
 }
 function drawLibrary() {
   const list = $("modelList");
@@ -217,6 +232,7 @@ function drawChannels() {
     title.append(el("small", filename(c.path)));
     title.title = c.path;
     const select = el("select");
+    select.dataset.modelPicker = "";
     select.setAttribute("aria-label", "Speaker " + (i + 1) + " voice model");
     select.add(new Option("Keep original voice", ""));
     for (const model of library) select.add(new Option(model.name, model.id));
@@ -456,7 +472,7 @@ async function toggleMic() {
   recorder.start(1000);
 }
 window.addEventListener("beforeunload", (event) => {
-  if (recording || savingRecording) {
+  if (window.productionBusy()) {
     event.preventDefault();
     event.returnValue = "";
   }
@@ -465,33 +481,81 @@ function uniqueSamples(add) {
   $("samples").value = [...new Set([...samples(), ...add])].join("\n");
   saveSoon();
 }
-async function launch(action, extra = {}) {
-  if (active)
-    throw Error("Another job is running. Open Activity for progress.");
-  clearTimeout(saveTimer);
-  await save();
-  const r = await api("job", { action, project, ...extra });
-  active = r.id;
-  setBusy(true);
-  $("jobStatus").textContent = "Running";
-  $("log").textContent = "Starting job…";
-  if (!["search", "detail"].includes(action)) showJobs();
-  await poll();
+// Production and the mixer share one native model process. Queue settings
+// in this window only, without saving credentials or pending jobs to disk.
+const waiting = [];
+let current = null, polling = false, pollAgain = false, otherActive = false;
+window.productionBusy = () =>
+  !!(recording || savingRecording || current || waiting.length);
+function jobName(action, args = {}) {
+  const name = {
+    split: "Separate speakers", pixit: "Separate overlap", map: "Voice mapping",
+    mix: "Mix", collect: "Prepare clips", train: "Train voice", import: "Import voice",
+    download: "Download voice", search: "Model search", detail: "Model files",
+    recipe: args.goal === "preview" ? "Voice preview" : studioWorkflows[args.goal]?.[0],
+  }[action] || "Production";
+  const label = args.source || args.name || args.query || args.repo || args.weight;
+  return label ? name + " · " + filename(label) : name;
 }
-function setBusy(on) {
-  for (const id of [
-    "splitDo",
-    "render",
-    "searchDo",
-    "trainDo",
-    "importDo",
-    "collectDo",
-    "prodRun",
-  ])
-    $(id).disabled = on;
-  $("stop").hidden = !on;
-  $("jobTab").classList.toggle("busy", on);
-  $("jobTab").textContent = on ? "Working" : "Activity";
+function drawQueue() {
+  const total = waiting.length + (current || otherActive ? 1 : 0);
+  $("jobTab").classList.toggle("busy", !!total);
+  $("jobTab").textContent = total ? "Activity · " + total : "Activity";
+  $("stop").hidden = !current?.id;
+  $("stop").disabled = !!current?.stopping;
+  const list = $("waitingJobs");
+  list.replaceChildren();
+  if (waiting.length) list.append(el("h3", "Queued · " + waiting.length));
+  for (const item of waiting) {
+    const row = el("div", null, "jobRow");
+    row.append(el("span", item.name), btn("Cancel", () => {
+      const index = waiting.indexOf(item);
+      if (index >= 0) waiting.splice(index, 1);
+      drawQueue();
+    }, "compact"));
+    list.append(row);
+  }
+}
+function launch(action, extra = {}) {
+  const item = {
+    name: jobName(action, extra),
+    request: structuredClone({ action, project, ...extra }),
+    channels: JSON.stringify(channels),
+  };
+  waiting.push(item);
+  drawQueue();
+  if (current || otherActive || waiting.length > 1)
+    note("Queued · " + item.name + ". Manage waiting jobs in Activity.");
+  else note("Starting · " + item.name + ". You can keep working.");
+  return poll();
+}
+function applySplit(r) {
+  channels = r.tracks.map((path) => ({ path, model: "", pitch: 0 }));
+  report = r.report;
+  folder = r.folder;
+  rendered = null;
+  drawChannels();
+  drawResult();
+}
+function remember(item, j, error) {
+  const list = $("recentJobs"), row = el("div", null, "jobRow");
+  const phase = error ? "Failed" : j.phase === "done" ? "Done" : "Stopped";
+  const r = j.result;
+  row.append(el("span", phase + " · " + item.name + (error ? " · " + error : "")));
+  if (j.phase === "done" && r) {
+    if (r.folder) row.append(btn("Show files", () => api("folder", {path:r.folder}), "compact"));
+    if (["split", "pixit"].includes(j.action))
+      row.append(btn("Use tracks", () => {
+        if (channels.length && !confirm("Replace the current speaker tracks?")) return;
+        applySplit(r);
+        go("studio");
+        $("jobs").hidden = true;
+        saveSoon();
+      }, "compact"));
+  }
+  list.prepend(row);
+  while (list.childElementCount > 12) list.lastChild.remove();
+  $("recentActivity").hidden = false;
 }
 function drawHits(rows) {
   const out = $("hits");
@@ -561,56 +625,44 @@ function drawAssets(v) {
     );
   }
   area.append(pane);
-  area.scrollIntoView({ block: "center" });
+  if (page === "models") area.scrollIntoView({ block: "nearest" });
 }
-async function complete(j) {
+async function complete(j, item) {
   const r = j.result || {};
+  const error = j.phase === "error" ?
+    (j.logs.findLast?.((x) => x.startsWith("Operation failed")) ||
+      j.logs.at(-1) || "The job failed.") : "";
+  remember(item, j, error);
   if (j.phase !== "done") {
-    if (j.phase === "error") {
-      note(
-        j.logs.findLast?.((x) => x.startsWith("Operation failed")) ||
-          j.logs.at(-1) ||
-          "The job failed.",
-        true,
-      );
-      showJobs();
-    } else if (j.phase === "cancelled") {
-      note(
-        "Job stopped. Run it again with the same inputs to reuse completed work.",
-      );
-    }
+    note(error || "Job stopped.", !!error);
     return;
   }
+  const changed = item.request.project !== project ||
+    item.channels !== JSON.stringify(channels);
   if (j.action === "recipe") {
-    if (r.goal === "preview") {
-      showVoicePreview(r);
-      $("jobs").hidden = true;
-    } else {
+    if (r.goal === "preview") showVoicePreview(r);
+    else {
       productionDone(r);
-      await refresh();
+      if (r.goal === "vocals" && item.request.mode === "learn") await refresh();
     }
   } else if (j.action === "split" || j.action === "pixit") {
-    channels = r.tracks.map((path) => ({ path, model: "", pitch: 0 }));
-    report = r.report;
-    folder = r.folder;
-    rendered = null;
-    drawChannels();
-    drawResult();
-    note(
-      "Speaker tracks are ready. Audition each one and choose its target voice.",
-    );
-    $("jobs").hidden = true;
+    if (changed || item.request.source !== $("source").value.trim())
+      note("Speaker tracks are ready in Activity. Your current tracks are unchanged.");
+    else {
+      applySplit(r);
+      note("Speaker tracks are ready. Audition each one and choose its target voice.");
+    }
   } else if (j.action === "map" || j.action === "mix") {
-    rendered = r;
-    drawResult();
-    note("Your individual WAVs and final mix are ready.");
-    $("jobs").hidden = true;
+    if (changed) note("Earlier mix ready. Open Activity to show its files.");
+    else {
+      rendered = r;
+      drawResult();
+      note("Your individual WAVs and final mix are ready.");
+    }
   } else if (j.action === "search") {
     drawHits(r.hits);
-    $("jobs").hidden = true;
   } else if (j.action === "detail") {
     drawAssets(r);
-    $("jobs").hidden = true;
   } else if (j.action === "collect") {
     const box = $("dataset");
     box.replaceChildren(
@@ -618,7 +670,6 @@ async function complete(j) {
       btn("Show clips", () => api("folder", { path: r.folder }), "compact"),
     );
     note("Training clips are ready.");
-    $("jobs").hidden = true;
   } else if (["download", "import", "train"].includes(j.action)) {
     await refresh();
     note(
@@ -634,43 +685,102 @@ async function complete(j) {
           "compact",
         ),
       );
-    $("jobs").hidden = true;
   }
   await save();
 }
-async function poll() {
-  clearTimeout(timer);
+function showStatus(j) {
+  const log = $("log"),
+    isEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  const txt = j.logs.join("\n") || "No activity yet.";
+  if (log.textContent !== txt) {
+    log.textContent = txt;
+    if (isEnd) log.scrollTop = log.scrollHeight;
+  }
+  const state = {
+    idle: "Ready", running: "Running", done: "Complete", error: "Error",
+    stopping: "Stopping", cancelled: "Stopped",
+  }[j.phase] || j.phase;
+  const name = current?.name || (j.owner === "mixer" ? "Mixer render" : j.id ? jobName(j.action, j.result || {}) : "");
+  const title = name ? state + " · " + name : state;
+  if ($("jobStatus").textContent !== title) $("jobStatus").textContent = title;
+}
+async function advance() {
+  // Always collect the exact job this window submitted. A mixer render
+  // may already have taken over the native slot by the next poll.
+  let j;
   try {
-    const j = await api("status");
-    const running = ["running", "stopping"].includes(j.phase);
-    active = running ? j.id : 0;
-    setBusy(running);
-    $("jobStatus").textContent =
-      {
-        idle: "Ready",
-        running: "Running",
-        done: "Complete",
-        error: "Error",
-        stopping: "Stopping",
-        cancelled: "Stopped",
-      }[j.phase] || j.phase;
-    const log = $("log"),
-      isEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
-    const txt = j.logs.join("\n") || "No activity yet.";
-    if (log.textContent !== txt) {
-      log.textContent = txt;
-      if (isEnd) log.scrollTop = log.scrollHeight;
-    }
-    if (!running && j.id && handled !== j.id) {
-      handled = j.id;
-      await complete(j);
-    }
+    j = await api(current?.id ? "status?id=" + current.id : "status");
   } catch (e) {
-    if (!$("appOffline")) note(e.message, true);
-  } finally {
-    timer = setTimeout(() => guard(poll), active ? 850 : 2400);
+    if (e.status === 404 && current?.id) {
+      remember(current, {}, e.message);
+      current = null;
+      drawQueue();
+    }
+    throw e;
+  }
+  const running = ["running", "stopping"].includes(j.phase);
+  if (!current && running && j.owner !== "mixer") {
+    // Reconnect after reopening the window. Unknown inputs cannot safely
+    // replace a user's latest speaker edits.
+    current = {id:j.id, name:jobName(j.action), request:{}};
+  }
+  const wasOther = otherActive;
+  otherActive = running && !current;
+  showStatus(j);
+  if (running) {
+    if (wasOther !== otherActive || (current && current.shownId !== j.id)) {
+      if (current) current.shownId = j.id;
+      drawQueue();
+    }
+    return;
+  }
+  if (current) {
+    const item = current;
+    try { await complete(j, item); }
+    finally { current = null; drawQueue(); }
+  } else if (wasOther) drawQueue();
+  if (!waiting.length) return;
+  const item = current = waiting.shift();
+  drawQueue();
+  $("jobStatus").textContent = "Starting · " + item.name;
+  $("log").textContent = "Starting job…";
+  try {
+    clearTimeout(saveTimer);
+    await save();
+    const response = await api("job", item.request);
+    item.id = response.id;
+    item.shownId = response.id;
+    $("jobStatus").textContent = "Running · " + item.name;
+  } catch (e) {
+    current = null;
+    // A competing native user can acquire the slot after our status check.
+    if (e.message.startsWith("Another job is running")) waiting.unshift(item);
+    else {
+      remember(item, {}, e.message);
+      note(e.message, true);
+      $("jobStatus").textContent = "Failed · " + item.name;
+    }
+  } finally { drawQueue(); }
+}
+async function poll() {
+  if (polling) {
+    pollAgain = true;
+    return;
+  }
+  clearTimeout(timer);
+  polling = true;
+  try { await advance(); }
+  catch (e) { note(e.message, true); }
+  finally {
+    polling = false;
+    timer = setTimeout(poll, pollAgain ? 0 : current || otherActive || waiting.length ? 650 : 2400);
+    pollAgain = false;
   }
 }
+window.navigateProduction = (view) => {
+  if (Object.hasOwn(studioWorkflows, view)) enterGoal(view);
+  else if (["home", "studio", "training", "models", "hardware"].includes(view)) go(view);
+};
 function on(id, fn) {
   $(id).onclick = () => guard(fn);
 }
@@ -729,7 +839,7 @@ window.addEventListener("DOMContentLoaded", () =>
     });
     on("searchDo", () => launch("search", { query: $("query").value }));
     $("query").onkeydown = (e) => {
-      if (e.key === "Enter" && !active)
+      if (e.key === "Enter")
         guard(() => launch("search", { query: $("query").value }));
     };
     on("recordMic", toggleMic);
@@ -751,10 +861,20 @@ window.addEventListener("DOMContentLoaded", () =>
     on("closeJobs", () => {
       $("jobs").hidden = true;
     });
-    on("stop", () => api("stop", {}));
+    on("stop", async () => {
+      const item = current;
+      if (!item?.id || item.stopping) return;
+      item.stopping = true;
+      $("stop").disabled = true;
+      try { await api("stop", {id:item.id}); }
+      catch (e) { item.stopping = false; drawQueue(); throw e; }
+      finally { poll(); }
+    });
     on("quit", async () => {
       if (recording || savingRecording)
         throw Error("Finish the microphone recording first.");
+      if (current || waiting.length)
+        throw Error("Finish or cancel the remaining jobs in Activity first.");
       await save();
       await api("quit", {});
       clearTimeout(timer);
@@ -764,8 +884,7 @@ window.addEventListener("DOMContentLoaded", () =>
     });
     await refresh();
     const view = new URLSearchParams(location.search).get("view");
-    if (["voice", "restore", "narrate", "vocals", "music", "midi"].includes(view)) enterGoal(view);
-    else if (["home", "studio", "training", "models", "hardware"].includes(view)) go(view);
+    window.navigateProduction(view);
     await poll();
   }),
 );

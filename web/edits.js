@@ -1,6 +1,7 @@
 import { swapEncoding } from "./aiff.js";
 import {
   atRate,
+  backgroundMedia,
   clamp,
   duration,
   inspectWave,
@@ -60,6 +61,12 @@ function encode(channels, m) {
 export async function patch(t, range, action, signal, replacement, amount = 0) {
   const m = t.meta,
     { first, last, frames, start } = bounds(t, range);
+  const clip = ({ blob, meta, start }) => ({ blob, meta, start });
+  const edit = backgroundMedia(frames, {
+    op: "patch", track: clip(t), range, action, amount,
+    replacement: replacement?.meta ? clip(replacement) : replacement,
+  }, signal);
+  if (edit) return edit;
   let origin = 0;
   if (replacement) {
     if (!replacement.meta)
