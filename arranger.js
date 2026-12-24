@@ -3,8 +3,8 @@ import { importAudio, peakEnvelope, mixdown, endTime, clamp } from "./media.js";
 import { Transport } from "./transport.js";
 import { recorder } from "./recorder.js";
 import { bindTimelineZoom } from "./timeline-zoom.js";
-import { newTrack, splitClip, flatten, cloneTracks, packArrangement, unpackArrangement } from "./arrangement.js";
-import { createView, palette, stamp, span, ticks, waveform } from "./arranger-view.js";
+import { newTrack, splitClip, flatten, cloneTracks, duplicateTrack, channelPlan, packArrangement, unpackArrangement } from "./arrangement.js";
+import { createView, createTrackMenu, palette, stamp, span, ticks, waveform } from "./arranger-view.js";
 
 const element = (cls, parent, tag = "div") => {
   const child = document.createElement(tag);
@@ -14,6 +14,10 @@ const element = (cls, parent, tag = "div") => {
 };
 const pressed = (b, v) => b.setAttribute("aria-pressed", String(!!v));
 const titleFor = file => file.name.replace(/\.[^.]+$/, "") || file.name;
+// Limit each part by Unicode code point to stay within the native 235-byte
+// file name limit, including the track number and extension.
+const safeName = (s,size) => Array.from(s.replace(/[\\/:*?"<>|\p{Cc}\p{Cs}]/gu,"-")
+  .replace(/^[. ]+/,"")).slice(0,size).join("").trimEnd();
 const hint = "Drag clips to move · Drag edges to trim · Shift + drag to select · F to fill · Pinch to zoom";
 const limit = 256;
 
@@ -26,6 +30,7 @@ export function createArranger(root, options) {
   let plan = [], length = 0, extent = 16, drawId = 0, drag, playing, job;
   let version = 0, serial = 0, saved = 0;
   const undo = [], redo = [], clips = new Map(), strips = new Map();
+  const trackMenu = createTrackMenu(root,canEditTrack,editTrack);
   const beat = () => 60/bpm * (meter === 6 ? .5 : 1);
   const snap = t => {
     const v = get("snap").value;
@@ -47,7 +52,7 @@ export function createArranger(root, options) {
   const recording = recorder({
     button: get("record"), other: null, report: say,
     busy: () => !!job || !!fill?.busy(),
-    pause: () => { fill?.stop(); transport.pause(); recordStart = transport.position; },
+    pause: () => { trackMenu.close(); fill?.stop(); transport.pause(); recordStart = transport.position; },
     onTake: file => addFiles([file], recordStart),
   });
   const unsaved = () => saved !== version && !!tracks.length;
@@ -92,6 +97,7 @@ export function createArranger(root, options) {
   // The timeline uses a bar-aligned right margin. Playback and WAV export
   // always stop at the last actual frame, never at the end of the grid.
   function render() {
+    trackMenu.close();
     cancelDrag();
     fill?.stop();
     if (transport.playing) transport.pause();
@@ -127,6 +133,54 @@ export function createArranger(root, options) {
       for (const key of ["mute","solo"]) pressed(strip.querySelector("[data-"+key+"]"), t[key]);
     }
   }
+  function canEditTrack(t,action) {
+    const index = tracks.indexOf(t);
+    if (index < 0 || drag || job?.opening || recording()) return false;
+    switch (action) {
+      case "up": return index > 0;
+      case "down": return index < tracks.length - 1;
+      case "duplicate": return tracks.length < limit && plan.length + t.clips.length <= limit;
+      case "export": return !job && !!t.clips.length;
+      default: return true;
+    }
+  }
+  function editTrack(t,action) {
+    if (action === "export") return save(true,t);
+    if (action === "rename") {
+      const field = strips.get(t).querySelector(".daw-name");
+      field.focus({preventScroll:true});
+      field.select();
+      return;
+    }
+    const index = tracks.indexOf(t);
+    const active = t.clips.findIndex(c=>c.id === selected);
+    let target = t;
+    mark();
+    if (action === "duplicate") {
+      target = duplicateTrack(t);
+      tracks.splice(index + 1,0,target);
+      selected = target.clips[Math.max(0,active)]?.id;
+    } else if (action === "remove") {
+      tracks.splice(index,1);
+      target = tracks[index] || tracks[index - 1];
+      if (active >= 0) selected = target?.clips[0]?.id;
+    } else {
+      const at = index + (action === "up" ? -1 : 1);
+      [tracks[at],tracks[index]] = [t,tracks[at]];
+      if (active < 0) selected = t.clips[0]?.id;
+    }
+    render();
+    if (action === "remove" && !job) say("Removed " + t.name + " · Undo to restore this track.");
+    const row = strips.get(target);
+    if (!row) return get("undo").focus({preventScroll:true});
+    // Reveal the moved strip vertically without changing the horizontal zoom.
+    const box = scroll.getBoundingClientRect(), r = row.getBoundingClientRect();
+    const top = box.top + $(".daw-axis").offsetHeight;
+    if (r.top < top) scroll.scrollTop -= top - r.top;
+    else if (r.bottom > box.top + scroll.clientHeight)
+      scroll.scrollTop += r.bottom - box.top - scroll.clientHeight;
+    row.querySelector("[data-track-menu]").focus({preventScroll:true});
+  }
   function makeTrack(t,i) {
     const row = element("daw-track",lanes), color = palette[t.color];
     row.dataset.track = t.id;
@@ -141,8 +195,21 @@ export function createArranger(root, options) {
     name.maxLength = 100;
     name.setAttribute("aria-label","Track "+(i+1)+" name");
     name.onchange = () => {
+      const value = name.value.trim() || t.name;
+      name.value = value;
+      if (t.name === value) return;
       mark();
-      name.value = name.title = t.name = name.value.trim() || t.name;
+      name.title = t.name = value;
+      menu.setAttribute("aria-label","Track actions for " + value);
+    };
+    name.onkeydown = e => {
+      if (e.isComposing || !["Enter","Escape"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") name.value = t.name;
+      else name.onchange();
+      name.blur();
+      menu.focus({preventScroll:true});
     };
     for (const key of ["mute","solo"]) {
       const b = element("daw-switch",top,"button");
@@ -154,6 +221,7 @@ export function createArranger(root, options) {
       pressed(b,t[key]);
       b.onclick = () => { mark(); t[key] = !t[key]; syncMix(); };
     }
+    const menu = trackMenu.attach(strip,t);
     for (const key of ["gain","pan"]) {
       const group = element("daw-fader",strip,"label"), pan = key === "pan";
       element("",group,"span").textContent = pan ? "Pan" : "Vol";
@@ -239,7 +307,7 @@ export function createArranger(root, options) {
     });
   }
   new ResizeObserver(queue).observe(scroll);
-  scroll.addEventListener("scroll",queue,{passive:true});
+  scroll.addEventListener("scroll",()=>{ trackMenu.close(); queue(); },{passive:true});
 
   function cancelDrag() {
     if (!drag) return;
@@ -391,6 +459,7 @@ export function createArranger(root, options) {
 
   async function run(label, action, opening = false) {
     if (job || recording()) return say("Finish or cancel the current operation first.",true);
+    trackMenu.close();
     const controller = new AbortController();
     job = {controller, opening};
     if (opening) {
@@ -456,16 +525,20 @@ export function createArranger(root, options) {
       return "Opened "+file.name;
     },true);
   }
-  function save(mix) {
+  function save(mix,channel) {
     if (!length || drag) return;
-    const revision = version, name = title.replace(/[\\/:*?"<>|\u0000-\u001f]/g,"-").replace(/^[. ]+/,"").slice(0,52) || "Arrangement";
+    const revision = version, name = safeName(title,channel ? 26 : 52) || "Arrangement";
+    const suffix = channel
+      ? "-" + String(tracks.indexOf(channel)+1).padStart(2,"0") + "-" + (safeName(channel.name,26) || "Track") + ".wav"
+      : mix ? "-mix.wav" : ".vmap";
+    const sources = channel ? channelPlan(channel) : plan, duration = length;
     return run(mix ? "Mixing…" : "Saving…",async signal => {
-      const blob = mix ? await mixdown(plan,0,length,n=>say("Mixing · "+Math.round(n*100)+"%"),signal)
+      const blob = mix ? await mixdown(sources,0,duration,n=>say("Mixing · "+Math.round(n*100)+"%"),signal)
         : packArrangement(tracks,{title,bpm,meter},signal);
       signal.throwIfAborted();
       job.writing = true;
       state();
-      const file = await options.save(blob,name+(mix?"-mix.wav":".vmap"));
+      const file = await options.save(blob,name+suffix);
       if (!mix && file) saved = revision;
       return file ? "Saved "+file : "Download requested. Check your downloads.";
     });
@@ -527,5 +600,5 @@ export function createArranger(root, options) {
   });
   render();
   return { busy, recording, addFiles, refresh:queue, closeFill:fill.close,
-    pause:()=>{ fill.stop(); transport.pause(); }, toolsButton:get("tools") };
+    pause:()=>{ trackMenu.close(); fill.stop(); transport.pause(); }, toolsButton:get("tools") };
 }

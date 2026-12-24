@@ -346,7 +346,7 @@
           <button data-start="repair" data-icon="wand-sparkles">Clean</button>
           <button data-start="voice" data-icon="mic-vocal">Map voice</button>
           <button data-start="tune" data-icon="chart-spline">Auto tune</button>
-          <button id="exportTrack" data-icon="download">WAV</button>
+          <button id="exportTrack" data-icon="download" title="Export the complete source clip without channel levels or timeline padding">WAV</button>
         </section>
         <section id="scriptDock" aria-label="Timed transcript" hidden></section>
         <section id="mixRack" hidden>
@@ -379,6 +379,36 @@
       ><span id="format">44.1 kHz · 24-bit</span
       ><button id="foothelp">Shortcuts</button>
     </footer>
+    <div id="channelMenu" role="menu" aria-labelledby="channelMenuTitle" hidden>
+      <div id="channelMenuTitle" role="presentation"></div>
+      <button role="menuitem" tabindex="-1" data-channel-action="rename" data-icon="square-pen">Rename track</button>
+      <button role="menuitem" tabindex="-1" data-channel-action="duplicate" data-icon="layers">Duplicate track</button>
+      <button role="menuitem" tabindex="-1" data-channel-action="up" data-icon="arrow-right">Move up</button>
+      <button role="menuitem" tabindex="-1" data-channel-action="down" data-icon="arrow-right">Move down</button>
+      <div role="separator"></div>
+      <button role="menuitem" tabindex="-1" data-channel-action="export" data-icon="download"
+        title="Only this track, from zero to the end of the session. Includes gain and pan. Ignores mute and solo.">
+        <span>Export aligned WAV<small>Only this track · full timeline</small></span>
+      </button>
+      <div role="separator"></div>
+      <button role="menuitem" tabindex="-1" class="remove" data-channel-action="remove" data-icon="x">Remove track</button>
+    </div>
+    <dialog id="renameChannel" aria-labelledby="renameChannelTitle">
+      <form method="dialog">
+        <div class="dialogHead">
+          <h2 id="renameChannelTitle">Rename track</h2>
+          <button type="button" class="icon" data-icon="x" aria-label="Close" data-close></button>
+        </div>
+        <div class="dialogContent">
+          <label for="channelName">Track name</label>
+          <input type="text" id="channelName" maxlength="100" required autofocus />
+          <div class="lineBtns">
+            <button type="button" data-close>Cancel</button>
+            <button type="submit" id="applyChannelName" class="primary">Rename</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
     <dialog id="settingsDialog">
       <div class="dialogHead">
         <h2>Engine settings</h2>
@@ -428,6 +458,10 @@
         <p>
           Import one or more files, choose Move to drag a clip, or click the
           timeline to seek. Select the track name to edit levels and transpose.
+          Use the three dots beside a track name to rename, duplicate, move or remove
+          that track. Export aligned WAV keeps its position, gain and pan across the
+          full timeline, even when the track is muted. The WAV shortcut exports
+          the clip itself.
           Use M to mute and S to solo. Save a portable .vmap project to keep
           your audio, references and controls.
         </p>

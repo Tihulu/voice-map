@@ -546,7 +546,7 @@ main {
   background: #282735;
 }
 .laneHead {
-  padding: 12px;
+  padding: 9px 10px;
   height: 100%;
   border-left: 3px solid var(--track);
 }
@@ -618,11 +618,14 @@ main {
 .lane.muted .clip {
   opacity: 0.32;
 }
-.laneTitle + div + small {
+.laneHead > small {
   font-size: 10px;
   display: block;
-  margin-top: 6px;
+  margin-top: 4px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #playhead {
   pointer-events: none;
@@ -970,11 +973,100 @@ details .field {
 }
 .strip .laneSelect {
   font-weight: 620;
-  margin-bottom: 6px;
 }
 .stripHead {
   justify-content: space-between;
   gap: 4px;
+  min-width: 0;
+  margin-bottom: 3px;
+}
+.stripHead .laneSelect {
+  min-width: 0;
+  padding-bottom: 0;
+}
+.channelMore {
+  width: 25px;
+  height: 24px;
+  flex: none;
+  padding: 0;
+  background: transparent;
+  color: #b6b9cb;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.channelMore::before {
+  content: "";
+  width: 3px;
+  height: 3px;
+  background: currentColor;
+  border-radius: 50%;
+  box-shadow: -5px 0, 5px 0;
+}
+.channelMore:hover,
+.channelMore[aria-expanded="true"] {
+  color: var(--track);
+  border-color: #494b60;
+  background: #333344;
+}
+/* Outside the scrollable timeline so the menu can open from any lane. */
+#channelMenu {
+  position: fixed;
+  z-index: 50;
+  width: min(226px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid #444756;
+  border-radius: 11px;
+  background: #1d1f28;
+  box-shadow: 0 12px 40px #0008;
+}
+#channelMenuTitle {
+  color: var(--track);
+  font-weight: 600;
+  font-size: 12px;
+  padding: 6px 10px 9px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#channelMenu [role="separator"] {
+  margin: 4px 6px;
+  border-top: 1px solid #373948;
+}
+#channelMenu button {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 9px 10px;
+  gap: 10px;
+  white-space: normal;
+}
+#channelMenu button:enabled:hover,
+#channelMenu button:focus-visible {
+  background: #303342;
+}
+#channelMenu button:focus-visible {
+  outline-offset: -2px;
+}
+#channelMenu small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+}
+#channelMenu [data-channel-action="up"] svg { transform: rotate(-90deg); }
+#channelMenu [data-channel-action="down"] svg { transform: rotate(90deg); }
+#renameChannel .lineBtns {
+  margin-top: 18px;
+  justify-content: flex-end;
+}
+#channelName {
+  font-family: inherit;
 }
 .strip .statRow {
   align-items: center;
@@ -1412,7 +1504,7 @@ dialog::backdrop {
     font-size: 19px;
   }
   .laneHead {
-    padding: 10px 7px;
+    padding: 5px 7px;
   }
   .tick:nth-child(even) {
     display: none;
