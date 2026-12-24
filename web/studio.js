@@ -73,6 +73,7 @@ let tracks = [],
   dirty = false;
 const references = new Map();
 const transport = new Transport(() => tracks, updateClock, showError);
+let cancelClipMove;
 const timeline = createTimeline({
   all: () => tracks,
   current: track,
@@ -82,6 +83,7 @@ const timeline = createTimeline({
   report: showError,
   refresh: inspector,
   apply: editSelection,
+  cancelMove: () => cancelClipMove?.(),
 });
 function node(tag, text, cls) {
   const e = document.createElement(tag);
@@ -352,17 +354,26 @@ function syncFaders(t, name) {
 function movableClip(clip, body, t) {
   let moving;
   clip.addEventListener("pointerdown", (e) => {
-    if (jobs.exclusive || reserved(t) || e.button !== 0) return;
+    if (jobs.exclusive || reserved(t) || e.button !== 0 || cancelClipMove) return;
     clip.setPointerCapture(e.pointerId);
     moving = {
+      id: e.pointerId,
       left: e.clientX,
       start: t.start,
       end: endTime(tracks),
       changed: false,
     };
+    cancelClipMove = () => {
+      if (moving.changed) {
+        t.start = moving.start;
+        clip.style.left = (moving.start / moving.end) * 100 + "%";
+        clip.title = "Start " + formatTime(t.start);
+      }
+      moving = cancelClipMove = null;
+    };
   });
   clip.addEventListener("pointermove", (e) => {
-    if (!moving || jobs.exclusive || reserved(t)) return;
+    if (moving?.id !== e.pointerId || jobs.exclusive || reserved(t)) return;
     const dx = e.clientX - moving.left;
     if (!moving.changed && Math.abs(dx) < 4) return;
     if (!moving.changed) {
@@ -377,7 +388,8 @@ function movableClip(clip, body, t) {
     clip.title = "Start " + formatTime(t.start);
   });
   const finish = (e) => {
-    if (!moving) return;
+    if (moving?.id !== e.pointerId) return;
+    cancelClipMove = null;
     if (moving.changed) {
       if (e.type === "pointercancel") t.start = moving.start;
       else {
@@ -391,6 +403,9 @@ function movableClip(clip, body, t) {
   };
   clip.addEventListener("pointerup", finish);
   clip.addEventListener("pointercancel", finish);
+  clip.addEventListener("lostpointercapture", e => {
+    if (moving?.id === e.pointerId) cancelClipMove?.();
+  });
 }
 function splitClip(t) {
   return work("Splitting track…", async (signal) => {
@@ -1681,6 +1696,7 @@ async function openSession(file) {
     transport.range = null;
     tracks = p.tracks;
     selected = tracks[0]?.id;
+    timeline.resetZoom();
     $("title").value = p.title;
     transport.cursor = 0;
     dirty = false;
@@ -1730,20 +1746,14 @@ function drawAll() {
   timeline.draw();
 }
 function renderLanes() {
+  cancelClipMove?.();
   transport.syncTracks();
   const lanes = $("lanes");
   lanes.replaceChildren();
   const dur = endTime(tracks),
     anySolo = tracks.some((t) => t.solo);
   renderMixer();
-  const zoom = tracks.length ? +$("zoom").value : 1;
-  $("laneContent").style.width =
-    "calc(100% + " +
-    Math.max(
-      0,
-      (zoom - 1) * ($("timeline").clientWidth - $("ruler").offsetLeft),
-    ) +
-    "px)";
+  if (!tracks.length) timeline.resetZoom();
   $("empty").hidden = !!tracks.length;
   $("trackCount").textContent =
     tracks.length + " track" + (tracks.length === 1 ? "" : "s");
