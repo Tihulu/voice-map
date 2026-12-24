@@ -3,6 +3,7 @@ import { transcribe } from "./notes.js";
 import { separateSpeakers } from "./speakers.js";
 import { readFrames, atRate, WaveWriter, clamp } from "./media.js";
 import { weights } from "./models.js";
+import { bindModelStore } from "./storage.js";
 const progress = (message, fraction) =>
   postMessage({ type: "progress", message, fraction });
 async function wasmDsp() {
@@ -283,6 +284,7 @@ async function checkpoint(fraction) {
   });
 }
 self.onmessage = async ({ data }) => {
+  if (data.op === "model-store") return bindModelStore(data.port);
   if (data.op === "pause") {
     pauseRequested = true;
     return;
@@ -353,7 +355,7 @@ self.onmessage = async ({ data }) => {
       const { tune } = await import("./tune.js");
       tracks = await tune(data.track, data.settings, progress);
     } else if (data.op === "repair")
-      tracks = await repair(data.track, data.settings, progress, wasmDsp);
+      tracks = await repair(data.track, data.settings, progress, wasmDsp, checkpoint);
     else if (data.op === "midi")
       tracks = await transcribe(data.track, data.settings, progress);
     else if (data.op === "speakers")

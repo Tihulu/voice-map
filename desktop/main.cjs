@@ -61,12 +61,27 @@ function nativeExe() {
     : "/usr/bin/voice-map";
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let changingModels = false;
+async function prepareModelChange() {
+  if (active || (production && !production.isDestroyed()) || pairing.status().connected)
+    throw Error("Finish the render, close Production and disconnect the paired studio before switching model folders.");
+  if (pending) await pending.catch(()=>{});
+  if (!backend) return;
+  const previous = child;
+  await api("quit", {});
+  for(let i=0; i<50 && previous && child===previous; i++) await wait(50);
+  if (child) throw Error("The production engine is busy. Try again in a moment.");
+}
 async function getBackend() {
   if (backend) return backend;
+  if (changingModels) throw Error("Finish choosing the model folder first.");
   if (pending) return pending;
-  pending = new Promise((resolve, reject) => {
+  pending = storage.modelRoot().then(modelHome => new Promise((resolve, reject) => {
+    const env = {...process.env};
+    if (modelHome) env.VM_MODEL_HOME = modelHome;
+    else delete env.VM_MODEL_HOME;
     const p = spawn(nativeExe(), ["--headless"], {
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"], env,
     });
     child = p;
     let settled = false,
@@ -93,23 +108,37 @@ async function getBackend() {
       const u = new URL(line);
       settled = true;
       clearTimeout(timer);
-      backend = { origin: u.origin, token: u.hash.slice(1) };
-      resolve(backend);
+      const candidate = { origin: u.origin, token: u.hash.slice(1) };
+      // A second headless process can return the URL of an older engine.
+      // Never send work to a server pointing at a different library.
+      requestApi(candidate, "session").then(session => {
+        if ((session.modelHome ?? null) !== modelHome)
+          throw Error("Close the other Voice Map engine before changing model folders.");
+        backend = candidate;
+        resolve(candidate);
+      }).catch(e => {
+        p.kill();
+        reject(e);
+      });
     });
     p.on("exit", (code) => {
       clearTimeout(timer);
-      if (child === p) child = null;
+      if (child === p) {
+        child = null;
+        backend = null;
+      }
       if (!settled)
         reject(Error(last.trim() || "The local engine exited (" + code + ")."));
-      else if (code !== 0) backend = null;
     });
-  }).finally(() => {
+  })).finally(() => {
     pending = null;
   });
   return pending;
 }
 async function api(name, body) {
-  const { origin, token } = await getBackend();
+  return requestApi(await getBackend(),name,body);
+}
+async function requestApi({ origin, token }, name, body) {
   const response = await fetch(origin + "/api/" + name, {
     method: body === undefined ? "GET" : "POST",
     headers: { "X-Voice-Map": token, "Content-Type": "application/json" },
@@ -168,8 +197,8 @@ async function openProduction(view) {
 }
 const handlers = new Map();
 let progressMessage = "";
-function register(name, fn) {
-  handlers.set(name, fn);
+function register(name, fn, desktopOnly = false) {
+  if (!desktopOnly) handlers.set(name, fn);
   ipcMain.handle("studio:" + name, (e, ...args) => {
     if (
       !mixer ||
@@ -227,6 +256,34 @@ const fields = [
 ];
 // The session owner is never accepted from an IPC payload.
 const hex = require("./hex.cjs").createHexHelper();
+const storage = require("./storage.cjs").createStorage({
+  userData: app.getPath("userData"),
+  async chooseFolder(kind) {
+    const result = await dialog.showOpenDialog(mixer, {
+      title: kind === "models" ? "Choose where to store Voice Map Models" : "Choose the export folder",
+      properties: ["openDirectory", "createDirectory"],
+      buttonLabel: "Use this folder",
+    });
+    return result.canceled ? null : result.filePaths[0];
+  },
+});
+// Filesystem access belongs to the built-in studio. Do not register these
+// capabilities in the optional browser bridge's map of native operations.
+for (const name of ["pickStorage", "resetStorage"]) {
+  register(name, async (kind) => {
+    if (kind !== "models") return storage[name](kind);
+    if (changingModels) throw Error("Another folder selection is in progress.");
+    changingModels = true;
+    try {
+      await prepareModelChange();
+      return await storage[name](kind);
+    } finally { changingModels = false; }
+  }, true);
+}
+for (const name of [
+  "storageInfo", "readModel", "writeModel",
+  "startExport", "appendExport", "finishExport", "cancelExport",
+]) register(name, storage[name], true);
 const studioOwner = Symbol("Electron transcription");
 register("hex-status", () => hex.status());
 register("hex-transcribe", (bytes, language) =>
@@ -512,11 +569,13 @@ function createMixer() {
     },
   });
   secureWindow(mixer, (url) => url.startsWith(studio));
+  mixer.webContents.on("render-process-gone", () => void storage.close());
   mixer.webContents.on("will-prevent-unload", (event) => {
     if (quitting || discardChanges()) event.preventDefault();
   });
   mixer.on("closed", () => {
     void hex.cancel(studioOwner);
+    if (storage.busy()) void storage.close();
     mixer = null;
   });
   mixer
@@ -525,7 +584,7 @@ function createMixer() {
       if (!smoke) return;
       try {
         const ok = await mixer.webContents.executeJavaScript(
-          "(async()=>{if(!window.studioReady||!document.querySelector('#timeline')||!window.voiceMapDesktop||typeof (await window.voiceMapDesktop.hexStatus()).available!=='boolean')return false;const {instance}=await WebAssembly.instantiateStreaming(fetch('./vendor/studio-dsp.wasm'));if(typeof instance.exports.spectrum!=='function')return false;return Array.isArray(await window.voiceMapDesktop.listVoices())})()",
+          "(async()=>{if(!window.studioReady||!document.querySelector('#timeline')||!window.voiceMapDesktop||typeof (await window.voiceMapDesktop.hexStatus()).available!=='boolean')return false;const {instance}=await WebAssembly.instantiateStreaming(fetch('./vendor/studio-dsp.wasm'));if(typeof instance.exports.spectrum!=='function')return false;const info=await window.voiceMapDesktop.storageInfo();return 'models' in info && 'exports' in info && Array.isArray(await window.voiceMapDesktop.listVoices())})()",
         );
         if (!ok) throw Error("Studio failed to initialize.");
         console.log("Electron mixer, local WASM and native IPC passed.");
@@ -571,7 +630,7 @@ if (!smoke && !app.requestSingleInstanceLock()) {
   });
   app.on("window-all-closed", () => app.quit());
   app.on("before-quit", (e) => {
-    if (quitting || (!child && !active && !hex.busy())) return;
+    if (quitting || (!child && !active && !hex.busy() && !storage.busy())) return;
     e.preventDefault();
     (async () => {
       if (
@@ -587,14 +646,14 @@ if (!smoke && !app.requestSingleInstanceLock()) {
       if (
         (job && ["running", "stopping"].includes(job.phase)) ||
         active ||
-        hex.busy()
+        hex.busy() || (mixer && storage.busy())
       ) {
         const { response } = await dialog.showMessageBox({
           type: "question",
           buttons: ["Keep working", "Stop and quit"],
           defaultId: 0,
           cancelId: 0,
-          message: "A local render is active. Stop it and quit Voice Map?",
+          message: "A local task is active. Stop it and quit Voice Map?",
         });
         if (response !== 1) {
           if (!mixer) createMixer();
@@ -612,6 +671,7 @@ if (!smoke && !app.requestSingleInstanceLock()) {
           await wait(150);
       }
       await hex.close();
+      await storage.close();
       if (child && backend) await api("quit", {}).catch(() => {});
       if (active) await release(active).catch(() => {});
       quitting = true;

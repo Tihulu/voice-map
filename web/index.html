@@ -62,6 +62,7 @@
         <div class="navTitle">Audio tools</div>
         <button data-tab="speakers" data-icon="users-round">Speakers</button>
         <button data-tab="transcript" data-icon="text-cursor">Transcript</button>
+        <button data-tab="studioVoice" data-icon="mic-vocal">Studio Voice</button>
         <button data-tab="repair" data-icon="wand-sparkles">
           Audio repair
         </button>
@@ -382,6 +383,12 @@
           <option value="wasm">WASM · CPU</option>
         </select>
         <p class="hint" id="gpuDetail"></p>
+        <h3>Storage</h3>
+        <p class="hint">Choose folders on this computer or a connected drive. Existing files are kept.</p>
+        <div id="storageFolders"></div>
+        <p id="storageMessage" class="hint" role="status"></p>
+        <p class="hint" id="cacheState"></p>
+        <button id="clearCache">Clear internal model cache</button>
         <h3>Local production engine</h3>
         <div id="pairing"></div>
         <a
@@ -391,9 +398,6 @@
           rel="noreferrer"
           >Download for macOS or Linux</a
         >
-        <h3>Model storage</h3>
-        <p class="hint" id="cacheState"></p>
-        <button id="clearCache">Clear downloaded models</button>
       </div>
     </dialog>
     <dialog id="guide">
@@ -434,6 +438,11 @@
           and click a word to seek. Save the project to keep the transcript.</p>
         <h3>Clean and tune</h3>
         <p>
+          Open Studio Voice for dialogue. Choose a mic tone, preview the original
+          and processed voice, then enhance the selection or make a new track.
+          Reduce the mix for a more natural sound.
+        </p>
+        <p>
           Choose Remove background music to keep speech, or use Stem splitter → Custom to pick multiple parts.
           Preview Audio repair, Voice map or Auto tune on the selection. Neural
           cleaning is for spoken dialogue. Use light spectral cleanup for
@@ -447,6 +456,12 @@
           an installed RVC weight. Audition a short excerpt before rendering.
         </p>
         <h3>Engines and privacy</h3>
+        <p>
+          Under Engine settings → Storage choose a folder for projects and exports
+          and a separate one for models. Select the parent of Voice Map Models to
+          reuse a library. Reconnect the drive before opening an external project.
+          Switching back to internal storage leaves the drive untouched.
+        </p>
         <p>
           Model files download on first use. Your recordings stay on your
           computer. Connect the local engine for RVC weights, training, music

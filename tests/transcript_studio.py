@@ -54,8 +54,8 @@ ok(d.querySelector('.scriptWord[aria-current]'),"highlight state");
 get("play").click();await sleep(80);
 const search=d.querySelector('.scriptSearch input');search.value=ww[2].textContent;search.dispatchEvent(new w.Event('input'));
 ok(d.querySelector('.scriptWord.found'),"Search");
-click("SRT");await sleep(50);ok((await (await fetch(saved.pop())).text()).includes("-->"),"SRT");
-get("saveProject").click();await sleep(40);
+click("SRT");await idle();ok((await (await fetch(saved.pop())).text()).includes("-->"),"SRT");
+get("saveProject").click();await idle();
 const project=await(await fetch(saved.pop())).blob();
 const {unpackProject}=await import("./project.js");
 ok((await unpackProject(project)).tracks[0].transcript.words.length===ww.length,"project persistence");
@@ -64,10 +64,21 @@ d.querySelector('#panel .check input').click();
 d.querySelectorAll('.scriptWord')[1].click();await sleep(60);
 ok(get("clock").textContent.startsWith("0:04.6"),"Hex caption position "+get("clock").textContent);
 get('undo').click();await sleep(40);ok(d.querySelectorAll(".scriptWord").length===ww.length,"Undo transcript");
+tool("studioVoice");click("Preview 6 s");await idle();
+ok(d.querySelectorAll(".audition button").length===3,"speech comparison");
+click("Enhance voice");await idle();
+ok(d.querySelectorAll(".lane").length===2 && d.querySelector(".lane").classList.contains("muted"),"speech original");
+tool("channel");click("Export channel WAV");await idle();
+const {inspectWave,readFrames}=await import("./media.js");
+const enhanced=await(await fetch(saved.pop())).blob(), a=await inspectWave(wav), b=await inspectWave(enhanced);
+ok(a.frames===b.frames && a.rate===b.rate && b.channels===a.channels,"speech duration or format");
+const [before]=await readFrames(wav,a,0,a.frames), [after]=await readFrames(enhanced,b,0,b.frames);
+ok(after.every(x=>Number.isFinite(x)&&Math.abs(x)<.997)&&after.some(x=>Math.abs(x)>.01)&&after.some((x,i)=>Math.abs(x-before[i])>.01),"speech output");
+get("undo").click();await idle();ok(d.querySelectorAll(".lane").length===1,"speech undo");
 tool("repair");click("Remove background music");await idle();
 ok(d.querySelectorAll(".lane").length===2,"one extra voice-only track");
 ok(!events.length,events.join(';'));
-await fetch('./qa-result',{method:'POST',body:'PASS · automatic count UI, multi-select, full word recognition, seek, highlight, search, SRT, project reopen, Hex import, undo, voice-only render'});
+await fetch('./qa-result',{method:'POST',body:'PASS · Studio Voice speech preview, enhanced WAV format, level and undo, automatic count UI, multi-select, full word recognition, seek, highlight, search, SRT, project reopen, Hex import, undo, voice-only render'});
 }catch(e){await fetch('./qa-result',{method:'POST',body:'FAIL '+e.message+' '+e.stack})}
 </script>"""
 class Handler(SimpleHTTPRequestHandler):

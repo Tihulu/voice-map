@@ -1,6 +1,15 @@
 const { contextBridge, ipcRenderer } = require("electron");
 const invoke = (name, ...args) => ipcRenderer.invoke("studio:" + name, ...args);
 contextBridge.exposeInMainWorld("voiceMapDesktop", {
+  storageInfo: () => invoke("storageInfo"),
+  pickStorage: (kind) => invoke("pickStorage", kind),
+  resetStorage: (kind) => invoke("resetStorage", kind),
+  readModel: (sha) => invoke("readModel", sha),
+  writeModel: (sha, bytes) => invoke("writeModel", sha, bytes),
+  startExport: (name, size) => invoke("startExport", name, size),
+  appendExport: (id, bytes) => invoke("appendExport", id, bytes),
+  finishExport: (id) => invoke("finishExport", id),
+  cancelExport: (id) => invoke("cancelExport", id),
   speakerCount: () => invoke("speaker-count"),
   speakerFiles: () => invoke("speaker-files"),
   releaseSpeakerFiles: () => invoke("release-speakers"),

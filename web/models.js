@@ -1,4 +1,5 @@
 import { speakerModels } from "./speakers.js";
+import { cacheName, modelFolder, verifyModel } from "./storage.js";
 const base = "https://huggingface.co/";
 const open =
   "moonbox-dev/OpenVoiceV2-ONNX/resolve/1be2e319a10a88ff2d268eb1ec2977740df729f2/int8/";
@@ -34,17 +35,32 @@ export const models = {
 // Only fixed, versioned model URLs are fetched. Source media stays in this worker.
 export async function weights(name, progress, asset = models[name]) {
   const [url, sha] = asset;
+  const folder = await modelFolder();
+  if (folder) {
+    progress?.("Reading " + name + " from the model folder");
+    const stored = await folder.readModel(sha);
+    if (stored) {
+      await verifyModel(stored,sha);
+      return new Uint8Array(stored.buffer,stored.byteOffset,stored.byteLength);
+    }
+  }
   let cache;
   try {
-    cache = await caches.open("voice-map-verified-models-v1");
+    cache = await caches.open(cacheName);
   } catch {}
   const key =
     location.protocol === "studio:"
       ? "https://voice-map.invalid/verified/" + sha
       : new URL("./weights/" + sha, location.href).href;
   const hit = await cache?.match(key);
-  if (hit) return new Uint8Array(await hit.arrayBuffer());
+  if (hit) {
+    const bytes=new Uint8Array(await hit.arrayBuffer());
+    await verifyModel(bytes,sha);
+    if (folder) await folder.writeModel(sha,bytes);
+    return bytes;
+  }
   const res = await fetch(url, {
+    cache: "no-store",
     credentials: "omit",
     referrerPolicy: "no-referrer",
   });
@@ -68,12 +84,12 @@ export async function weights(name, progress, asset = models[name]) {
   }
   const blob = new Blob(pieces),
     bytes = await blob.arrayBuffer();
-  const actual = Array.from(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-    (v) => v.toString(16).padStart(2, "0"),
-  ).join("");
-  if (actual !== sha)
-    throw Error(`Checksum failed for ${name}. Retry the download.`);
+  await verifyModel(bytes,sha);
+  if (folder) {
+    const data=new Uint8Array(bytes);
+    await folder.writeModel(sha,data);
+    return data;
+  }
   try {
     await cache?.put(key, new Response(blob));
   } catch {

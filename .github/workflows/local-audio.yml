@@ -26,6 +26,12 @@ jobs:
           python3 packaging/build-web.py
       - name: Validate the desktop and paired Hex Helper paths
         run: |
+          cargo +1.91.1 build --locked
+          python3 tests/model_home.py target/debug/voice-map
+          node tests/storage.cjs
+          node tests/browser-folders.mjs target/web
+          node tests/model_store.mjs target/web
+          node tests/studio_voice.mjs target/web
           node tests/hex.cjs
           node tests/bridge.cjs
           node tests/stems.mjs target/web
@@ -36,6 +42,8 @@ jobs:
           node tests/aiff.mjs target/web
           node tests/words.mjs target/web
           curl -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.7.6/samples/jfk.wav -o /tmp/spoken.wav
+          curl -fsSL --retry 3 https://huggingface.co/OpenVoiceOS-Model-Exports/gtcrn/resolve/2b680bfb7d1a43ba99adb15c3468697699d9af03/gtcrn_simple.onnx -o /tmp/gtcrn.onnx
+          node tests/repair_smoke.mjs target/web /tmp/gtcrn.onnx /tmp/spoken.wav
           python3 tests/transcript_studio.py target/web /tmp/spoken.wav
       - name: Measure four-voice separation with the public speech example
         run: |

@@ -133,6 +133,13 @@ if (modelPath || fixturePath) {
     0,
     Math.min(meta.frames, 8 * meta.rate),
   );
+  const { atRate } = await moduleAt("media.js");
+  for (const rate of [44100,48000]) {
+    const [speech] = await atRate(blob,meta,0,Math.floor(clean.length*rate/meta.rate),rate);
+    const [result] = await render(await track(rate,speech),repairPresets["Studio Voice"]);
+    assert(rms(result)>1e-4 && result.some((x,i)=>Math.abs(x-speech[i])>1e-3));
+    console.log("PASS · Studio Voice on real speech",rate,"Hz,",result.length,"frames");
+  }
   const strength = 0.67 * rms(clean);
   assert(strength > 1e-4);
   const noisy = clean.map((x) => x + strength * noise());

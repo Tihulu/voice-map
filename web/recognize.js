@@ -1,5 +1,6 @@
 import {atRate,pcmHeader} from "./media.js";
 import {normalize} from "./words.js";
+import {connectModelStore} from "./storage.js";
 
 const rate = 16000;
 function encode(pcm) {
@@ -33,6 +34,7 @@ export async function recognize(track,from,to,language,local,signal,status,parti
   const words=[];
   const total=Math.round(to*rate), begin=Math.round(from*rate);
   const worker=local?null:new Worker(new URL("./whisper-worker.js",import.meta.url),{type:"module"});
+  const disconnectStore=worker && connectModelStore(worker);
   let approximate=false;
   const cancel=()=>{if(local)local.cancelHex().catch(()=>{});else worker.terminate()};
   signal.addEventListener("abort",cancel,{once:true});
@@ -72,6 +74,7 @@ export async function recognize(track,from,to,language,local,signal,status,parti
     return {words,approximate};
   } finally {
     signal.removeEventListener("abort",cancel);
+    disconnectStore?.();
     worker?.terminate();
   }
 }

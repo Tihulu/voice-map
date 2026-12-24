@@ -7,7 +7,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from common import APPLIO, ASSETS, fetch, status
+from common import APPLIO, ASSETS, fetch, model_file, status
 
 BASE = "https://huggingface.co/IAHispano/Applio/resolve/fa013c74c160d5d9964da9b128b0485f3312a105/Resources/"
 RESOURCES = [
@@ -64,7 +64,7 @@ def ensure_rvc(training):
 
 def ensure_sherpa():
     folder = ASSETS / "sherpa"
-    seg = folder / "reverb.onnx"
+    seg = model_file(folder / "reverb.onnx")
     if not seg.exists():
         archive = fetch(
             SEG_URL,
@@ -78,7 +78,7 @@ def ensure_sherpa():
             out.write(
                 z.extractfile("sherpa-onnx-reverb-diarization-v1/model.onnx").read()
             )
-        os.replace(out.name, seg)
+        os.replace(out.name, model_file(seg))
     emb = fetch(
         EMB_URL,
         folder / "embed.onnx",
@@ -88,7 +88,10 @@ def ensure_sherpa():
 
 
 def sherpa_paths():
-    return ASSETS / "sherpa/reverb.onnx", ASSETS / "sherpa/embed.onnx"
+    return (
+        model_file(ASSETS / "sherpa/reverb.onnx"),
+        model_file(ASSETS / "sherpa/embed.onnx"),
+    )
 
 
 def provision(action):

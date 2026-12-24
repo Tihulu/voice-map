@@ -13,7 +13,7 @@ import numpy as np
 import soundfile as sf
 from common import publish_folder
 from common import digest, ffmpeg, key, paths, result, status, workspace
-from studio_assets import ACE, DENOISE, ROOT, SONG_PLANNER, UVR, VOICES
+from studio_assets import ACE, DENOISE, SONG_PLANNER, UVR, VOICES, narrator_folder
 
 THREADS = min(4, os.cpu_count() or 2)
 TRACKS = (
@@ -163,7 +163,7 @@ def narrate(tmp, args):
     ):
         raise ValueError("Enter a script of 1–80,000 characters.")
     voice = VOICES[args.get("language", "en")][0]
-    p = ROOT / ("vits-piper-" + voice)
+    p = narrator_folder(voice)
     speed = number(args.get("speed", 1), 0.6, 1.6, "Reading speed")
     pause = number(args.get("sentencePause", 0.14), 0, 3, "Sentence pause")
     cfg = sh.OfflineTtsConfig()

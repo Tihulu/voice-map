@@ -3,11 +3,11 @@
 import tempfile
 from pathlib import Path
 from zipfile import ZipFile
-from common import APPLIO, APPLIO_REV, ASSETS, fetch
+from common import APPLIO, APPLIO_REV, fetch
 
 if not (APPLIO / "core.py").is_file():
-    ASSETS.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=ASSETS) as tmp:
+    APPLIO.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=APPLIO.parent) as tmp:
         base = Path(tmp)
         arc = fetch(
             f"https://codeload.github.com/IAHispano/Applio/zip/{APPLIO_REV}",
