@@ -33,7 +33,7 @@ async function describe(samples, encode) {
 // Never create an output from a copy of its sibling or a residual noise floor.
 export async function cascade(x, limit, split, encode, retention) {
   if (limit === 1) return [await describe(x,encode)];
-  const pair = await split(x, retention);
+  const pair = await split(x, limit===2 ? retention : 0);
   if (evidence(pair) < 0.009) return [await describe(x,encode)];
   const roots = [];
   for (const source of pair) roots.push(await describe(source,encode));
@@ -162,7 +162,7 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
   const count=1+Math.ceil(Math.max(0,length-size)/hop);
   const position=i=>count===1 ? 0 : 16*Math.ceil(i*(length-size)/(16*(count-1)));
   let pending=null, elapsed=0;
-  const missing=!profiles.length || (requested<=4 && requested>profiles.length);
+  const missing=!profiles.length || (!plan.overlaps.length && requested>profiles.length);
   const ceiling=requested || Math.max(4,profiles.length);
   for (let w=0;w<count;w++) {
     const fraction=0.36+0.64*w/count;
@@ -180,7 +180,6 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
     }
     if ((mixed.length || missing) && dot(x,x)>1e-8) {
       const sources=await cascade(x,simultaneous,split,encode,retention);
-      const lanes=route(sources,profiles,pending,channels,ceiling);
       // Preserve clean solo turns. Feather the transition into the acoustic
       // separation, with a small margin around uncertain speech boundaries.
       const gate=new Float32Array(size);
@@ -192,6 +191,7 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
       }
       for(const lane of channels)
         for(let i=0;i<size;i++) lane[i]*=1-gate[i];
+      const lanes=route(sources,profiles,pending,channels,ceiling);
       for(let j=0;j<sources.length;j++) {
         const out=channels[lanes[j]], samples=sources[j].samples;
         for(let i=0;i<size;i++) out[i]+=gate[i]*samples[i];

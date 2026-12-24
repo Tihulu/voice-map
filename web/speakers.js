@@ -382,6 +382,7 @@ export function estimateCount(usable) {
   return Math.max(1,Math.min(8,clusters.length));
 }
 
+class SpeakerCountError extends Error {}
 function identifyTurns(turns, count) {
   const usable = turns.filter((t) => t.vector);
   if (usable.length < count)
@@ -404,7 +405,7 @@ function identifyTurns(turns, count) {
   const centers = best?.centers || clusterSeeds(usable, count, usable[0]);
   const fit = centers && refine(usable, centers);
   if (!fit)
-    throw Error(
+    throw new SpeakerCountError(
       "Unable to find that many distinct voices. Try a smaller speaker count.",
     );
   // An isolated noisy observation can straddle a window seam. Follow the
@@ -419,7 +420,7 @@ function identifyTurns(turns, count) {
   }
   const order = [...new Set(usable.map((t) => t.cluster))];
   if (order.length < count)
-    throw Error("Choose fewer speakers or use a longer conversation.");
+    throw new SpeakerCountError("Choose fewer speakers or use a longer conversation.");
   let next = 0;
   for (const t of turns) {
     while (next < usable.length && usable[next].end <= t.start) next++;
@@ -559,7 +560,16 @@ export async function speechPlan(track, requested, progress, weights, checkpoint
   if (!group && !usable.length)
     throw Error("No clear speech turns found. Try group separation for overlapping voices.");
   const number=group && count > usable.length ? estimated : count || estimated;
-  const profiles=number ? identifyTurns(turns,number) : [];
+  let profiles=[];
+  if (number) {
+    for(let n=number; n>=1; n--) {
+      try { profiles=identifyTurns(turns,n); break; }
+      catch(e) {
+        if(!(e instanceof SpeakerCountError) || (!group && count) || n===1) throw e;
+        n=Math.min(n,estimated+1);
+      }
+    }
+  }
   return {turns:paddedTurns(turns,length), overlaps, profiles, length, requested:count};
 }
 
