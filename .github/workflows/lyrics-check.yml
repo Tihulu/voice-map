@@ -68,6 +68,11 @@ jobs:
           assert b"Inspire mode, no audio code generation" in run.stdout
           assert not any(p.is_file() and p.suffix != ".json" for p in pathlib.Path.cwd().iterdir())
           assert not json.loads(pathlib.Path("draft0.json").read_text("utf-8")).get("audio_codes")
+          out = json.loads(pathlib.Path("draft0.json").read_text("utf-8"))
+          body = out.get("lyrics") or ""
+          with (here/"stats").open("a") as log:
+              print("Characters",len(body),"Turkish letters",sum(c in "çÇğĞıİöÖşŞüÜ" for c in body),
+                    "model locale",out.get("vocal_language"),"inspire",out.get("lm_mode")=="inspire",file=log)
           (here/"text-only").touch()
           PY
           chmod 755 "$dir/ace-lm"
@@ -79,6 +84,10 @@ jobs:
             input=json.dumps(prompt,ensure_ascii=False).encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
           assert (folder/"request-ok").is_file(), "The text worker did not receive the expected Turkish request"
           assert (folder/"text-only").is_file(), "The planner did not confirm text-only mode"
+          print((folder/"stats").read_text())
+          if run.returncode:
+              for line in run.stdout.decode("utf8","replace").splitlines():
+                  if line.startswith(("VM Operation failed", "VM The draft", "VM Retrying")): print(line[:200])
           assert run.returncode == 0, "The local drafting route did not finish"
           [result] = [json.loads(line[10:]) for line in run.stdout.splitlines() if line.startswith(b"VM_RESULT ")]
           assert set(result) == {"lyrics","language","plannerModel"}

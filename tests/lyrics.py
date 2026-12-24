@@ -32,7 +32,7 @@ class Lyrics(unittest.TestCase):
             self.assertEqual(data["lm_temperature"], 1.2)
             self.assertEqual(data["vocal_language"], "tr")
             self.assertIn("İzmir", data["caption"])
-            self.assertIn("Türkçe", data["caption"])
+            self.assertIn("Turkish", data["caption"])
 
     def test_invalid_requests(self):
         for override in [

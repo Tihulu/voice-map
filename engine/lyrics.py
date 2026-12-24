@@ -48,8 +48,7 @@ def request_for(args):
     return dict(
         lm_mode="inspire", lm_model=planner + ".gguf",
         lm_temperature=temperature, lm_seed=secrets.randbelow(2**31),
-        caption=(f"{topic.strip()} konulu, tamamı Türkçe, kıtaları ve nakaratı olan özgün bir şarkı."
-                 if code == "tr" else f"Write original lyrics in {name} about: {topic.strip()}"),
+        caption=f"Write original lyrics in {name} about: {topic.strip()}",
         vocal_language=code,
     )
 
@@ -138,7 +137,7 @@ def draft(args):
             status("The draft may be in another language. Retrying once in Turkish.")
             out.unlink()
             request.update(
-                caption=f"Türkçe şarkı sözü yaz. Konu: {args['topic'].strip()}. Her dize Türkçe olsun.",
+                caption=f"Turkish pop song, sung entirely in Turkish (Türkçe). Türkçe şarkı sözleri: {args['topic'].strip()}",
                 lm_seed=secrets.randbelow(2**31), lm_temperature=min(request["lm_temperature"], 0.7),
             )
     result(lyrics=lyrics, language=request["vocal_language"], plannerModel=planner)
