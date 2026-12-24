@@ -12,6 +12,14 @@ Run this line on Debian, Ubuntu, Pop!_OS or Apple Silicon macOS.
 curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.6.0/install.sh | sh
 ```
 
+**Update on Apple Silicon and remove older copies.** Save your work and quit Voice Map with Command-Q. Run this command in Terminal.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/main/install.sh | sh -s -- --remove-old
+```
+
+The installer verifies the download and app signature, updates `~/Applications/Voice Map.app` and opens it. It then moves older Voice Map copies from `/Applications` and `~/Applications` to the Trash. It checks the bundle ID and version, skips links, preserves newer builds and leaves your projects, models and preferences in place. If macOS prevents moving a shared copy, the installer prints its path.
+
 [Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.6.0) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.6.0/voice-map_0.6.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.6.0/Voice-Map-0.6.0-arm64.dmg)
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.

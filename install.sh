@@ -2,18 +2,138 @@
 set -eu
 version=0.6.0
 base="https://github.com/Tihulu/voice-map/releases/download/v$version"
+fail() { echo "$*" >&2; exit 1; }
+remove_old=0
+case "$#:${1:-}" in
+  0:) ;;
+  1:--remove-old) remove_old=1 ;;
+  *) fail "Usage: sh install.sh [--remove-old]" ;;
+esac
 case "$(uname -s):$(uname -m)" in
   Linux:x86_64) kind=linux; asset="voice-map_${version}_amd64.deb";;
-  Darwin:arm64) kind=mac; asset="Voice-Map-${version}-arm64.dmg";;
+  Darwin:arm64|Darwin:x86_64)
+    # A Terminal running under Rosetta reports x86_64 on an Apple Silicon Mac.
+    [ "$(uname -m)" = arm64 ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || fail "Voice Map requires Apple Silicon."
+    kind=mac; asset="Voice-Map-${version}-arm64.dmg";;
   *) echo "Voice Map supports Debian/Ubuntu amd64 and Apple Silicon macOS." >&2; exit 1;;
 esac
-stage="$(mktemp -d)"
+
+# The macOS installer accepts exactly one optional flag. Do not silently
+# downgrade a newer installation or remove data in Application Support.
+mac_value() {
+  /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null
+}
+is_voice_map() {
+  [ -d "$1" ] && [ ! -L "$1" ] &&
+  [ ! -L "$1/Contents" ] && [ ! -L "$1/Contents/Info.plist" ] &&
+  [ "$(mac_value "$1" CFBundleIdentifier)" = io.github.tihulu.voicemap ]
+}
+# Return 0 for an earlier release, 1 for the same version, 2 for a newer
+# or unrecognized build. Compare components numerically, including 0.10.x.
+compare_release() {
+  awk -v old="$1" -v new="$version" 'BEGIN {
+    if (old !~ /^[0-9]+[.][0-9]+[.][0-9]+$/) exit 2
+    split(old, a, /[.]/); split(new, b, /[.]/)
+    for (i = 1; i <= 3; i++) {
+      if (a[i]+0 < b[i]+0) exit 0
+      if (a[i]+0 > b[i]+0) exit 2
+    }
+    exit 1
+  }'
+}
+validate_destination() {
+  if [ -e "$app" ] || [ -L "$app" ]; then
+    is_voice_map "$app" || fail "An unrelated application or link is at $app. Nothing was replaced."
+    previous=$(mac_value "$app" CFBundleShortVersionString || true)
+    compare_release "$previous" || [ "$?" = 1 ] || fail "Existing version is newer or unknown. Keeping $app."
+  fi
+  if pgrep -f '/Voice Map( [^/]*)?[.]app/Contents/MacOS/(Electron|voice-map)( |$)' >/dev/null 2>&1; then
+    fail "Save your work, quit Voice Map with Command-Q and run the installer again."
+  fi
+}
+verify_bundle() {
+  is_voice_map "$1" &&
+  [ "$(mac_value "$1" CFBundleShortVersionString)" = "$version" ] &&
+  [ -x "$1/Contents/MacOS/voice-map" ] &&
+  [ -x "$1/Contents/MacOS/Electron" ] &&
+  codesign --verify --deep --strict "$1"
+}
+remove_old_copies() {
+  failed=0
+  for folder in "$target" /Applications; do
+    for copy in "$folder/Voice Map.app" "$folder"/"Voice Map "*.app; do
+      [ -d "$copy" ] || continue
+      [ "$copy" -ef "$app" ] && continue
+      is_voice_map "$copy" || continue
+      old=$(mac_value "$copy" CFBundleShortVersionString || true)
+      compare_release "$old" || continue
+      # Keep removed bundles recoverable. Only move to a fresh destination.
+      trash="$HOME/.Trash"
+      if [ ! -L "$trash" ] && mkdir -p "$trash" &&
+         bin=$(mktemp -d "$trash/Voice Map $old.XXXXXX") &&
+         mv "$copy" "$bin/Voice Map.app"; then
+        echo "Moved Voice Map $old to the Trash from $copy"
+      else
+        echo "Could not move $copy to the Trash. Remove it in Finder." >&2
+        failed=1
+      fi
+    done
+  done
+  return "$failed"
+}
+install_mac() {
+  mkdir "$mount"
+  hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$stage/$asset"
+  mounted=1
+  verify_bundle "$mount/Voice Map.app" || fail "The disk image does not contain the expected signed app."
+  mkdir -p "$target"
+  staged=$(mktemp -d "$target/.voice-map-setup.XXXXXX")
+  ditto "$mount/Voice Map.app" "$staged/Voice Map.app"
+  verify_bundle "$staged/Voice Map.app" || fail "The staged app failed verification."
+  validate_destination
+  if [ -d "$app" ]; then mv "$app" "$staged/previous.app"; fi
+  switching=1
+  mv "$staged/Voice Map.app" "$app"
+  verify_bundle "$app" || fail "The installed app failed verification."
+  open "$app" || fail "macOS could not open Voice Map."
+  committed=1
+  echo "Installed Voice Map $version at $app"
+  if [ "$remove_old" = 1 ]; then remove_old_copies; fi
+}
+
+if [ "$kind" = mac ]; then
+  target="${HOME:?}/Applications"
+  app="$target/Voice Map.app"
+  validate_destination
+elif [ "$remove_old" = 1 ]; then
+  fail "--remove-old is for macOS. Debian upgrades the existing package automatically."
+fi
+stage=$(mktemp -d)
 mount="$stage/mount"
+mounted=0
+staged=
+committed=0
+switching=0
 cleanup() {
-  if [ "$kind" = mac ] && [ -d "$mount/Voice Map.app" ]; then hdiutil detach "$mount" -quiet || true; fi
+  if [ -n "$staged" ]; then
+    if [ "$switching" = 1 ] && [ "$committed" = 0 ] && [ ! -d "$staged/Voice Map.app" ]; then
+      if [ -d "$app" ]; then
+        mv "$app" "$staged/Voice Map.app" || { echo "Check $staged for the previous installation." >&2; return 1; }
+      fi
+    fi
+    if [ "$committed" = 0 ] && [ -d "$staged/previous.app" ]; then
+      mv "$staged/previous.app" "$app" || { echo "Restore the previous app from $staged/previous.app" >&2; return 1; }
+      echo "Restored the previous installation." >&2
+    fi
+    rm -rf "$staged"
+  fi
+  if [ "$mounted" = 1 ] || [ -d "$mount/Voice Map.app" ]; then
+    hdiutil detach "$mount" -quiet || { echo "Could not eject $mount." >&2; return 1; }
+  fi
   rm -rf "$stage"
 }
 trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 curl -fsSL --retry 2 -o "$stage/$asset" "$base/$asset"
 curl -fsSL --retry 2 -o "$stage/SHA256SUMS" "$base/SHA256SUMS"
 expected="$(awk -v file="$asset" '$2==file {print $1}' "$stage/SHA256SUMS")"
@@ -28,22 +148,5 @@ if [ "$kind" = linux ]; then
   as_root apt-get install -y "$stage/$asset"
   echo "Voice Map is installed. Open it from Applications or run voice-map."
 else
-  mkdir "$mount"
-  hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$stage/$asset"
-  codesign --verify --deep --strict "$mount/Voice Map.app"
-  target="$HOME/Applications"; mkdir -p "$target"
-  if [ -e "$target/Voice Map.app" ]; then
-    id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$target/Voice Map.app/Contents/Info.plist" 2>/dev/null || true)"
-    [ "$id" = "io.github.tihulu.voicemap" ] || { echo "The target directory contains a different application." >&2; exit 1; }
-  fi
-  staged="$(mktemp -d "$target/.voice-map-setup.XXXXXX")"
-  ditto "$mount/Voice Map.app" "$staged/Voice Map.app"
-  if [ -d "$target/Voice Map.app" ]; then mv "$target/Voice Map.app" "$staged/previous.app"; fi
-  if ! mv "$staged/Voice Map.app" "$target/Voice Map.app"; then
-    if [ -d "$staged/previous.app" ]; then mv "$staged/previous.app" "$target/Voice Map.app"; fi
-    exit 1
-  fi
-  rm -rf "$staged"
-  echo "Installed at $target/Voice Map.app"
-  open "$target/Voice Map.app"
+  install_mac
 fi

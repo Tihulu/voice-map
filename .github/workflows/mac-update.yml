@@ -1,0 +1,19 @@
+name: Test macOS clean upgrade
+on:
+  push:
+    branches: [main]
+    paths: ['install.sh', 'tests/mac_upgrade.sh', '.github/workflows/mac-update.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[release]')
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install over two old copies and verify the downloaded app
+        env:
+          VM_RUNNER: ${{ runner.environment }}
+        run: bash tests/mac_upgrade.sh
