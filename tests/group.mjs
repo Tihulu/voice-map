@@ -6,8 +6,9 @@ import { pathToFileURL } from "node:url";
 const web = process.argv[2] || "web";
 const studio = file => import(pathToFileURL(join(web,file)));
 const {estimateCount,speakerName} = await studio("speakers.js");
-const {cascade,matchVoices} = await studio("group.js");
+const {cascade,matchVoices,separateOverlap} = await studio("group.js");
 const {crossfade} = await studio("duet.js");
+const {WaveWriter,inspectWave,readFrames} = await studio("media.js");
 
 const identity = i => Float32Array.from({length:10},(_,k)=>+(k===i));
 for (const count of [1,2,3,4,5,6,7,8]) {
@@ -57,4 +58,56 @@ for (let i=0;i<4;i++) {
   assert.equal(next[i][599],2*(i+1));
   assert(next[i].every((v,k,x)=>k===0||v>=x[k-1]));
 }
-console.log("Passed speaker count, routing, cascade gates and four-lane fades.");
+
+// Keep all sources active across window boundaries. Reverse the mock model's
+// ordering every other window and compare the entire exported lanes to their
+// inputs, including the fades. A fourth slot must not turn into a silent track.
+for (const [count,present,uneven] of [[3,3],[4,4],[4,3],[4,4,true]]) {
+  const frames=6*16000;
+  const refs=Array.from({length:present},()=>Float32Array.from(
+    {length:frames},()=>Math.round(random()*8192)/16384));
+  const mix=refs.reduce(plus), writer=new WaveWriter(16000,1);
+  writer.write([mix]);
+  const blob=writer.finish(), track={blob,meta:await inspectWave(blob)};
+  const branches=new WeakMap();
+  let windows=0;
+  const separate=async x=>{
+    if (refs.some(r=>r.buffer===x.buffer)) return [x,new Float32Array(x.length)];
+    let pair=branches.get(x);
+    if (!pair) {
+      windows++;
+      const start=mix.findIndex((v,i)=>v===x[0] && mix[i+1]===x[1] && mix[i+2]===x[2]);
+      assert(start>=0,"Unexpected window on the shared recording");
+      const [a,b,c,d=new Float32Array(x.length)]=refs.map(r=>r.subarray(start,start+x.length));
+      if (uneven) {
+        const bc=plus(b,c), bcd=plus(bc,d);
+        pair=[a,bcd];
+        branches.set(bcd,[bc,d]);
+        branches.set(bc,[b,c]);
+      } else {
+        pair=[plus(a,b),plus(c,d)];
+        branches.set(pair[0],[a,b]);
+        branches.set(pair[1],[c,d]);
+      }
+    }
+    return windows%2 ? pair : [pair[1],pair[0]];
+  };
+  const voice=async x=>identity(refs.findIndex(r=>r.buffer===x.buffer));
+  const separator=async (settings,progress,weights,work)=>work(separate,voice,false);
+  const outputs=await separateOverlap(track,{count},()=>{},null,null,separator);
+  assert(windows>1);
+  assert.equal(outputs.length,present);
+  const seen=new Set();
+  for (const {blob} of outputs) {
+    const meta=await inspectWave(blob);
+    assert.deepEqual([meta.frames,meta.rate,meta.channels,meta.bits],[frames,16000,1,24]);
+    const [samples]=await readFrames(blob,meta,0,frames);
+    const id=refs.findIndex(r=>r.every((v,i)=>Math.abs(v-samples[i])<1e-6));
+    assert(id>=0 && !seen.has(id),"Missing, duplicated or switched voice");
+    seen.add(id);
+  }
+}
+for (const count of [0,1,2.5,5,NaN]) {
+  await assert.rejects(separateOverlap({meta:{frames:48000,rate:16000}},{count},()=>{}),/2|two|speaker|voice/i);
+}
+console.log("Passed speaker count, routing, cascade gates and continuous overlap exports.");
