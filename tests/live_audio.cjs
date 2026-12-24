@@ -20,7 +20,7 @@ async function run(){
   const pageErrors=[];
   page.on("pageerror",e=>{pageErrors.push(e.message);console.log("Page error",e.message);});
   page.setDefaultTimeout(75000);
-  await page.goto(site+"?v=0.7.9");
+  await page.goto(site+"?v=0.7.10");
   await page.waitForFunction(()=>window.studioReady);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
   const click=name=>page.getByRole("button",{name,exact:true}).click();
@@ -234,8 +234,15 @@ async function run(){
   await page.getByLabel("Narration script").fill("İzmir'de bugün saat 15:30. Hoş geldiniz.");
   await page.locator("#panel select").first().selectOption("tr-cem");
   await page.locator("#narratorReadings").fill("DAW = dav");
+  await page.locator('#panel [data-delivery="steady"]').click();
   for (const offline of [false,true]) {
     if (offline) await context.setOffline(true);
+    await page.getByLabel("Narration script").evaluate(el=>el.setSelectionRange(0,8));
+    await click("Preview narrator");
+    await page.waitForFunction(()=>document.querySelector(".narratorAudition audio") || document.querySelector("#activity.error"), null,{timeout:120000});
+    assert.equal(await page.locator(".lane").count(),laneCount);
+    assert.ok((await page.locator(".narratorAudition").innerText()).includes("izmirde"), await page.locator("#activityText").innerText());
+    console.log("PASS · Selected narration without creating a track",offline ? "offline" : "with model download");
     await click("Create narration");
     await page.waitForFunction(n=>document.querySelectorAll(".lane").length>n || document.querySelector("#activity.error"),laneCount,{timeout:120000});
     await page.waitForFunction(()=>!window.studioBusy());
