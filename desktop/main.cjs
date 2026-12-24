@@ -11,7 +11,6 @@ const {
 } = require("electron");
 const { spawn } = require("node:child_process"),
   fs = require("node:fs/promises"),
-  os = require("node:os"),
   path = require("node:path");
 const { pathToFileURL } = require("node:url"),
   { createInterface } = require("node:readline"),
@@ -281,8 +280,8 @@ async function release(s) {
   if (!s) return;
   await s.out?.close().catch(() => {});
   await s.input?.close().catch(() => {});
-  await fs.rm(s.dir, { force: true, recursive: true });
-  if (active === s) active = null;
+  try { await s.space?.remove(); }
+  finally { if (active === s) active = null; }
 }
 const fields = [
   "character",
@@ -307,19 +306,33 @@ const hex = require("./hex.cjs").createHexHelper();
 const storage = require("./storage.cjs").createStorage({
   userData: app.getPath("userData"),
   async chooseFolder(kind) {
-    const result = await dialog.showOpenDialog(mixer, {
-      title: kind === "models" ? "Choose where to store Voice Map Models" : "Choose the export folder",
+    const result = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow() || mixer, {
+      title: kind === "models" ? "Choose where to store Voice Map Models" : "Choose a drive or folder for Production and mixer exports",
       properties: ["openDirectory", "createDirectory"],
       buttonLabel: "Use this folder",
     });
     return result.canceled ? null : result.filePaths[0];
   },
 });
+// No paths from the renderer. Only the authenticated top-level Production
+// window can ask for the configured location or invoke the native picker.
+ipcMain.handle("production:project", async (event, pick) => {
+  if (!production || production.isDestroyed() || !backend ||
+      event.sender !== production.webContents || event.senderFrame !== production.webContents.mainFrame ||
+      !event.senderFrame.url.startsWith(backend.origin + "/") || typeof pick !== "boolean")
+    throw Error("Unknown Production window.");
+  if (pick) await storage.pickStorage("exports");
+  return storage.projectInfo();
+});
 // Filesystem access belongs to the built-in studio. Do not register these
 // capabilities in the optional browser bridge's map of native operations.
 for (const name of ["pickStorage", "resetStorage"]) {
   register(name, async (kind) => {
-    if (kind !== "models") return storage[name](kind);
+    if (kind !== "models") {
+      const state = await storage[name](kind);
+      if (production && !production.isDestroyed()) production.webContents.send("production:project-change");
+      return state;
+    }
     if (changingModels) throw Error("Another folder selection is in progress.");
     changingModels = true;
     try {
@@ -443,7 +456,8 @@ register("begin", async (opts) => {
   active = s;
   progressMessage = "";
   try {
-    s.dir = await fs.mkdtemp(path.join(os.tmpdir(), "voice-map-render-"));
+    s.space = await storage.renderSpace();
+    s.dir = s.space.dir;
     s.source = path.join(s.dir, "input.wav");
     s.input = await fs.open(s.source, "wx", 0o600);
     return s.id;
@@ -464,6 +478,7 @@ register("append", async (id, data) => {
     s.size + data.length > 0x100000008
   )
     throw Error("Invalid WAV block.");
+  await s.space.validate();
   await s.input.writeFile(data);
   s.size += data.length;
 });
@@ -481,9 +496,10 @@ register("render", async (id) => {
   while (s.job == null) {
     current(id);
     try {
+      await s.space.validate();
       const resp = await api("job", {
         action: "recipe", goal: "voice", owner:"mixer",
-        target:s.model, source:s.source, project:s.dir, ...s.settings,
+        target:s.model, source:s.source, project:s.dir, projectId:s.space.id, ...s.settings,
       });
       s.job = resp.id;
     } catch (e) {
@@ -500,6 +516,7 @@ register("render", async (id) => {
     if (job.id !== s.job) throw Error("The local render was replaced.");
     if (job.phase === "done") {
       current(id);
+      await s.space.validate();
       const file = await fs.realpath(job.result.files[0]),
         dir = await fs.realpath(s.dir);
       if (!file.startsWith(dir + path.sep))

@@ -177,6 +177,12 @@ body > header {
 .headActions .quiet {
   border-color: transparent;
 }
+#chooseProject span {
+  max-width: min(36vw, 360px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .statusdot::before {
   content: "";
   width: 7px;

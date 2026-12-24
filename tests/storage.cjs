@@ -24,6 +24,11 @@ async function test() {
     await fs.mkdir(exports);
     await fs.mkdir(models);
     assert.deepEqual(await s.storageInfo(), { models: null, exports: null });
+    assert.equal(await s.projectInfo(), null);
+    const local = await s.renderSpace();
+    await local.validate();
+    await local.remove();
+    await assert.rejects(fs.stat(local.dir), /ENOENT/);
     assert.equal(await s.modelRoot(), null);
     await assert.rejects(s.startExport("file.wav", 9), /Choose/);
     await assert.rejects(s.pickStorage("other"), /Unknown/);
@@ -37,6 +42,26 @@ async function test() {
       exports: { name: "Export disk", available: true },
     };
     assert.deepEqual(await s.storageInfo(), available);
+    const projectId = await fs.readFile(join(exports, ".voice-map-folder-id"), "utf8");
+    const project = { project: exports, projectId, available: true };
+    assert.deepEqual(await s.projectInfo(), project);
+    const render = await s.renderSpace();
+    assert.equal(require("node:path").dirname(render.dir), exports);
+    assert.notEqual(render.id, projectId);
+    assert.equal(await fs.readFile(join(render.dir, ".voice-map-folder-id"), "utf8"), render.id);
+    await fs.writeFile(join(render.dir, "input.bin"), data);
+    await render.validate();
+    // A replacement at the same path must not be recursively deleted.
+    await fs.rename(render.dir, render.dir + "-old");
+    await fs.mkdir(render.dir);
+    await fs.writeFile(join(render.dir, "keep"), "untouched");
+    await assert.rejects(render.remove(), /changed/);
+    assert.equal(await fs.readFile(join(render.dir, "keep"), "utf8"), "untouched");
+    await fs.rm(render.dir, {recursive:true});
+    await fs.rename(render.dir + "-old", render.dir);
+    await render.remove();
+    await assert.rejects(fs.stat(render.dir), /ENOENT/);
+    assert.deepEqual(await s.projectInfo(), project);
     assert.equal(await s.modelRoot(), library);
     chosen.exports = null;
     assert.deepEqual(await s.pickStorage("exports"), available);
@@ -112,25 +137,35 @@ async function test() {
     await fs.rename(models + "-offline", models);
     assert.deepEqual(await s.readModel(sha), data);
     const interrupted = await s.startExport("interrupted.wav", data.length);
+    const draft = await s.renderSpace();
     await fs.rename(exports, exports + "-offline");
+    await assert.rejects(s.renderSpace(), /unavailable/);
+    await assert.rejects(fs.stat(exports), /ENOENT/);
     await fs.mkdir(exports);
+    assert.deepEqual(await make().projectInfo(), {...project, available:false});
+    await assert.rejects(s.renderSpace(), /unavailable/);
+    await assert.rejects(draft.validate(), /unavailable/);
+    await assert.rejects(draft.remove(), /unavailable/);
     await assert.rejects(s.appendExport(interrupted, data), /unavailable/);
     await assert.rejects(s.finishExport(interrupted), /Unknown/);
     await assert.rejects(s.startExport("session.vmap", 12), /unavailable/);
     assert.deepEqual(await fs.readdir(exports), []);
     await fs.rmdir(exports);
     await fs.rename(exports + "-offline", exports);
+    assert.deepEqual(await make().projectInfo(), project);
+    await draft.remove();
     const partials = (await fs.readdir(exports)).filter(name => name.endsWith(".part"));
     assert.equal(partials.length, 1); // The ejected disk could not be cleaned during cancellation.
     await fs.unlink(join(exports, partials[0]));
     await s.resetStorage("models");
     assert.deepEqual(await make().storageInfo(), { models: null, exports: available.exports });
     await s.resetStorage("exports");
+    assert.equal(await make().projectInfo(), null);
     assert.equal((await make().storageInfo()).exports, null);
     assert.deepEqual(await fs.readFile(bin), Buffer.from(data));
     assert.equal(await fs.readFile(existing, "utf8"), "original");
     await clean();
-    console.log("PASS · persistent private folders, checksums, disconnect, exFAT fallback, exclusive exports, transfer cleanup");
+    console.log("PASS · persistent Production target, protected render workspace, disconnect, checksums, exFAT, exclusive exports and cleanup");
   } finally {
     await s.close();
     await fs.rm(tmp, { recursive: true, force: true });

@@ -1,6 +1,6 @@
 // One worker per long operation. Blobs are immutable handles, and only the
 // final waveform array is transferred back. Termination cancels pending I/O.
-import { clipPart, mixdown, peakEnvelope } from "./media.js";
+import { clipPart, mixdown, peakEnvelope, renderChannel } from "./media.js";
 import { patch } from "./edits.js";
 
 self.onmessage = async ({ data }) => {
@@ -18,6 +18,8 @@ self.onmessage = async ({ data }) => {
       );
     } else if (data.op === "mix") {
       output = await mixdown(data.tracks, data.from, data.to, progress);
+    } else if (data.op === "channel") {
+      output = await renderChannel(data.tracks, progress);
     } else if (data.op === "clip") {
       output = await clipPart(data.track, data.first, data.last, new AbortController().signal);
     } else if (data.op === "patch") {

@@ -203,6 +203,7 @@ async function storagePanel() {
     card.append(controls);
     if (models) card.append(text("Choose the parent folder of Voice Map Models. New studio models download there on demand."+
       (builtIn?" The production voice library also follows this setting. Close Production before switching.":"")));
+    if (!models && builtIn) card.append(text("Production writes new takes, separate tracks and mixes directly to this folder. Model storage is independent."));
     box.append(card);
   }
 }
@@ -223,6 +224,9 @@ async function cacheInfo() {
 export function initEngine(onConnection, busy) {
   locked = busy;
   connectedCallback = onConnection;
+  if (builtIn) window.addEventListener("focus", () => {
+    if ($("settingsDialog").open && !savingFolders) storagePanel();
+  });
   $("device").value = device;
   $("engine").onclick = $("deviceState").onclick = engineSettings;
   $("help").onclick = $("foothelp").onclick = () => $("guide").showModal();

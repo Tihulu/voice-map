@@ -402,6 +402,33 @@ export async function mixRange(tracks, first, count, rate = MIX_RATE, signal) {
   }
   return planes;
 }
+// A channel returning to the editor is still upstream of its fader.
+// Overlapping regions can exceed unity. Keep that headroom in float PCM,
+// otherwise normalizing each channel independently changes the balance.
+export async function renderChannel(tracks, onProgress, signal) {
+  signal?.throwIfAborted();
+  const first = Math.min(...tracks.map(t => Math.round(t.start * MIX_RATE)));
+  const last = Math.max(...tracks.map(t =>
+    Math.round(t.start * MIX_RATE) + Math.round(duration(t) * MIX_RATE)));
+  const frames = last - first;
+  if (frames <= 0) throw Error("Choose a channel with audio.");
+  const pieces = [pcmHeader(MIX_RATE, 2, frames, 32, 3)];
+  const job = backgroundMedia(frames * tracks.length, { op: "channel", tracks }, signal, onProgress);
+  if (job) return job;
+  for (let pos = first; pos < last; pos += 65536) {
+    const count = Math.min(65536, last - pos);
+    const [left, right] = await mixRange(tracks, pos, count, MIX_RATE, signal);
+    signal?.throwIfAborted();
+    const bytes = new DataView(new ArrayBuffer(count * 8));
+    for (let i = 0; i < count; i++) {
+      bytes.setFloat32(i * 8, left[i], true);
+      bytes.setFloat32(i * 8 + 4, right[i], true);
+    }
+    pieces.push(new Blob([bytes]));
+    onProgress?.((pos + count - first) / frames);
+  }
+  return new Blob(pieces, {type:"audio/wav"});
+}
 export async function mixdown(tracks, from, to, onProgress, signal) {
   const first = Math.round(from * MIX_RATE),
     length = Math.round(to * MIX_RATE) - first;

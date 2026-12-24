@@ -68,6 +68,8 @@ def run(args):
     recipe = {}
 
     def job(action, **params):
+        from common import check_project
+        check_project(Path(project))
         env = dict(os.environ)
         if action == "narrate":
             env["VM_NARRATOR"] = params.get("language", "en")
@@ -251,10 +253,13 @@ def run(args):
                 labels[changed] = "Mapped narration"
     elif goal == "vocals":
         vocal, backing = audio("isolate", source=source)
+        labels.update({vocal: "Original vocal", backing: "Instrumental"})
+        edit_voice, edit_gain = vocal, 0
         if args.get("mode") in ("learn", "replace"):
             vocal = audio("polish", source=vocal, strength=args.get("strength", 0.55))[
                 0
             ]
+            labels[vocal] = "Cleaned vocal"
             if args["mode"] == "learn":
                 data = job(
                     "train",
@@ -268,7 +273,14 @@ def run(args):
                     files.append(data["index"])
             else:
                 voice = convert_voice(vocal, args["target"], args)
-                audio("remix", source=backing, layer=voice, gain=args.get("gain", 0))
+                edit_voice, edit_gain = voice, args.get("gain", 0)
+                mix = audio("remix", source=backing, layer=voice, gain=edit_gain)[0]
+                labels.update({voice: "Mapped vocal", mix: "Rebuilt mix"})
+        if args.get("mode") != "learn":
+            # The mix, raw and cleaned reference files remain available for
+            # comparison. Never play them on top of the editable pair.
+            recipe = dict(mode=args.get("mode", "stems"), vocal=edit_voice,
+                          backing=backing, gain=edit_gain)
     elif goal == "music":
         mode = args.get("mode", "compose")
         if mode != "compose" and not source:

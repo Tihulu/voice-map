@@ -17,6 +17,7 @@ const simple = (t) => ({
   rvc: t.rvc || {},
   pair: t.pair,
   batch: t.batch,
+  vocalMix: t.vocalMix,
   repair: t.repair,
   studioVoice: t.studioVoice,
   tune: t.tune,
@@ -143,6 +144,9 @@ export async function unpackProject(file, { arrange = false, signal } = {}) {
       solo: !!t.solo,
       color: Number.isInteger(t.color) ? Math.abs(t.color) % 8 : 0,
       rvc: t.rvc && typeof t.rvc === "object" ? t.rvc : {},
+      vocalMix: typeof t.vocalMix?.id === "string" && /^[a-f0-9-]{36}$/.test(t.vocalMix.id) &&
+        ["lead","backing","vocal"].includes(t.vocalMix.role)
+        ? {id:t.vocalMix.id, role:t.vocalMix.role} : undefined,
       batch: typeof t.batch === "string" ? t.batch.slice(0,40) : undefined,
       pair: typeof t.pair === "string" ? t.pair.slice(0, 40) : undefined,
       repair: t.repair && typeof t.repair === "object" ? t.repair : undefined,

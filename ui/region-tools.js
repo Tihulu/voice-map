@@ -108,7 +108,7 @@ async function nativeStems({blob},settings,progress,signal) {
 function productionTransfers() {
   if (!window.voiceMapStemPort) return {};
   return {
-    send:async (file,signal)=>(await import("/transfer.js")).sendTransfer(file,signal),
+    send:async (file,signal,intent)=>(await import("/transfer.js")).sendTransfer(file,signal,intent),
   };
 }
 if (window.voiceMapStemPort) window.addEventListener("message",async e=>{

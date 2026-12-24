@@ -34,6 +34,13 @@ function marketMusicArgs(mode) {
   if (role==="compose" && marketSelections.planner) args.plannerModel = marketSelections.planner.id;
   return args;
 }
+function browseMarket(role) {
+  marketState.filter=role;
+  $("marketQuery").value="";
+  marketState.remote=[];
+  if (!marketState.busy) marketState.message="";
+  go("market");
+}
 function musicModelControls(mode) {
   const role = mode==="compose"?"compose":"edit";
   const box=el("section",null,"modelSetting");
@@ -41,12 +48,7 @@ function musicModelControls(mode) {
   box.append(el("strong",marketSelections[role]?.name ||
     (role==="compose" ? "ACE-Step 1.5 · Turbo · Q4_K_M" : "ACE-Step 1.5 · Base · Q4_K_M")));
   if (role==="compose") box.append(el("span",marketSelections.planner?.name || "Lyric planner · 0.6B · Q8_0"));
-  box.append(btn("AI Market",()=>{
-    marketState.filter=role;
-    $("marketQuery").value="";
-    marketState.remote=[];
-    go("market");
-  },"compact"));
+  box.append(btn("AI Market",()=>browseMarket(role),"compact"));
   if (marketSelections[role] || (role==="compose" && marketSelections.planner))
     box.append(btn("Restore defaults",()=>{
       delete marketSelections[role];
@@ -71,14 +73,20 @@ function activateModel(row) {
     if (role==="edit") {
       if (!["extend","layer","rework","restyle"].includes(draft.mode)) draft.mode="rework";
       draft.stepsBase=row.steps;
+    } else if (role==="planner") {
+      if (!["compose","extend","rework","restyle"].includes(draft.mode)) draft.mode="compose";
+      draft.writerOpen=true;
     } else {
       draft.mode="compose";
-      if (role==="compose") draft.stepsTurbo=row.steps;
+      draft.stepsTurbo=row.steps;
     }
     enterGoal("music");
     guard(async()=>{
       await mountMusic();
-      if (goal==="music" && page==="production") showMusicTools(true);
+      if (goal==="music" && page==="production") {
+        showMusicTools(true);
+        if (role==="planner") $("lyricTopic")?.focus();
+      }
     });
   } else if (role==="narrator") {
     addNarrator(row);
@@ -101,12 +109,13 @@ function renderMarket() {
   for (const tab of categories.children) tab.setAttribute("aria-pressed",String(tab.dataset.filter===filter));
   $("marketRefresh").disabled=busy;
   $("marketSearch").querySelector("button").disabled=busy;
-  const tokens=query.replaceAll("ı","i").normalize("NFKD").replace(/\p{M}/gu,"").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const normalize=text=>text.toLowerCase().normalize("NFKD").replace(/\p{M}/gu,"").replaceAll("ı","i");
+  const tokens=normalize(query).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const scope = row => filter==="all" || (filter==="installed" && row.installed) ||
     filter===row.category || filter===row.role;
   const matches = row => {
-    const hay = [row.id,row.name,row.category,row.description,row.variant,marketRoles[row.role]]
-      .join(" ").toLowerCase().replaceAll("ı","i").normalize("NFKD").replace(/\p{M}/gu,"");
+    const hay = normalize([row.id,row.name,row.category,row.role,row.description,row.variant,
+      row.keywords,row.source?.split("/tree/")[0],marketRoles[row.role]].join(" "));
     return tokens.every(t=>hay.includes(t));
   };
   const top = {"acestep-v15-sft-Q8_0":-9,"acestep-v15-turbo-Q4_K_M":-8,"acestep-v15-turbo-Q8_0":-7,
@@ -142,6 +151,7 @@ function renderMarket() {
     } else if (row.role!=="shared") {
       const use=btn("Use model",()=>activateModel(row),"primary compact");
       use.dataset.use="";
+      use.disabled=busy;
       actions.append(use);
     }
     tile.append(actions);
@@ -163,30 +173,39 @@ async function marketLoad(mode,row) {
         {resolve,reject,name:"AI Market · "+(row?.name||query||"Catalog"),ready:"AI Market updated."});
     });
     if (mode==="search") {
-      if ($("marketQuery").value.trim()!==query) {marketState.message="";return;}
+      if ($("marketQuery").value.trim()!==query) {
+        marketState.message="";
+        return;
+      }
       marketState.filter="all";
       marketState.remote=response.items.filter(r=>r.available===false);
-      marketState.message=response.warning || (marketState.remote.length+" public results · Only compatible models can be installed.");
+      const compatible=response.items.filter(r=>r.available!==false);
+      const fresh=new Map(compatible.map(r=>[r.id,r]));
+      marketState.catalog=marketState.catalog.map(r=>fresh.get(r.id) || r);
+      marketState.message=response.warning || (compatible.length+" catalog matches · "+marketState.remote.length+" community results. Only supported models can be installed.");
     } else {
       marketState.catalog=response.items;
       marketState.external=!!response.external;
       marketSelections.voices=response.items.filter(r=>r.role==="narrator" && r.installed).map(marketChoice);
       marketSelections.voices.forEach(addNarrator);
       if (mode==="install") {
-        marketState.message=row.name+" installed. Select Use model to open the tool.";
+        marketState.message=row.name+" installed."+(row.role==="shared" ? " Used automatically by compatible models." : " Select Use model to open the tool.");
         saveSoon();
       } else marketState.message="";
     }
   } catch (e) {
-    marketState.message=e.message+" Open Activity for details.";
+    if (mode==="list") marketState.catalog=[];
+    marketState.message=mode==="search" && $("marketQuery").value.trim()!==query ? "" : e.message+" Open Activity for details.";
   } finally {
     marketState.busy=false;
     renderMarket();
   }
 }
 function openMarket() {
-  if (!marketState.catalog.length) return marketLoad("list");
-  renderMarket();
+  // Other tools download on first use. Re-read the selected storage before
+  // offering another install or activating a model from an earlier visit.
+  if (marketState.busy) return renderMarket();
+  return marketLoad("list");
 }
 window.addEventListener("DOMContentLoaded",()=>{
   for (const [key,label] of [["all","All"],["installed","Installed"],["compose","New songs"],["edit","Editing"],["planner","Lyrics"],["narration","Speech"],["separation","Separation"],["repair","Repair"],["community","Online"]]) {

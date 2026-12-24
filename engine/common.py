@@ -151,9 +151,36 @@ def paths(items):
     return [Path(p).expanduser().resolve(strict=True) for p in items]
 
 
+def check_project(p):
+    """Revalidate the selected drive after queueing and between native stages."""
+    root = os.getenv("VM_PROJECT_PATH")
+    if not root:
+        return
+    error = "Reconnect the selected project drive or choose a project folder again."
+    try:
+        info = p.stat()
+        if (str(p) != root or not p.is_dir() or p.resolve(strict=True) != p
+                or f"{info.st_dev}:{info.st_ino}" != os.getenv("VM_PROJECT_DEVICE")):
+            raise ValueError(error)
+        expected = os.getenv("VM_PROJECT_ID")
+        if expected:
+            marker = p / ".voice-map-folder-id"
+            if marker.is_symlink() or not marker.is_file() or marker.stat().st_size != 36:
+                raise ValueError(error)
+            with marker.open("rb") as file:
+                if file.read(37) != expected.encode("ascii"):
+                    raise ValueError(error)
+    except OSError as exc:
+        raise ValueError(error) from exc
+
+
 def workspace(args):
     p = Path(args["project"]).expanduser().resolve()
-    p.mkdir(parents=True, exist_ok=True)
+    if os.getenv("VM_PROJECT_PATH"):
+        check_project(p)
+    else:
+        # Standalone CLI callers can still ask for a new project directory.
+        p.mkdir(parents=True, exist_ok=True)
     return p
 
 

@@ -6,11 +6,11 @@ const uid = () => crypto.randomUUID();
 const label = (name) => String(name || "Audio").slice(0, 100);
 
 export function newTrack({
-  blob, meta, peaks, name, start = 0, gain = 0, pan = 0, mute = false, solo = false,
+  blob, meta, peaks, name, start = 0, gain = 0, pan = 0, mute = false, solo = false, vocalMix,
 }, colorIndex = 0) {
   name = label(name);
   return {
-    id: uid(), name, color: colorIndex % 8, gain, pan, mute, solo,
+    id: uid(), name, color: colorIndex % 8, gain, pan, mute, solo, vocalMix,
     clips: [{ id: uid(), name, start, first: 0, last: meta.frames, blob, meta, peaks }],
   };
 }
@@ -25,6 +25,7 @@ export function cloneTracks(tracks) {
 export function duplicateTrack(track) {
   const [copy] = cloneTracks([track]);
   copy.id = uid();
+  delete copy.vocalMix;
   copy.name = track.name.slice(0, 95).trimEnd() + " copy";
   for (const clip of copy.clips) clip.id = uid();
   return copy;
@@ -66,11 +67,15 @@ function tempo(bpm, meter) {
   check(Number.isFinite(bpm) && bpm >= 30 && bpm <= 300 &&
     [2,3,4,6].includes(meter));
 }
-function channel({ name, gain, pan, mute, solo, color }) {
+function channel({ name, gain, pan, mute, solo, color, vocalMix }) {
   check(Number.isFinite(gain) && gain >= -60 && gain <= 12 &&
     Number.isFinite(pan) && pan >= -1 && pan <= 1 &&
     Number.isInteger(color) && color >= 0 && color < 8);
-  return { name: label(name), gain, pan, mute: !!mute, solo: !!solo, color };
+  const mix = { name: label(name), gain, pan, mute: !!mute, solo: !!solo, color };
+  if (typeof vocalMix?.id === "string" && /^[a-f0-9-]{36}$/.test(vocalMix.id) &&
+      ["lead","backing","vocal"].includes(vocalMix.role))
+    mix.vocalMix = {id:vocalMix.id,role:vocalMix.role};
+  return mix;
 }
 function bounds(first, last, frames) {
   check(Number.isInteger(first) && Number.isInteger(last) &&

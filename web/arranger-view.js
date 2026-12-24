@@ -1,6 +1,7 @@
 import { clamp } from "./media.js";
 
 const paths = {
+  "replace-vocal": "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2m-7 9v3",
   stems: "M3 9v6m4-9v12m5-15v18m5-15v12m4-9v6",
   up: "M5 10 12 3l7 7M12 3v18",
   down: "M5 14l7 7 7-7M12 3v18",
@@ -135,7 +136,7 @@ export function createTrackMenu(root, enabled, perform, send) {
   const actions = [
     ["rename","Rename track"], ["up","Move up"], ["down","Move down"],
     ["duplicate","Duplicate track"], ["stems","Separate stems"],
-    ...(send ? [["send","Copy to editor"],["send-all","Copy all to editor"]] : []),
+    ...(send ? [["replace-vocal","Replace vocal in editor"],["send","Copy to editor"],["send-all","Copy all to editor"]] : []),
     ["export","Export track WAV"], ["remove","Remove track"],
   ].map(([key,label]) => {
     const b = document.createElement("button");

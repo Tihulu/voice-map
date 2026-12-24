@@ -19,6 +19,7 @@ jobs:
         with:
           node-version: '22'
       - name: Prepare the shared studio
+        id: studio
         env:
           RUSTUP_TOOLCHAIN: 1.91.1
         run: |
@@ -29,6 +30,10 @@ jobs:
           cargo +1.91.1 test --locked
           cargo +1.91.1 build --locked
           python3 tests/model_home.py target/debug/voice-map
+          python3 tests/project_drive.py target/debug/voice-map
+          python3 tests/test_vocal_transfer.py
+          node tests/transfers.mjs target/web
+          node tests/vocal-remix.mjs target/web
           node tests/arrangement.mjs target/web
           node tests/regions.mjs target/web
           node tests/turkish.mjs target/web
@@ -52,7 +57,7 @@ jobs:
             base64 -w 4000 "$f" | sed "s,^,QA_$(basename "$f") ,"
           done
       - name: Check media and align the words to the playhead
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.studio.outcome == 'success' }}
         run: |
           for f in web/*.js; do node --check "$f"; done
           python3 tests/web_studio.py target/web

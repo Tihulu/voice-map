@@ -21,6 +21,15 @@ from studio_assets import (
 HUB = "https://huggingface.co/"
 SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/tag/"
 CEM_REPO = "dcx514ai/piper-tr-turkish-tts-high"
+KEYWORDS = {
+    "planner": "lyrics lyric writer song words şarkı sözü söz yazarı",
+    "narrator": "text to speech TTS narrator seslendirme",
+    "denoise": "audio repair noise reduction gürültü temizleme",
+    "vocals": "vocal isolation stems instrumental vocals vokal ayırma enstrüman",
+    "speakers": "speakers diarization konuşmacı ayrıştırma",
+    "compose": "new songs müzik",
+    "edit": "editing müzik düzenleme",
+}
 
 
 def present(path, size=None):
@@ -36,6 +45,7 @@ def entry(identifier, name, category, role, size, installed, description, source
     return dict(
         id=identifier, name=name, category=category, role=role, bytes=size,
         installed=installed, description=description, source=source,
+        keywords=KEYWORDS.get(role, ""),
         available=True, default=False, variant="", precision="", steps=None,
         downloadBytes=0 if installed else size,
     ) | extra
@@ -55,7 +65,7 @@ def inventory():
             description = "Shared component for all ACE-Step 1.5 models."
         elif role == "planner":
             title = "Lyric planner " + variant
-            description = "Plans songs with lyrics. Instrumental tracks skip this model."
+            description = "Draft original lyrics locally from a topic. Also plans songs with lyrics."
         else:
             title = {
                 "turbo": "Turbo", "sft": "SFT", "base": "Base",
@@ -134,15 +144,15 @@ def discover(query):
     hits = json.loads(payload)
     if not isinstance(hits, list):
         raise ValueError("Unexpected search response.")
-    seen = {ACE_REPO, CEM_REPO}
+    seen = {ACE_REPO.casefold(), CEM_REPO.casefold()}
     for hit in hits[:20]:
         if not isinstance(hit, dict) or hit.get("private"):
             continue
-        repo = hit.get("id")
-        if (not isinstance(repo, str) or not 1 <= len(repo) <= 180 or repo in seen
+        repo = hit.get("id", hit.get("modelId"))
+        if (not isinstance(repo, str) or not 1 <= len(repo) <= 180 or repo.casefold() in seen
                 or ".." in repo or not re.fullmatch(r"[\w-][\w.-]*(?:/[\w-][\w.-]*)?", repo, re.ASCII)):
             continue
-        seen.add(repo)
+        seen.add(repo.casefold())
         parts = re.split("[/_.-]+", repo.lower())
         tags = hit.get("tags", [])
         rvc = "rvc" in parts or (isinstance(tags, list) and "rvc" in tags)
@@ -161,7 +171,10 @@ def words(text):
 
 
 def matches(item, query):
-    text = " ".join(item[k] for k in ("id", "name", "category", "role", "description", "variant"))
+    # A pasted publisher or repository name should lead to the verified card
+    # even when the network is down or the upstream ID is deduplicated.
+    source = item["source"].split("/tree/")[0]
+    text = " ".join(item[k] for k in ("id", "name", "category", "role", "description", "variant", "keywords")) + " " + source
     parts = words(query)
     searchable = " ".join(words(text))
     return all(word in searchable for word in parts) if parts else not query

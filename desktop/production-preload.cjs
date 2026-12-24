@@ -1,6 +1,12 @@
 "use strict";
 const {contextBridge, ipcRenderer} = require("electron");
-// This window gets one dedicated port, never the main mixer's file APIs.
+// The only storage control here is a native folder picker. Never accept a
+// renderer-supplied path or expose the main mixer's general storage APIs.
+contextBridge.exposeInMainWorld("voiceMapProject", {
+  info: () => ipcRenderer.invoke("production:project", false),
+  choose: () => ipcRenderer.invoke("production:project", true),
+});
+ipcRenderer.on("production:project-change", () => window.dispatchEvent(new Event("vm:project-change")));
 contextBridge.exposeInMainWorld("voiceMapStemPort", true);
 window.addEventListener("message", e => {
   if (e.source === window && e.origin === location.origin && e.data === "vm:split-channel" && e.ports.length === 1)

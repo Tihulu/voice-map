@@ -1,4 +1,4 @@
-import { arrangementTransfer, readTransfer } from "./transfer.js";
+import { arrangementTransfer, copyVocalLinks, readTransfer } from "./transfer.js";
 import { stemPicker, splitChannel, stemTracks, takeTracks, takeWidth, sameMedia } from "./channel-stems.js";
 import { regionPanel } from "./region-panel.js";
 import { importAudio, peakEnvelope, mixdown, endTime, clamp } from "./media.js";
@@ -145,6 +145,7 @@ export function createArranger(root, options) {
       case "up": return index > 0;
       case "down": return index < tracks.length - 1;
       case "duplicate": return tracks.length < limit && plan.length + t.clips.length <= limit;
+      case "replace-vocal":
       case "send": return !job && !!options.send && !!t.clips.length;
       case "send-all": return !job && !!options.send && !!plan.length;
       case "stems": return !job && !!options.separate && !!t.clips.length;
@@ -153,12 +154,12 @@ export function createArranger(root, options) {
     }
   }
   function editTrack(t,action) {
-    if (action === "send" || action === "send-all") {
-      const sources = action==="send" ? [t] : tracks.filter(x=>x.clips.length);
+    if (action === "send" || action === "send-all" || action === "replace-vocal") {
+      const sources = action==="send-all" ? tracks.filter(x=>x.clips.length) : [t];
       return run("Copying to editor…",async signal=>{
         const file = await arrangementTransfer(sources,signal,
           (name,n)=>say("Preparing "+name+" · "+Math.round(n*100)+"%"));
-        await options.send(file,signal);
+        await options.send(file,signal,action==="replace-vocal" ? action : undefined);
         return "Copied "+sources.length+(sources.length===1?" track":" tracks")+" to editor.";
       });
     }
@@ -545,7 +546,7 @@ export function createArranger(root, options) {
   }
   // Renders may complete while an import, separation, recording or another
   // take batch is active. Serialize only insertion, never native generation.
-  function addTakes(items, stillCurrent) {
+  function addTakes(items, stillCurrent, { linked = false } = {}) {
     placing++;
     const batch = takeQueue.then(async ()=>{
       const verify = ()=>{
@@ -581,7 +582,7 @@ export function createArranger(root, options) {
           const peaks = await peakEnvelope(blob,meta,signal,null,null,n=>progress("Reading",n));
           verify();
           const gain = clamp(Number(item.gain)||0,-60,12);
-          const t = newTrack({blob,meta,peaks,name:item.name,gain},color);
+          const t = newTrack({blob,meta,peaks,name:item.name,gain,vocalMix:item.vocalMix},color);
           t.takePath = item.key || item.path;
           t.takeSource = item.path; // Session only. Never include a local path in the saved project.
           try {
@@ -620,7 +621,9 @@ export function createArranger(root, options) {
           const prior=tracks.find(t=>t.takePath===(item.key || item.path));
           if (prior && item.outputMode!=="layers") return [];
           const alternate=tracks.some(t=>t.takeSource===item.path && t.takePath!==(item.key || item.path));
-          if (item!==unique[0] || alternate || (prior && !prior.mute))
+          // A linked vocal and backing play together. Alternate performances
+          // of the same take still start muted.
+          if ((!linked && item!==unique[0]) || alternate || (prior && !prior.mute))
             for (const t of group) t.mute=true;
           return group.filter(t=>!t.takePath || !hasTake(t.takePath));
         });
@@ -629,6 +632,7 @@ export function createArranger(root, options) {
         add(next, true);
         added = next.length;
         reveal(next[0]);
+        if (linked) return "Vocal and backing ready · Undo to remove the new tracks";
         if (width>fresh.length) return "Added "+added+" tracks · Original mixes muted · Undo to remove";
         return added===1 ? "Added "+next[0].name : "Added "+added+" tracks · Alternative takes muted";
       },false,true);
@@ -704,7 +708,7 @@ export function createArranger(root, options) {
     if (drag || job || recording()) throw Error("Finish the current operation in Music production first.");
     return run("Copying editor tracks…",async local=>{
       const signal = external ? AbortSignal.any([local,external]) : local;
-      const incoming = Array.isArray(source) ? source : await readTransfer(source,signal,
+      const incoming = Array.isArray(source) ? copyVocalLinks(source) : await readTransfer(source,signal,
         limit - Math.max(tracks.length,plan.length),
         (name,n)=>say("Reading "+name+" · "+Math.round(n*100)+"%"));
       signal.throwIfAborted();

@@ -310,6 +310,8 @@ async function run(){
    await waitForDesk(count-4);
  };
  await waitForDesk(4);
+ assert.deepEqual(await studio.evaluate(()=>outputLocation()), {project:exportsDir,projectId:settings.exports.id});
+ assert.match(await studio.locator("#chooseProject").innerText(),/Save to · Exports/);
  assert.equal(await deskRows.first().locator('[title="Channel gain"]').inputValue(),"-6");
  assert.deepEqual(await deskRows.locator(".daw-name").evaluateAll(rows=>rows.map(r=>r.value)),
    await editorRows.locator(".laneTitle").allTextContents());
@@ -368,8 +370,12 @@ async function run(){
  await desk.locator("[data-undo]").click();
  assert.equal(await desk.locator(".daw-track").count(),1);
  console.log("PASS · Production channel duplication, move and undo");
+ const projectsBefore=fs.readdirSync(exportsDir).filter(x=>x.endsWith(".vmap"));
  await desk.locator("[data-save]").click();
  await studio.waitForFunction(()=>document.querySelector(".daw-status").textContent.startsWith("Saved "));
+ const written=fs.readdirSync(exportsDir).filter(x=>x.endsWith(".vmap")&&!projectsBefore.includes(x));
+ assert.equal(written.length,1,"Production must save directly to the shared external folder.");
+ assert(fs.statSync(path.join(exportsDir,written[0])).size>1024);
  console.log("PASS · Secondary Production window, audio import, anchored pinch during playback, retained session and local project save");
  clearTimeout(deadline);
  const parts=["Vocals","Drums","Bass","Other"];
@@ -431,6 +437,34 @@ async function run(){
  await page.locator("#undo").click();
  assert.equal(await page.locator(".lane").count(),numTracks);
  console.log("PASS · Select a different channel by name and keep only drums and bass, then undo");
+ // Reuse the existing short speech file as both input and reference.
+ // Check routing and duration here. This does not measure singing quality.
+ await studio.bringToFront();
+ await desk.locator("[data-track-menu]").first().click();
+ await desk.locator('[data-track-action="replace-vocal"]').click();
+ await page.waitForFunction(()=>document.querySelector("#panel .vocalScope button:last-child[aria-pressed=true]"));
+ await page.bringToFront();
+ assert.equal(await editorRows.count(),numTracks+1);
+ await page.locator("#referenceFile").setInputFiles("/tmp/spoken.wav");
+ await page.waitForFunction(()=>!window.studioBusy() && document.querySelector("#panel").innerText.includes("spoken.wav"));
+ await click(pane.getByRole("button",{name:"Replace vocal & mix",exact:true}));
+ assert.equal(await editorRows.count(),numTracks+4);
+ const placed=await editorRows.evaluateAll(rows=>rows.slice(-4).map(row=>({
+    muted:row.querySelector(".ms").getAttribute("aria-pressed"),
+    start:row.querySelector(".clip").style.left,
+    width:parseFloat(row.querySelector(".clip").style.width)
+ })));
+ assert.deepEqual(placed.map(row=>row.muted),["true","false","false","true"]);
+ assert(placed.every(row=>row.start===placed[0].start && Math.abs(row.width-placed[0].width)<.01));
+ await click(pane.getByRole("button",{name:"Export vocal + backing",exact:true}));
+ assert(fs.readdirSync(exportsDir).some(x=>x.endsWith("-mix.wav")&&fs.statSync(path.join(exportsDir,x)).size>1024));
+ await page.locator("#undo").click();
+ assert.equal(await editorRows.count(),numTracks+1);
+ await page.locator("#undo").click(); // reference
+ await page.locator("#undo").click(); // incoming Production channel
+ assert.equal(await editorRows.count(),numTracks);
+ console.log("PASS · Production to editor, real stem and reference mapping, two active tracks, external stereo save and undo");
+
  await page.locator('[data-tab="narrate"]').click();
  await page.getByLabel("Narration script").fill("İzmir'de bugün saat 15:30. Hoş geldiniz.");
  await page.locator("#panel select").first().selectOption("tr-cem");
@@ -484,6 +518,8 @@ async function run(){
  fs.renameSync(drive,drive+" unplugged");
  const info=await page.evaluate(()=>voiceMapDesktop.storageInfo());
  assert(!info.models.available&&!info.exports.available);
+ assert.match(await studio.evaluate(()=>verifiedProject().then(()=>"unexpected",e=>e.message)),/Reconnect/);
+ assert.match(await studio.locator("#chooseProject").innerText(),/Reconnect · Exports/);
  assert(!fs.existsSync(drive));
  console.log("PASS · Electron, native library, real model download and offline reuse, two project saves, missing disk");
 }

@@ -336,9 +336,11 @@ function dialogueCast(d) {
 
 let musicDesk, musicLoading;
 async function saveMusic(blob, name) {
+  const destination = await verifiedProject();
   const response = await fetch("/api/arrangement", {
     method:"POST", body:blob,
-    headers:{"X-Voice-Map":token, "X-Project":encodeURIComponent(project),
+    headers:{"X-Voice-Map":token, "X-Project":encodeURIComponent(destination.project),
+      ...(destination.projectId ? {"X-Project-Id":destination.projectId} : {}),
       "X-Project-File":encodeURIComponent(name)},
   });
   const result = await response.json();
@@ -953,6 +955,64 @@ function outputRows(files, labels = {}, take) {
   }
   return box;
 }
+// Select the actual two stems by their output identities, not filenames
+// or the order in which the native workers happened to finish.
+const vocalGroups = new WeakMap();
+function vocalTracks(result) {
+  const {vocal, backing, gain = 0} = result.recipe || {};
+  if (result.goal !== "vocals" || !vocal || !backing || vocal === backing ||
+      ![vocal,backing].every(path=>result.files.includes(path))) return [];
+  if (!vocalGroups.has(result)) vocalGroups.set(result,crypto.randomUUID());
+  return [vocal,backing].map((path,i)=>({
+    path, name:result.labels?.[path] || (i ? "Instrumental" : "Vocal"),
+    vocalMix:{id:vocalGroups.get(result),role:i ? "backing" : "lead"},
+    gain:i ? 0 : Number(gain), outputMode:"mix", load:signal=>readOutput(path,signal),
+  }));
+}
+function vocalActions(card, stems) {
+  const actions = el("div",null,"takeActions");
+  actions.append(btn("Edit vocal + backing",async ()=>{
+    const folder = project;
+    enterGoal("music");
+    const desk = await mountMusic(), session = desk.sessionId();
+    const count = await desk.addTakes(stems,
+      ()=>project===folder && desk.sessionId()===session,{linked:true});
+    note(count ? "Vocal and backing ready. Undo removes the new tracks."
+      : "Both tracks are already in the arrangement.");
+  },"primary"));
+  if (window.voiceMapStemPort) {
+    let active;
+    const copy = btn("Copy both to editor",async ()=>{
+      if (active) return;
+      active = new AbortController();
+      const {signal} = active, folder = project;
+      copy.disabled = true;
+      stop.hidden = false;
+      note("Copying the vocal and backing to the editor…");
+      try {
+        const {editorTransfer,sendTransfer} = await import("/transfer.js");
+        const rows = [];
+        for (const {name,gain,load,vocalMix} of stems) {
+          rows.push({name,gain,vocalMix,blob:await load(signal),start:0,pan:0,color:rows.length+1});
+        }
+        if (project!==folder) throw Error("The project changed. Copy cancelled.");
+        await sendTransfer(editorTransfer(rows),signal);
+        note("Copied two editable tracks. Undo in the editor removes both.");
+      } catch (error) {
+        if (!signal.aborted) throw error;
+        note("Copy cancelled.");
+      } finally {
+        active = null;
+        copy.disabled = false;
+        stop.hidden = true;
+      }
+    },"compact");
+    const stop = btn("Cancel copy",()=>active?.abort(),"compact");
+    stop.hidden = true;
+    actions.append(copy,stop);
+  }
+  card.append(el("p","Edit both tracks together. The full mix and reference files stay here.","hint"),actions);
+}
 function drawProductionOutputs() {
   const b = $("prodOutput");
   b.replaceChildren();
@@ -999,7 +1059,11 @@ function drawProductionOutputs() {
         section.append(head, outputRows(take.files,take.layers ? r.labels : {},musicTake(take,r.recipe)), actions);
         card.append(section);
       }
-    } else card.append(outputRows(r.files, r.labels));
+    } else {
+      const stems = vocalTracks(r);
+      if (stems.length) vocalActions(card,stems);
+      card.append(outputRows(r.files, r.labels, {layers:stems}));
+    }
     b.append(card);
     refreshTakeButtons();
   }

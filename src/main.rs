@@ -371,6 +371,71 @@ fn compute_devices(engine: &Path) -> Value {
     };
     json!({"CPU":chip,"GPU":gpu,"Neural accelerator":npu,"CPU stages":"File decoding, loudness processing, speaker-turn analysis, vocal isolation and neural narration"})
 }
+// ExFAT device and inode numbers can change after reconnection. Match the
+// persistent marker used by Electron, then pin device and inode for one job.
+const PROJECT_MARKER: &str = ".voice-map-folder-id";
+const PROJECT_MISSING: &str = "Reconnect the selected project drive or choose a project folder again.";
+
+fn project_marker(dir: &Path) -> Res<String> {
+    let mut id = String::new();
+    let file = OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join(PROJECT_MARKER))?;
+    if !file.metadata()?.is_file() {
+        return Err(PROJECT_MISSING.into());
+    }
+    file.take(37).read_to_string(&mut id)?;
+    if id.len() != 36 || !id.bytes().enumerate().all(|(i,b)|
+        if matches!(i,8|13|18|23) { b == b'-' } else { b.is_ascii_hexdigit() })
+    {
+        return Err(PROJECT_MISSING.into());
+    }
+    Ok(id)
+}
+
+fn check_project(dir: &Path, id: Option<&str>) -> Res<()> {
+    if !dir.is_absolute() || dir.parent().is_none() || !dir.is_dir() {
+        return Err(PROJECT_MISSING.into());
+    }
+    if let Some(expected) = id {
+        if dir.canonicalize().ok().as_deref() != Some(dir)
+            || project_marker(dir).ok().as_deref() != Some(expected)
+        {
+            return Err(PROJECT_MISSING.into());
+        }
+    }
+    Ok(())
+}
+
+// Only an explicit folder selection may create a marker. Ordinary job
+// submissions and saves never recreate a missing external directory.
+fn choose_project(data: &Value) -> Res<Value> {
+    let selected = Path::new(data["project"].as_str().ok_or("Select a project folder.")?);
+    check_project(selected, data["projectId"].as_str())?;
+    let dir = selected.canonicalize()?;
+    check_project(&dir, None)?;
+    if data["projectId"].as_str().is_none() {
+        let marker = dir.join(PROJECT_MARKER);
+        match OpenOptions::new().create_new(true).write(true).mode(0o600).open(marker) {
+            Ok(mut file) => {
+                let mut bytes = [0u8; 16];
+                File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+                bytes[6] = 0x40 | (bytes[6] & 15);
+                bytes[8] = 0x80 | (bytes[8] & 63);
+                for (i,b) in bytes.iter().enumerate() {
+                    if matches!(i,4|6|8|10) { file.write_all(b"-")?; }
+                    write!(file,"{b:02x}")?;
+                }
+                file.sync_all()?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let id = project_marker(&dir)?;
+    Ok(json!({"project":dir, "projectId":id, "available":true}))
+}
+
 fn start(app: Arc<App>, mut val: Value) -> Res<Value> {
     let action = val["action"]
         .as_str()
@@ -406,6 +471,28 @@ fn start(app: Arc<App>, mut val: Value) -> Res<Value> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
+    for key in ["VM_PROJECT_PATH", "VM_PROJECT_ID", "VM_PROJECT_DEVICE"] {
+        cmd.env_remove(key);
+    }
+    if matches!(action.as_str(), "split" | "pixit" | "map" | "mix" | "recipe" | "collect" | "train") {
+        if let Some(path) = val["project"].as_str() {
+            let dir = PathBuf::from(path);
+            let id = val["projectId"].as_str();
+            if id.is_none() && dir == app.home.join("Projects").join("VoiceMap") {
+                fs::create_dir_all(&dir)?;
+            }
+            check_project(&dir, id)?;
+            let dir = dir.canonicalize()?;
+            let metadata = dir.metadata()?;
+            cmd.env("VM_PROJECT_PATH", &dir)
+                .env("VM_PROJECT_DEVICE", format!("{}:{}", metadata.dev(), metadata.ino()));
+            if let Some(marker) = id {
+                cmd.env("VM_PROJECT_ID", marker);
+            }
+        }
+    }
+    // Storage metadata is kept out of render parameters and cache keys.
+    if let Some(fields) = val.as_object_mut() { fields.remove("projectId"); }
     if let Some(root) = &app.model_home {
         root.check()?;
         cmd.env("VM_MODEL_HOME", &root.path)
@@ -587,12 +674,11 @@ fn save_arrangement(req: &mut Request, app: &App) -> Res<Value> {
             .and_then(decode_component)
             .ok_or("Select a project folder.")?,
     );
-    if dir == app.home.join("Projects").join("VoiceMap") {
+    let id = request_header(req, "X-Project-Id");
+    if id.is_none() && dir == app.home.join("Projects").join("VoiceMap") {
         fs::create_dir_all(&dir)?;
     }
-    if !dir.is_absolute() || !dir.is_dir() {
-        return Err("The project folder is unavailable. Reconnect the drive or select another folder.".into());
-    }
+    check_project(&dir, id)?;
     let name = request_header(req, "X-Project-File")
         .and_then(decode_component)
         .ok_or("Missing project name.")?;
@@ -834,6 +920,7 @@ fn handle(app: Arc<App>, mut req: Request) {
     let response: Res<Value> = (|| {
         let data = json_body(&mut req)?;
         match path {
+            "/api/project" => choose_project(&data),
             "/api/job" => start(app.clone(), data),
             "/api/stop" => {
                 let id = match data.get("id") {

@@ -1,3 +1,4 @@
+import { replaceVocal, vocalRows, vocalLevels, vocalPair, vocalPreview, renderVocalMix } from "./vocal-remix.js";
 import { editorTransfer, readTransfer, receiveTransfer, sendTransfer } from "./transfer.js";
 import { initMarket, marketBusy } from "./market.js";
 import { JobQueue } from "./jobs.js";
@@ -1990,7 +1991,7 @@ function copyTrack(t) {
   }
   const copy = {
     ...t, id:crypto.randomUUID(), name,
-    pair:undefined, batch:undefined, rvc:{...t.rvc},
+    pair:undefined, batch:undefined, vocalMix:undefined, rvc:{...t.rvc},
   };
   if (references.has(t.id)) references.set(copy.id, {...references.get(t.id)});
   return copy;
@@ -2004,6 +2005,7 @@ channelMenu.onclick = e => {
   if (i < 0 || jobs.exclusive) return;
   if (action === "rename") return renameChannel(t, rack);
   if (action === "send" || action === "send-all") return copyToProduction(action==="send" ? [t] : tracks);
+  if (action === "replace-vocal") return openVocal(t);
   if (action === "stems") {
     selected = t.id;
     setStemMode(t, "pair", transport.range);
@@ -2182,6 +2184,7 @@ function channel(p, t) {
   const faders = p.querySelectorAll(".field");
   faders[2].dataset.fader = "gain";
   faders[3].dataset.fader = "pan";
+  vocalResult(p, t);
   let desired = transport.range ? 0 : t.pitch,
     formants = t.formants;
   p.append(
@@ -2310,9 +2313,11 @@ async function addResults(
   const sourceIndex = tracks.indexOf(source);
   if (sourceIndex<0) throw Error("The source clip was removed.");
   if (tracks.length+added.length>256) throw Error("A session supports up to 256 tracks.");
-  for (const track of added) {
+  for (const [i,track] of added.entries()) {
     Object.assign(track,{gain:source.gain,pan:source.pan,solo:source.solo});
     if (preserveMute) track.mute = source.mute;
+    const row = results[i];
+    if (row.vocalMix) Object.assign(track, vocalLevels(row,source));
   }
   if (muted) tracks[sourceIndex] = {...source,blob:muted.blob,meta:muted.meta,peaks:muted.peaks,
     original:muted.original,originalMeta:muted.originalMeta,pitch:muted.pitch};
@@ -2338,14 +2343,89 @@ function settings(t, k, v, field) {
   t.rvc[k] = v;
   mark(field);
 }
+// Full songs use the same reference and RVC controls as isolated voices.
+// Keep the choice local to this source, so a newly isolated vocal is never
+// sent through the separator again unless explicitly requested.
+const songSources = new WeakSet(), songGain = new WeakMap();
+function openVocal(t) {
+  selected = t.id;
+  songSources.add(t);
+  openTool("voice");
+}
+function vocalResult(p,t) {
+  const pair = vocalPair(tracks, t);
+  if (!pair) return;
+  const card = node("div", null, "vocalResult");
+  const [lead, backing] = pair;
+  card.append(node("h3","Vocal mix"),
+    textLine("Edit each channel separately. The combined WAV uses both faders and pans, ignoring mute and solo."),
+    group(...pair.map((row,i)=>button(i ? "Edit backing" : "Edit vocal",()=>{
+      selected = row.id;
+      openTool("channel");
+    }))),
+    button("Export vocal + backing",()=>{
+      const snapshot = pair.map(x=>({...x}));
+      const name = filename(lead.name).slice(0,84) + "-mix.wav";
+      return work("Combining vocal and backing…",async signal=>{
+        const blob = await renderVocalMix(snapshot,signal,n=>updateJob(signal,"Mixing two channels…",n));
+        signal.throwIfAborted();
+        return "Saved " + await download(blob,name,signal);
+      },{lane:"file",targets:[],name:lead.name});
+    },"primary"),
+    button("Copy both to Production",()=>copyToProduction([lead,backing])));
+  p.append(card);
+}
+function voiceActions(p,t,convert,opts) {
+  if (!songSources.has(t)) return effectActions(p,t,convert,opts);
+  const options = () => ({
+    targets:[t], resources:opts.resources, wholeTrack:true,
+    settings:{...opts.settings(), level:songGain.get(t) ?? 0},
+  });
+  async function prepare(source, signal) {
+    const {target,character,model} = jobFor(signal).settings;
+    if (!model && !target && character > 0) throw Error("Choose a target recording or track.");
+    const split = (track,token) => processAudio({op:"split",track,settings:{mode:"pair"}},token);
+    return replaceVocal(source, split, async (vocal, token)=>{
+      updateJob(token,"Mapping the isolated vocal…");
+      return convert(vocal,token);
+    },signal);
+  }
+  p.append(
+    slider("Vocal level",songGain.get(t) ?? 0,-24,12,0.5,
+      v=>songGain.set(t,v),v=>(v>0?"+":"")+v.toFixed(1)+" dB","Relative to the backing. You can adjust both tracks later."),
+    audition(t,async(source,signal)=>{
+      const parts = await prepare(source,signal);
+      return vocalPreview(parts,jobFor(signal).settings.level,signal);
+    },"New mix",options),
+    button("Replace vocal & mix",()=>work("Separating vocal and backing…",async(signal,job)=>{
+      if (tracks.length > 253) throw Error("Free three track slots before replacing a vocal.");
+      const parts = await prepare(media(t),signal);
+      const {target, model, level} = job.settings;
+      const rows = vocalRows(parts,t.name,model?.name || target?.name || "Source",level);
+      updateJob(signal,"Placing synchronized channels…");
+      const muted = t.mute;
+      await addResults(t,rows,signal);
+      return "Vocal and backing ready. Original song and dry vocal muted." +
+        (muted ? " Unmute the two new channels to hear them." : "");
+    },options()),"primary"),
+    textLine("Whole track · Preview starts at the playhead. The original mix and isolated vocal stay muted for comparison. Undo removes all three new tracks."),
+  );
+}
 function voice(p, t) {
   const mode = t.rvc.mode === "rvc" ? "rvc" : "ref";
-  p.append(
-    node("h3", "Map a voice"),
-    textLine(
-      "The source supplies the words, phrasing and melody. Voice character controls the influence of the target voice.",
-    ),
-  );
+  vocalResult(p,t);
+  const song = songSources.has(t);
+  const scope = actionRow([["solo","Isolated voice"],["song","Full song"]],song ? "song" : "solo",key=>{
+    if (key === "song") songSources.add(t);
+    else songSources.delete(t);
+    inspector();
+  });
+  scope.classList.add("vocalScope");
+  p.append(scope, node("h3",song ? "Replace vocal" : "Map a voice"),
+    textLine(song
+      ? "Separate the song, change only its vocal, then play it with the original backing on two editable channels."
+      : "The source supplies the words, phrasing and melody. Voice character controls the influence of the target voice."));
+  if (song) p.append(textLine("Use a voice you have permission to use. Backing vocals may also be affected."));
   p.append(
     select(
       "Voice engine",
@@ -2422,7 +2502,7 @@ function voice(p, t) {
     );
     return result.blob;
   }
-  effectActions(p, t, convert, {
+  voiceActions(p, t, convert, {
     label: "Render mapped track", settings:()=>({target:references.get(t.id),character:t.character}),
     name: () => t.name + " → " + (references.get(t.id)?.name || "Source"),
     message: "Preparing reference voice…",
@@ -2494,7 +2574,7 @@ function nativeVoice(p, t) {
     ),
   );
   const details = node("details", null, "advanced");
-  details.open = true;
+  details.open = !songSources.has(t);
   details.append(node("summary", "RVC settings"));
   const rs = (name, label, min, max, step, fmt, help) =>
     details.append(
@@ -2630,7 +2710,7 @@ function nativeVoice(p, t) {
     }
   }
   if (desktop && voices.some((x) => x.id === v.model))
-    effectActions(p, t, convert, {
+    voiceActions(p, t, convert, {
       label: "Render RVC track", resources:["rvc"],
       settings:()=>({model:voices.find(x=>x.id===t.rvc.model),settings:{...rvcDefaults,...t.rvc,character:t.character}}),
       name: () => t.name + " → " + voices.find((x) => x.id === v.model).name,
@@ -2704,7 +2784,7 @@ function inspector() {
     const hints = {
       tune: "Choose an isolated vocal or solo instrument to correct its pitch.",
       voice:
-        "Start with a solo vocal, then choose a reference recording or a local RVC weight.",
+        "Import a song or an isolated voice, then choose a reference recording or a local RVC weight.",
       speakers:
         "Import a conversation to find speakers and separate overlapping voices.",
       transcript: "Import a recording to transcribe on this device or link timed captions from Hex Helper.",
@@ -2827,7 +2907,7 @@ function copyToProduction(sources) {
     return "Copied "+snapshot.length+(snapshot.length===1?" track":" tracks")+" to Music production.";
   },{targets:[],lane:"file",name:"Editor"});
 }
-async function receiveFromProduction(file,external) {
+async function receiveFromProduction(file,external,intent) {
   external.throwIfAborted();
   if (recording() || jobs.exclusive || jobs.pending.length>=32)
     throw Error("The main editor is busy. Finish its current operation and try again.");
@@ -2840,9 +2920,11 @@ async function receiveFromProduction(file,external) {
       signal.throwIfAborted();
       if (tracks.length+rows.length>256) throw Error("A session supports up to 256 tracks.");
       const job = validateCommit(local);
+      const openSong = intent==="replace-vocal" && rows.length===1 && following(job);
       tracks.push(...rows);
       changedTracks(job,rows[0].id,true);
       committed = true;
+      if (openSong) openVocal(rows[0]);
       return "Copied "+rows.length+(rows.length===1?" track":" tracks")+" from Music production.";
     } catch (e) { failure = e; throw e; }
   },{targets:[],lane:"file",name:"Editor"});
@@ -2880,8 +2962,8 @@ async function musicProduction(local = false) {
     };
     musicDesk = createArranger(host,{
       copy:()=>tracks, close, separate:separateChannel,
-      send:async (file,signal)=>{
-        await receiveFromProduction(file,signal);
+      send:async (file,signal,intent)=>{
+        await receiveFromProduction(file,signal,intent);
         close();
       },
       save:(blob,name)=>download(blob,name,new AbortController().signal),

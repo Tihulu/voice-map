@@ -123,18 +123,16 @@ expected = "143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3"
 if not notice.exists() or hashlib.sha256(notice.read_bytes()).hexdigest() != expected:
     with tempfile.TemporaryDirectory(dir=CACHE) as d:
         tmp = Path(d) / "notices"
-        subprocess.run(
-            [
-                "curl",
-                "-fsSL",
-                "--retry",
-                "3",
-                "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.1/ThirdPartyNotices.txt",
-                "-o",
-                str(tmp),
-            ],
-            check=True,
-        )
+        # A transient raw.githubusercontent.com outage must not prevent a
+        # verified build. Both endpoints serve the same pinned upstream file.
+        curl = ["curl", "-fsSL", "--retry", "3", "-o", str(tmp)]
+        raw = "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.1/ThirdPartyNotices.txt"
+        api = "https://api.github.com/repos/microsoft/onnxruntime/contents/ThirdPartyNotices.txt?ref=v1.31.1"
+        if subprocess.run([*curl, raw]).returncode:
+            subprocess.run(
+                [*curl, "-H", "Accept: application/vnd.github.raw+json", api],
+                check=True,
+            )
         if hashlib.sha256(tmp.read_bytes()).hexdigest() != expected:
             raise ValueError("ONNX Runtime notices checksum failed")
         tmp.replace(notice)

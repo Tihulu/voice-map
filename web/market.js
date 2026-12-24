@@ -41,11 +41,21 @@ const packs = [
 ];
 const repositories = pack => [...new Set(pack.files.map(([url])=>new URL(url).pathname.split("/resolve/")[0].slice(1)))];
 const normalize = value => value.toLowerCase().normalize("NFD").replace(/\p{M}/gu,"").replaceAll("ı","i");
-export function catalog(query = "") {
-  const keys = normalize(query.trim()).split(/\s+/);
+const terms = {
+  stems:"vocal isolation instrumental vokal ayırma enstrüman davul bas",
+  transcript:"speech to text STT transkript altyazı deşifre",
+  studioVoice:"denoise audio repair gürültü temizleme",
+  voice:"voice conversion ses dönüştürme ses eşleme",
+  speakers:"diarization konuşmacı ayrıştırma",
+  narrate:"text to speech TTS seslendirme",
+};
+export function catalog(query = "", online = []) {
+  const keys = normalize(query.trim()).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const related = new Set(online.flatMap(row=>row.matches));
   return packs.filter(pack=>{
+    if (related.has(pack.id)) return true;
     const text = normalize([
-      pack.id, pack.name, pack.category, pack.detail, ...repositories(pack),
+      pack.id, pack.name, pack.category, pack.detail, terms[pack.tool], ...repositories(pack),
       pack.id.startsWith("tr") ? "Türkçe" : "",
     ].join(" "));
     return keys.every(key=>text.includes(key));
@@ -67,9 +77,12 @@ export async function searchHub(query, signal) {
   const found = new Map();
   for (const row of rows.slice(0,20)) {
     const id = row?.id ?? row?.modelId;
-    if (typeof id !== "string" || !/^[\w-][\w.-]{0,95}\/[\w-][\w.-]{0,95}$/.test(id)) continue;
-    const matches = packs.filter(pack=>repositories(pack).includes(id)).map(pack=>pack.id);
-    found.set(id,{id,matches});
+    if (row?.private || typeof id !== "string" || id.includes("..") ||
+        !/^[\w-][\w.-]{0,95}\/[\w-][\w.-]{0,95}$/.test(id)) continue;
+    const key = id.toLowerCase();
+    if (found.has(key)) continue;
+    const matches = packs.filter(pack=>repositories(pack).some(repo=>repo.toLowerCase()===key)).map(pack=>pack.id);
+    found.set(key,{id,matches});
   }
   return [...found.values()];
 }
@@ -175,7 +188,7 @@ export function initMarket({desktop,openProduction,use,engineSettings}) {
     try {await openProduction("market"); dialog.close();}
     catch(error) {report(error.message,true);}
   });
-  more.append(icon("laptop"),element("span","","Music, RVC and other desktop models"),native);
+  more.append(icon("laptop"),element("span","","Music, AI lyrics, RVC and other desktop models"),native);
   body.append(results,list);
   dialog.append(head,search,notice,tabs,task,body,more);
 
@@ -203,8 +216,9 @@ export function initMarket({desktop,openProduction,use,engineSettings}) {
     location.title = location.textContent + " · Engine settings";
     native.textContent = desktop() ? "Desktop AI Market" : "Connect desktop";
     native.disabled = !desktop() && !!active;
-    const visible = catalog(remote ? "" : input.value).filter(pack=>{
-      if (remote && !remote.some(row=>row.matches.includes(pack.id))) return false;
+    // Keep local matches even when the public API has no results for a
+    // translated task name or returns a different ranking.
+    const visible = catalog(input.value,remote || []).filter(pack=>{
       if (group==="Installed") return count(pack)===pack.files.length;
       return group==="All" || group===pack.category;
     });
@@ -238,7 +252,7 @@ export function initMarket({desktop,openProduction,use,engineSettings}) {
     if (remote) {
       const reset = button("Back to catalog",()=>{ remote=null; input.value=""; input.oninput(); });
       const heading = element("div","marketMatches");
-      heading.append(element("strong","",remote.length + " results · " + visible.length + " compatible packs"),reset);
+      heading.append(element("strong","",remote.length + " public results · " + visible.length + " matching catalog packs"),reset);
       results.append(heading);
       if (remote.length) {
         const links = element("details");
@@ -320,7 +334,13 @@ export function initMarket({desktop,openProduction,use,engineSettings}) {
     body.scrollTop = 0;
     render();
   };
-  dialog.addEventListener("keydown",event=>event.stopPropagation());
+  dialog.addEventListener("keydown",event=>{
+    event.stopPropagation();
+    if (event.key==="Enter" && event.target===input && !event.isComposing && !online.disabled) {
+      event.preventDefault();
+      discover();
+    }
+  });
   dialog.addEventListener("close",cancelSearch);
   launch.onclick = () => {
     if (!active) report("");

@@ -3,6 +3,7 @@
 const fs = require("node:fs/promises");
 const { constants: flags } = require("node:fs");
 const path = require("node:path");
+const { tmpdir } = require("node:os");
 const { createHash, randomUUID } = require("node:crypto");
 
 const modelDir = "Voice Map Models";
@@ -181,6 +182,49 @@ function createStorage({ userData, chooseFolder }) {
     const { models } = await load();
     return models ? verify(models) : null;
   }
+  // Only the native Production window needs the path and marker. The mixer
+  // and paired browsers never receive them through storageInfo.
+  async function projectInfo() {
+    const entry = (await load()).exports;
+    if (!entry) return null;
+    return {
+      project: entry.folder, projectId: entry.id,
+      available: await verify(entry).then(() => true, () => false),
+    };
+  }
+  // RVC jobs run in their own directory. Keep both the input and the
+  // temporary result on the selected disk, even if the setting changes.
+  async function renderSpace() {
+    const entry = (await load()).exports;
+    const parent = entry ? await verify(entry) : await fs.realpath(tmpdir());
+    const dir = await fs.mkdtemp(path.join(parent, ".voice-map-render-"));
+    const identity = await fs.lstat(dir);
+    async function check() {
+      if (entry) await verify(entry);
+      const current = await fs.lstat(dir);
+      if (!current.isDirectory() || current.dev !== identity.dev || current.ino !== identity.ino)
+        throw Error("Render folder changed. Reconnect the original disk.");
+    }
+    let id;
+    try {
+      await check();
+      id = await identify(dir);
+    } catch (error) {
+      await check().then(() => fs.rmdir(dir)).catch(() => {});
+      throw error;
+    }
+    async function validate() {
+      await check();
+      await verify({folder:dir, id});
+    }
+    return {
+      dir, id, validate,
+      async remove() {
+        await validate();
+        await fs.rm(dir, {recursive:true, force:true});
+      },
+    };
+  }
   // Availability only. readModel still checks every byte before inference.
   async function modelExists(sha) {
     checkHash(sha);
@@ -289,6 +333,8 @@ function createStorage({ userData, chooseFolder }) {
     pickStorage: serial(pickStorage),
     resetStorage: serial(kind => { checkKind(kind); return save(kind, null); }),
     modelRoot: serial(root),
+    projectInfo: serial(projectInfo),
+    renderSpace: serial(renderSpace),
     modelExists: serial(modelExists),
     readModel: serial(readModel),
     writeModel: serial(writeModel),

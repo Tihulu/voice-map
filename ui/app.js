@@ -18,6 +18,10 @@ const formIds = [
   "query",
 ];
 let project = "",
+  projectId = "",
+  sharedProject = false,
+  projectUnavailable = false,
+  defaultProject = "",
   channels = [],
   library = [],
   report = null,
@@ -94,6 +98,8 @@ async function save() {
   for (const id of formIds) fields[id] = $(id).value;
   await api("save", {
     project,
+    projectId,
+    sharedProject,
     channels,
     report,
     rendered,
@@ -152,6 +158,52 @@ async function pickInto(id) {
     saveSoon();
   }
 }
+function setProject(entry, shared) {
+  project = entry.project;
+  projectId = entry.projectId || "";
+  sharedProject = shared;
+  projectUnavailable = entry.available === false;
+  const picker = $("chooseProject");
+  picker.classList.toggle("warn", projectUnavailable);
+  const label = (projectUnavailable ? "Reconnect · " : "Save to · ") + filename(project);
+  picker.querySelector("span").textContent = label;
+  picker.setAttribute("aria-label", "Project folder · " + label);
+  picker.title = (projectUnavailable ? "Reconnect the original drive or choose another folder" :
+    "Choose a drive or folder for new renders and project exports") + "\n" + project;
+}
+async function syncProject(choose = false) {
+  const desktop = window.voiceMapProject;
+  if (!defaultProject) return;
+  if (desktop) {
+    const entry = await (choose ? desktop.choose() : desktop.info());
+    if (entry) return setProject(entry, true);
+    if (sharedProject) return setProject({project:defaultProject}, false);
+  }
+  // An existing marker makes this a check only. Never create a marker on
+  // a replacement disk while restoring a standalone Production session.
+  if (projectId) {
+    const previous = outputLocation();
+    const available = await api("project", previous).then(() => true, () => false);
+    if (project === previous.project && projectId === previous.projectId)
+      setProject({...previous, available}, false);
+  }
+}
+// Take the destination snapshot before the first await. Jobs already in the
+// queue keep their original folder and marker, checked again by the engine.
+function outputLocation() {
+  return {project, ...(projectId ? {projectId} : {})};
+}
+async function verifiedProject(target = outputLocation()) {
+  if (!target.project) throw Error("Choose a project folder first.");
+  if (target.project === project && (target.projectId || "") === projectId) {
+    await syncProject();
+    if (target.project !== project || (target.projectId || "") !== projectId)
+      throw Error("The output folder changed. Check Save to and try again.");
+    if (projectUnavailable)
+      throw Error("Reconnect the original drive or choose another output folder.");
+  }
+  return target;
+}
 async function refresh() {
   const s = await api("session");
   library = s.models || [];
@@ -166,7 +218,11 @@ async function refresh() {
   if (firstOpen) {
     const prev = s.saved || {};
     restoreProduction(prev.production);
-    project = prev.project || s.project;
+    defaultProject = s.project;
+    // Keep an older, separately chosen Production folder until the user
+    // explicitly selects an export destination in either desktop window.
+    setProject(prev.project && (!prev.sharedProject || !window.voiceMapProject) ? prev : {project:s.project}, false);
+    await syncProject();
     channels = prev.channels || [];
     report = prev.report || null;
     rendered = prev.rendered || null;
@@ -175,7 +231,6 @@ async function refresh() {
       if (formIds.includes(id)) $(id).value = v;
     }
   }
-  $("chooseProject").title = project;
   drawLibrary();
   if (firstOpen) {
     drawChannels();
@@ -533,7 +588,7 @@ function launch(action, extra = {}, completion = null) {
   const item = {
     completion,
     name: completion?.name || jobName(action, extra),
-    request: structuredClone({ action, project, ...extra }),
+    request: structuredClone({ action, ...extra, ...outputLocation() }),
     // Keep the destination local to this renderer. A recovered job has
     // no trusted arrangement and must leave its files for manual import.
     musicSession: extra.goal === "music" && !completion ? musicDesk?.sessionId() : undefined,
@@ -774,6 +829,8 @@ async function advance() {
   try {
     clearTimeout(saveTimer);
     await save();
+    if (["recipe","split","pixit","map","mix","collect","train","audition","dialogue","scene-export"].includes(item.request.action))
+      await verifiedProject(item.request);
     if (item.completion?.signal?.aborted) { current = null; return; }
     const response = await api("job", item.request);
     item.id = response.id;
@@ -819,14 +876,18 @@ window.addEventListener("DOMContentLoaded", () =>
       b.onclick = () => go(b.dataset.page);
     for (const id of formIds) $(id).addEventListener("input", saveSoon);
     $("mode").addEventListener("change", modeNote);
+    for (const event of ["focus","vm:project-change"])
+      window.addEventListener(event, () => guard(() => syncProject()));
     on("chooseProject", async () => {
-      const [p] = await pick("folder");
-      if (p) {
-        project = p;
-        $("chooseProject").title = p;
-        await save();
-        note("Project folder · " + p);
+      if (window.voiceMapProject) await syncProject(true);
+      else {
+        const [p] = await pick("folder");
+        if (!p) return;
+        setProject(await api("project", {project:p}), false);
       }
+      await save();
+      await verifiedProject();
+      note("New renders and exports · " + project);
     });
     on("pickSource", () => pickInto("source"));
     on("sourceListen", () => {

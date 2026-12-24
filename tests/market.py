@@ -177,7 +177,7 @@ class Market(unittest.TestCase):
             invalid.unlink()
 
     def test_search(self):
-        hits = [{"id":"a/rvc-voice"}, {"id":"a/rvc-voice"}, {"id":"b/model"},
+        hits = [{"id":"a/rvc-voice"}, {"id":"A/rvc-VOICE"}, {"modelId":"b/model"},
                 {"id":"../../foo"}, {"id":"a/private", "private":True}, {"id":None}]
         with patch("subprocess.check_output", return_value=json.dumps(hits).encode()) as remote:
             data = request(mode="search", query="SFT Q8")
@@ -195,6 +195,20 @@ class Market(unittest.TestCase):
         for key in ("../a", "hub:a/rvc-voice", "https://example.org/model"):
             with self.assertRaisesRegex(ValueError, "verified catalog"):
                 request(mode="install", modelId=key)
+
+    def test_find_verified_cards(self):
+        hits = [{"id":market.CEM_REPO.upper()}, {"id":market.ACE_REPO.lower()}]
+        with patch("subprocess.check_output", return_value=json.dumps(hits).encode()):
+            def search(query):
+                return request(mode="search", query=query)["items"]
+            self.assertEqual([r["id"] for r in search(market.CEM_REPO)], ["tr-cem"])
+            self.assertEqual([r["id"] for r in search("vokal ayırma")], ["uvr"])
+            self.assertEqual([r["id"] for r in search("GÜRÜLTÜ TEMİZLEME")], ["gtcrn"])
+            for term in ("şarkı sözü", "SARKI SOZU", "lyrics"):
+                found = search(term)
+                self.assertEqual({r["role"] for r in found}, {"planner"})
+                self.assertIn(PLANNER, [r["id"] for r in found])
+            self.assertEqual({r["id"] for r in search(market.ACE_REPO)}, set(GGUF_FILES))
 
 
 if __name__ == "__main__":

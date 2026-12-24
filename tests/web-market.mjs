@@ -27,6 +27,12 @@ const packs = catalog();
 assert.equal(new Set(packs.map(p=>p.id)).size,packs.length);
 assert.deepEqual(catalog("TÜRKÇE").map(p=>p.id),["tr-cem","tr","tr-fahrettin"]);
 assert.deepEqual(catalog("4 drums").map(p=>p.id),["spleeter"]);
+assert.deepEqual(catalog("VOKAL AYIRMA").map(p=>p.id),["spleeter"]);
+assert.deepEqual(catalog("gürültü temizleme").map(p=>p.id),["gtcrn"]);
+assert.deepEqual(catalog("ses dönüştürme").map(p=>p.id),["openvoice"]);
+assert.deepEqual(catalog("whisper tiny", [{matches:["whisper"]}]).map(p=>p.id),["whisper"]);
+assert.deepEqual(catalog("altyazı", [{matches:[]}]).map(p=>p.id),["whisper"]);
+assert.deepEqual(catalog("nonmatching local term", [{matches:["whisper","unknown"]}]).map(p=>p.id),["whisper"]);
 assert.equal(catalog("whisper")[0].files.length,7);
 assert.equal(catalog("gtcrn")[0].tool,"studioVoice");
 for (const [id,label] of Object.entries(narrators)) {
@@ -55,6 +61,7 @@ globalThis.fetch = async (url, opts) => {
   return Response.json([
     { id:"dcx514ai/piper-tr-turkish-tts-high",url:"https://other.invalid/bad.onnx" },
     { id:"unknown/whisper-tiny" }, { id:"Xenova/whisper-tiny" },
+    { id:"xeNOVA/whisper-tiny" }, { id:"a/private",private:true }, { id:"foo/bar..baz" },
     { id:"javascript:alert(1)" }, { id:"../../unsafe" }, { id:"<img>/untrusted" },
   ]);
 };
