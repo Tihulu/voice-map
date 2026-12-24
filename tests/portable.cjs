@@ -107,6 +107,18 @@ async function run(){
  await page.locator("#rangeTool").click();
  await input.detach();
  console.log("PASS · two touchscreen contacts in Move mode leave clips and transport untouched");
+ const end = Number(await page.locator("#outTime").inputValue());
+ const startField=page.locator("#inTime");
+ await startField.fill(String(end-.1));
+ await startField.press("Tab");
+ await page.locator("#zoomRange").click();
+ await page.waitForFunction(()=>document.getElementById("timeline").scrollLeft>0,null,{timeout:5000});
+ await page.locator("#zoom").selectOption("1");
+ await page.waitForFunction(()=>document.getElementById("timeline").scrollLeft===0,null,{timeout:5000});
+ assert.equal((await ruler.boundingBox()).x,initial.x);
+ await page.locator("#clearRange").click();
+ await page.locator("#rewind").click();
+ console.log("PASS · Fit restores the start after zooming into the last 100 ms");
  const click=async locator=>{
    await locator.click();await sleep(100);
    await page.waitForFunction(()=>!window.studioBusy(),null,{timeout:120000});
