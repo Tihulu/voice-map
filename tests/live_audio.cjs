@@ -20,7 +20,7 @@ async function run(){
   const pageErrors=[];
   page.on("pageerror",e=>{pageErrors.push(e.message);console.log("Page error",e.message);});
   page.setDefaultTimeout(75000);
-  await page.goto(site+"?v=0.7.5");
+  await page.goto(site+"?v=0.7.6");
   await page.waitForFunction(()=>window.studioReady);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
   const click=name=>page.getByRole("button",{name,exact:true}).click();
@@ -57,6 +57,29 @@ async function run(){
   };
   await times("inTime",12038);
   await times("outTime",12041);
+  // Check pointer anchoring after scrolling far down a long recording,
+  // not just from Fit. The left header stays sticky at every scale.
+  const ruler = page.locator("#ruler"), zoom = page.locator("#zoom");
+  const fit = await ruler.boundingBox();
+  await page.locator("#zoomRange").click();
+  await page.waitForFunction(()=>+document.getElementById("zoom").value===2048);
+  const x = Math.round(fit.x + fit.width*.63);
+  const before = await ruler.boundingBox();
+  const fraction = (x - before.x) / before.width;
+  assert(before.x < -100000, "Selection did not center near the end");
+  await page.mouse.move(x, Math.round(fit.y+16));
+  await page.keyboard.down("Control");
+  try { await page.mouse.wheel(0, 30); } finally { await page.keyboard.up("Control"); }
+  await page.waitForFunction(()=>+document.getElementById("zoom").value < 2048, null, {timeout:5000});
+  const after = await ruler.boundingBox();
+  assert(after.width>fit.width && after.width<before.width);
+  assert(Math.abs(after.x + fraction*after.width - x) <= 2, "Time anchor moved on long session");
+  assert.equal(await page.locator("#inTime").inputValue(), "12038");
+  assert.equal(await page.locator("#outTime").inputValue(), "12041");
+  await zoom.selectOption("1");
+  await page.waitForFunction(()=>document.getElementById("timeline").scrollLeft===0);
+  assert.equal((await ruler.boundingBox()).width, fit.width);
+  console.log("PASS · zoom to 2048x, pointer anchor near minute 200, preserved selection, Fit");
   await page.locator('[data-mode="overlap"]').click();
   assert.deepEqual(await page.locator(".voiceCount button").allTextContents(),["2 voices","3 voices","4 voices"]);
   await click("4 voices");
