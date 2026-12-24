@@ -76,6 +76,11 @@ jobs:
         if: runner.os == 'Linux'
         with:
           node-version: '22'
+      - name: Check mixer concurrency, cancellation and playback
+        if: runner.os == 'Linux'
+        run: |
+          node tests/jobs.mjs target/web
+          node tests/responsive.mjs target/web
       - name: Verify the optional browser connection
         if: runner.os == 'Linux'
         run: node tests/bridge.cjs && node tests/hex.cjs
@@ -129,7 +134,7 @@ jobs:
             echo "Version $tag is already published; bump the version for a new immutable package."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Keep editing, listening and saving as audio processes in the background. Open Jobs to monitor two independent audio jobs, pause supported renders or cancel individual tasks. Production queues native work and keeps your inputs when switching tools. Includes long waveform and mix export performance improvements." *.deb *.dmg SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Keep playing, mixing and importing while two independent audio jobs run. Long selections now process in the background. Fixed a queue error that could exceed the two-job limit and start simultaneous RVC renders when a source changed. Open Jobs to pause supported renders or cancel individual tasks." *.deb *.dmg SHA256SUMS
   verify-installers:
     needs: publish
     uses: ./.github/workflows/validate-install.yml

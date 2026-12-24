@@ -25,7 +25,7 @@ if (!isMainThread) {
     terminate() { this.thread.terminate(); }
   };
   const load = name => import(pathToFileURL(join(process.argv[2] || "web", name)));
-  const { MIX_RATE, WaveWriter, inspectWave, mixdown, peakEnvelope, readFrames } = await load("media.js");
+  const { MIX_RATE, WaveWriter, clipPart, inspectWave, mixdown, peakEnvelope, readFrames } = await load("media.js");
   const { patch } = await load("edits.js");
   const { Transport } = await load("transport.js");
   const controller = new AbortController();
@@ -58,10 +58,24 @@ if (!isMainThread) {
   assert.equal(partial[0], 0.125);
   assert.equal(partial[1024], 0);
   assert(peaks.every(x => x === 0.125), "undo data mutated");
+  // Long selections for effects, split, trim and export must not encode
+  // samples on the UI thread or try to clone unrelated editor state.
+  const source = { ...track, blob: edited, unrelated: () => {} };
+  const part = await clipPart(source, 1, frames - 2, controller.signal, true);
+  assert.equal(part.meta.frames, frames - 3);
+  assert.equal(part.meta.rate, MIX_RATE);
+  const [cut] = await readFrames(part.blob, part.meta, 0, part.meta.frames);
+  assert.deepEqual(cut, samples.subarray(1, frames - 2));
+  const short = await clipPart(source, 0, 100, controller.signal);
+  assert.equal(short.meta.frames, 100);
+  const stop = new AbortController();
+  const cutting = clipPart(source, 0, frames, stop.signal);
+  stop.abort();
+  await assert.rejects(cutting, { name: "AbortError" });
   const cancelled = peakEnvelope(blob, meta, controller.signal);
   controller.abort();
   await assert.rejects(cancelled, { name: "AbortError" });
-  assert.deepEqual(ops, ["peaks", "mix", "patch", "peaks", "peaks"]);
+  assert.deepEqual(ops, ["peaks", "mix", "patch", "peaks", "clip", "clip", "peaks"]);
 
   // A fixed audio clock lets us verify exactly which scheduled nodes survive
   // a background edit, including stale reads finishing after another edit.
@@ -119,5 +133,5 @@ if (!isMainThread) {
     assert(!Array.from(transport.nodes.values()).some(t => t.id === "c"));
   } finally { transport.pause(); }
   assert.equal(transport.nodes.size, 0);
-  console.log("PASS · concurrent waveform scans, mix snapshot, range patch, cancellation and uninterrupted unrelated playback");
+  console.log("PASS · concurrent waveform scans, mix snapshot, long selections, range patch, cancellation and uninterrupted unrelated playback");
 }
