@@ -16,7 +16,7 @@ jobs:
       - name: Check that the release has reached GitHub Pages
         run: |
           for i in {1..25}; do
-            if curl -fsSL "https://tihulu.github.io/voice-map/sw.js?v=0.7.7-$i" -o "$RUNNER_TEMP/live-sw.js" && cmp -s web/sw.js "$RUNNER_TEMP/live-sw.js"; then exit 0; fi
+            if curl -fsSL "https://tihulu.github.io/voice-map/sw.js?v=0.7.8-$i" -o "$RUNNER_TEMP/live-sw.js" && cmp -s web/sw.js "$RUNNER_TEMP/live-sw.js"; then exit 0; fi
             sleep 10
           done
           exit 1

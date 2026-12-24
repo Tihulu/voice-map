@@ -20,7 +20,7 @@ async function run(){
   const pageErrors=[];
   page.on("pageerror",e=>{pageErrors.push(e.message);console.log("Page error",e.message);});
   page.setDefaultTimeout(75000);
-  await page.goto(site+"?v=0.7.7");
+  await page.goto(site+"?v=0.7.8");
   await page.waitForFunction(()=>window.studioReady);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
   const click=name=>page.getByRole("button",{name,exact:true}).click();
@@ -204,6 +204,14 @@ async function run(){
   await page.waitForFunction(()=>document.querySelector(".daw-ruler").clientWidth>100000);
   assert(await production.locator("canvas").first().evaluate(c=>c.width>0 && c.width<=8192));
   await production.locator("[data-zoom]").selectOption("1");
+  await production.locator("[data-fill]").click();
+  assert.equal(await production.locator("[data-mode-loop]").getAttribute("aria-pressed"),"true");
+  assert.equal(await production.locator("[data-mode-ai]").count(),0);
+  assert(await production.locator("[data-apply]").isEnabled());
+  await production.locator("[data-mode-file]").click();
+  assert(await production.locator("[data-pick-take]").isVisible());
+  await production.locator("[data-close-fill]").click();
+  console.log("PASS · Offline region panel, loop and import controls");
   await production.locator("[data-mute]").first().click();
   await production.locator("[data-close]").click();
   assert.equal(await page.locator(".lane.muted").count(),0);
