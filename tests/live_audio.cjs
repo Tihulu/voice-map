@@ -20,7 +20,7 @@ async function run(){
   const pageErrors=[];
   page.on("pageerror",e=>{pageErrors.push(e.message);console.log("Page error",e.message);});
   page.setDefaultTimeout(75000);
-  await page.goto(site+"?v=0.7.4");
+  await page.goto(site+"?v=0.7.5");
   await page.waitForFunction(()=>window.studioReady);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
   const click=name=>page.getByRole("button",{name,exact:true}).click();
