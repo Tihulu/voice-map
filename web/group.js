@@ -152,18 +152,36 @@ function sections(intervals) {
   };
 }
 
+// Reverb predicts at most a pair. It may miss dense crosstalk entirely.
+// Confirm with a separate waveform estimate. Opposite sides of a quick
+// speaker handoff do not qualify unless they also have concurrent energy.
+async function crowded(pair,encode) {
+  if(evidence(pair)<0.075) return false;
+  let active=0, both=0;
+  for(let i=0;i<pair[0].length;i+=1600) {
+    const cell=pair.map(x=>x.subarray(i,i+1600));
+    if(dot(cell[0],cell[0])+dot(cell[1],cell[1])<1e-5)continue;
+    active++;
+    if(evidence(cell)>.08)both++;
+  }
+  if(both<3 || both<.2*active)return false;
+  const left=await describe(pair[0],encode),right=await describe(pair[1],encode);
+  return !!(left.voice && right.voice && dot(left.voice,right.voice)<0.5);
+}
 async function render(track, plan, retention, progress, checkpoint, split, encode, gpu) {
   const { length, requested }=plan;
   const profiles=plan.profiles.map(v=>v.slice());
   const limit=requested || 8;
-  const simultaneous=Math.min(4,limit);
+  // A second split without any identity anchors often produces fragments
+  // of the same two voices. Respect a confident count or a manual override.
+  const simultaneous=Math.min(4,requested || Math.max(2,plan.profiles.length));
   const bank=writerBank(limit);
   const speech=sections(plan.turns), overlap=sections(plan.overlaps);
   const count=1+Math.ceil(Math.max(0,length-size)/hop);
   const position=i=>count===1 ? 0 : 16*Math.ceil(i*(length-size)/(16*(count-1)));
   let pending=null, elapsed=0;
-  const missing=!profiles.length || (!plan.overlaps.length && requested>profiles.length);
-  const ceiling=requested || Math.max(4,profiles.length);
+  const missing=!profiles.length;
+  const ceiling=requested || Math.max(simultaneous,profiles.length);
   for (let w=0;w<count;w++) {
     const fraction=0.36+0.64*w/count;
     await checkpoint?.(fraction);
@@ -178,12 +196,20 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
       const a=Math.max(0,turn.start-start), b=Math.min(size,turn.end-start);
       if (turn.channel!=null) channels[turn.channel].set(x.subarray(a,b),a);
     }
-    if ((mixed.length || missing) && dot(x,x)>1e-8) {
-      const sources=await cascade(x,simultaneous,split,encode,retention);
+    const audible=dot(x,x)>1e-8;
+    let firstPass;
+    let extra=false;
+    if(audible && !mixed.length && !missing && plan.scan) {
+      firstPass=await split(x);
+      extra=await crowded(firstPass,encode);
+    }
+    if ((mixed.length || missing || extra) && audible) {
+      const reuse=(input,amount)=>firstPass&&input===x?firstPass:split(input,amount);
+      const sources=await cascade(x,simultaneous,reuse,encode,retention);
       // Preserve clean solo turns. Feather the transition into the acoustic
       // separation, with a small margin around uncertain speech boundaries.
       const gate=new Float32Array(size);
-      if (missing) gate.fill(1);
+      if (missing || extra) gate.fill(1);
       else for(const run of mixed) {
         const a=run.start-start, b=run.end-start, fade=0.10*rate;
         for(let i=Math.max(0,a-fade);i<Math.min(size,b+fade);i++)
@@ -214,22 +240,11 @@ export async function separateGroup(track,settings,progress,weights,checkpoint) 
     (msg,f)=>progress(msg,f==null?undefined:f*0.48),
     weights,checkpoint && (f=>checkpoint(f*0.48)),true,
   );
-  const probe=!plan.overlaps.length && !plan.requested && plan.profiles.length===1;
-  if (!probe && plan.profiles.length && (plan.requested===1 ||
-      (!plan.overlaps.length && plan.requested<=plan.profiles.length))) {
-    return exportSpeakers(track,plan.profiles.length,plan.turns,plan.length,progress,checkpoint);
-  }
+  plan.scan=settings?.scan!==false;
+  if(plan.profiles.length && (plan.requested===1 ||
+     (!plan.scan && !plan.overlaps.length && plan.requested<=plan.profiles.length)))
+      return exportSpeakers(track,plan.profiles.length,plan.turns,plan.length,progress,checkpoint);
   return withSeparator(settings,progress,weights,async(split,encode,gpu)=>{
-    // Continuous crosstalk can look like one uninterrupted turn. Check the
-    // longest turn acoustically before treating it as one speaker.
-    if (probe) {
-      const turn=plan.turns.reduce((a,b)=>a.end-a.start>b.end-b.start?a:b);
-      const start=Math.max(0,Math.floor((turn.start+turn.end-size)/2));
-      const x=await recording(track,start,size);
-      if (evidence(await split(x))<0.05)
-        return exportSpeakers(track,1,plan.turns,plan.length,progress,checkpoint);
-      plan.overlaps=[{start:0,end:plan.length}];
-    }
     return render(track,plan,retention,progress,checkpoint,split,encode,gpu);
   });
 }

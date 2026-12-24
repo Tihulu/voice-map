@@ -106,26 +106,3 @@ const outputs=await separateGroup(composite,{count:0,device:'wasm'},()=>{},weigh
 const used=await read(outputs,composite.meta.frames);
 console.log("Blind count on alternating and overlapping speech",used.length);
 console.log("Active lanes during the final 3 s",used.filter(x=>{const t=x.subarray(-48000);return dot(t,t)>0.1}).length);
-
-const {speechPlan}=await studio("speakers.js");
-const {withSeparator}=await studio("duet.js");
-const desc=v=>+v.toFixed(3);
-const evidence=([a,b])=>Math.min(dot(a,a),dot(b,b))/(Math.max(dot(a,a),dot(b,b))+1e-14)*(1-similarity(a,b));
-const info=async(y,encode)=>{
- const a=await encode(y[0]),b=await encode(y[1]);
- const act=Array.from({length:30},(_,i)=>evidence(y.map(v=>v.subarray(i*1600,(i+1)*1600))));
- return [desc(evidence(y)),desc(dot(a,b)),desc(act.filter(x=>x>.1).length/30)];
-};
-const plan=await speechPlan(composite,0,()=>{},weights,undefined,true);
-console.log("Regions",JSON.stringify([plan.overlaps,plan.turns,plan.profiles.length]));
-await withSeparator({device:"wasm"},progress,weights,async (split,encode)=>{
- for(const [name,x] of [
- ...sources.map((x,i)=>['solo-'+i,x]),
- ...[[0,1],[0,2],[0,3],[2,3],[1,3],[1,2],[0,1,2],[1,2,3],[0,2,3],[0,1,2,3]].map(ids=>[ids.join(''),ids.map(i=>sources[i]).reduce((a,b)=>a.map((v,i)=>v+b[i]))])
- ]) {
-   const pair=await split(x);
-   const branches=[];
-   for (const y of pair) branches.push(await info(await split(y),encode));
-   console.log('Diagnostic',name,JSON.stringify([await info(pair,encode),...branches]));
- }
-});
