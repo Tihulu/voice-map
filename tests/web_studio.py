@@ -44,6 +44,18 @@ const wav=await(await fetch('./qa.wav')).blob();
 function fileInput(id,file){const dt=new w.DataTransfer();dt.items.add(file);get(id).files=dt.files;get(id).dispatchEvent(new w.Event('change'));}
 fileInput('audioFiles',new w.File([wav],'Calibration.wav',{type:'audio/wav'}));await interact();
 ok(d.querySelectorAll('.lane').length===1&&d.querySelector('canvas').width>0,'waveform missing');
+d.querySelector('[data-view="music"]').click();
+await until(()=>d.querySelector('#musicDesk[open] [data-copy]'),'browser DAW');
+const desk = sel => d.querySelector('#musicDesk '+sel);
+desk('[data-copy]').click();
+await until(()=>desk('.daw-clip canvas')?.width>0,'copied editor track');
+desk('[data-mute]').click();
+desk('[data-close]').click();
+ok(!get('musicDesk').open && !d.querySelector('.lane').classList.contains('muted'),'independent production mix');
+d.querySelector('[data-view="music"]').click();
+await until(()=>get('musicDesk').open,'reopen browser DAW');
+ok(desk('[data-mute]').getAttribute('aria-pressed')==='true','browser DAW lost arrangement');
+desk('[data-close]').click();
 get('play').click();await until(()=>get('play').getAttribute('aria-label')==='Pause','transport');get('rewind').click();await sleep(100);if(get('play').getAttribute('aria-label')==='Pause')get('play').click();
 const control=t=>{const l=[...d.querySelectorAll('#panel label')].find(l=>l.firstChild?.textContent===t);if(!l)throw Error('Missing control '+t);return d.getElementById(l.htmlFor);};
 const press=t=>{const b=[...d.querySelectorAll('#panel button')].find(b=>b.textContent===t);if(!b)throw Error('Missing action '+t);b.click();};

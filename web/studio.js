@@ -2487,9 +2487,38 @@ function openTool(name) {
 }
 for (const b of document.querySelectorAll("[data-tab],[data-start]"))
   b.onclick = () => openTool(b.dataset.tab || b.dataset.start);
+let musicDesk, musicDialog;
+async function musicProduction() {
+  if (desktop) return openProduction("music");
+  if (recording()) throw Error("Finish your recording first.");
+  transport.pause();
+  comparison?.pause();
+  if (!musicDesk) {
+    const {createArranger} = await import("./arranger.js");
+    if (musicDesk) return;
+    musicDialog = document.createElement("dialog");
+    musicDialog.id = "musicDesk";
+    musicDialog.setAttribute("aria-label","Music production");
+    const host = document.createElement("div");
+    musicDialog.append(host);
+    document.body.append(musicDialog);
+    const close = () => {
+      if (musicDesk.recording()) return;
+      musicDesk.pause();
+      musicDialog.close();
+    };
+    musicDesk = createArranger(host,{
+      copy:()=>tracks, close,
+      save:(blob,name)=>download(blob,name,new AbortController().signal),
+    });
+    musicDialog.addEventListener("cancel",e=>{ e.preventDefault(); close(); });
+  }
+  musicDialog.showModal();
+  musicDesk.refresh();
+}
 for (const b of document.querySelectorAll("[data-view]"))
   b.onclick = () =>
-    Promise.resolve(openProduction(b.dataset.view)).catch(showError);
+    Promise.resolve(b.dataset.view==="music" ? musicProduction() : openProduction(b.dataset.view)).catch(showError);
 $("resetView").onclick = () => openTool("channel");
 $("native").onclick = () =>
   Promise.resolve(openProduction("home")).catch(showError);
@@ -2633,7 +2662,7 @@ document.addEventListener("keydown", (e) => {
     $("play").click();
   }
 });
-window.hasStudioChanges = () => !!(dirty || recording() || jobs.busy);
+window.hasStudioChanges = () => !!(dirty || recording() || jobs.busy || musicDesk?.busy());
 window.addEventListener("beforeunload", (e) => {
   if (window.hasStudioChanges()) {
     e.preventDefault();

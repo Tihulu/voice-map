@@ -258,10 +258,92 @@ function dialogueCast(d) {
   return block;
 }
 
+let musicDesk, musicLoading;
+async function saveMusic(blob, name) {
+  const response = await fetch("/api/arrangement", {
+    method:"POST", body:blob,
+    headers:{"X-Voice-Map":token, "X-Project":encodeURIComponent(project),
+      "X-Project-File":encodeURIComponent(name)},
+  });
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || "Could not save this arrangement.");
+  return result.path;
+}
+function showMusicTools(open) {
+  $("prodForm").hidden = !open;
+  $("musicDrawer").hidden = !open;
+  musicDesk.toolsButton.setAttribute("aria-expanded",String(open));
+  musicDesk.toolsButton.setAttribute("aria-pressed",String(open));
+  if (open) $("musicDrawer").scrollTop = 0;
+  else for (const player of $("prodOutput").querySelectorAll("audio")) player.pause();
+}
+function mountMusic() {
+  if (musicDesk) return Promise.resolve(musicDesk);
+  if (!musicLoading) musicLoading = import("/arranger.js").then(({createArranger})=>{
+    const host = el("div"), drawer = el("div",null,"daw-drawer");
+    host.id = "musicEditor";
+    drawer.id = "musicDrawer";
+    const head = el("div",null,"daw-drawer-title");
+    head.append(el("h2","Production tools"),btn("Close",()=>showMusicTools(false),"compact"));
+    const takes = btn("Latest takes",showLatestMusic,"compact");
+    takes.id = "musicTakes";
+    head.insertBefore(takes,head.lastChild);
+    drawer.append(head);
+    $("production").append(host,drawer);
+    musicDesk = createArranger(host,{
+      save:saveMusic,
+      tools:()=>showMusicTools(drawer.hidden),
+      blockKeys:()=>!$("jobs").hidden || !drawer.hidden,
+    });
+    musicDesk.toolsButton.setAttribute("aria-controls",drawer.id);
+    document.addEventListener("keydown",event=>{
+      if (event.key==="Escape" && !drawer.hidden && !$("production").hidden) showMusicTools(false);
+    });
+    drawer.hidden = true;
+    if (goal === "music") layoutMusic(true);
+    else host.hidden = true;
+    return musicDesk;
+  }).catch(error=>{musicLoading=null;throw error;});
+  return musicLoading;
+}
+function layoutMusic(active) {
+  const host = $("musicEditor"), drawer = $("musicDrawer");
+  $("production").classList.toggle("music-open",active);
+  host.hidden = !active;
+  if (active) {
+    drawer.append($("prodForm"),$("prodOutput"));
+    showMusicTools(false);
+    $("musicTakes").hidden = !productionResults.music?.files?.length;
+    musicDesk.refresh();
+  } else {
+    drawer.hidden = true;
+    $("prodForm").hidden = false;
+    $("production").append($("prodForm"),$("prodOutput"));
+  }
+}
+async function showLatestMusic() {
+  await mountMusic();
+  if (page !== "production" || goal !== "music") return;
+  showMusicTools(true);
+  $("musicDrawer").scrollTop = $("prodOutput").offsetTop - 60;
+}
+async function arrangeOutput(path) {
+  const response = await fetch(audioURL(path));
+  if (!response.ok) throw Error("Could not read the exported take. Check the project drive.");
+  const file = new File([await response.blob()],filename(path),{type:"audio/wav"});
+  enterGoal("music");
+  await (await mountMusic()).addFiles([file]);
+}
 function enterGoal(name) {
   if (!studioWorkflows[name]) return;
+  if (musicDesk?.recording() && name !== "music") {
+    note("Finish the recording in Music production before switching tools.",true);
+    return;
+  }
   goal = name;
   go("production");
+  if (musicDesk) layoutMusic(goal === "music");
+  else if (goal === "music") guard(mountMusic);
   drawProduction();
 }
 function drawProduction() {
@@ -641,6 +723,7 @@ function outputRows(files, labels = {}) {
     if (/\.wav$/i.test(path)) {
       row.append(
         audio(path),
+        btn("Add to arrangement",()=>arrangeOutput(path),"compact"),
         btn(
           "Use in conversation",
           () => {
@@ -675,6 +758,7 @@ function drawProductionOutputs() {
   const b = $("prodOutput");
   b.replaceChildren();
   const r = productionResults[goal];
+  if ($("musicTakes")) $("musicTakes").hidden = !r?.files?.length;
   if (r?.files?.length) {
     const card = el("article");
     card.append(el("h2", r.takes?.length ? "Music takes" : "Exports"));
@@ -705,7 +789,7 @@ function drawProductionOutputs() {
           Object.assign(productionDrafts.music, recipe);
           enterGoal("music");
           saveSoon();
-          $("prodTitle").scrollIntoView({ block: "start" });
+          if (musicDesk) showMusicTools(true);
         }
         actions.append(
           btn("Reuse settings and seed", () => use("repeat"), "compact"),
@@ -734,7 +818,10 @@ function drawRecent() {
         studioWorkflows[recent[0]][0] +
           " · " +
           filename(recent[1].files.at(-1)),
-        () => enterGoal(recent[0]),
+        async () => {
+          enterGoal(recent[0]);
+          if (recent[0] === "music") await showLatestMusic();
+        },
         "quiet",
       ),
     );
@@ -744,8 +831,13 @@ function drawRecent() {
 function productionDone(result) {
   productionResults[result.goal] = { ...result, savedAt: Date.now() };
   drawRecent();
-  if (goal === result.goal && page === "production") drawProductionOutputs();
-  note(studioWorkflows[result.goal][0] + " export complete. Open Activity to show the files.");
+  if (goal === result.goal && page === "production") {
+    drawProductionOutputs();
+    if (goal === "music" && musicDesk) musicDesk.toolsButton.title = "Production tools · New take ready";
+  }
+  note(studioWorkflows[result.goal][0] + (result.goal === "music"
+    ? " export complete. Open Production tools → Latest takes to add a track."
+    : " export complete. Open Activity to show the files."));
 }
 async function showCompute() {
   const data = await api("compute");

@@ -24,9 +24,19 @@ The installer verifies the download and app signature, updates `~/Applications/V
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
 
+## Music production
+
+Open **Music production** in the sidebar. On desktop it opens the Production Studio window. The unpaired web app has a local audio editor with **Copy editor tracks** to start from a copy of your current mix. In the desktop app you can open a saved mixer project in Production with **Open**.
+
+1. Drop one or more files, use **Add audio**, or record a microphone take at the playhead. Each file has its own channel. Use **M** to mute and **S** to solo a channel. Double-click a volume or pan slider to reset it.
+2. Click the ruler to seek. Drag across the ruler and enable **Loop** to audition a passage. Press **Space** to play or pause and **Home** to return to the start.
+3. Drag a clip to move it, or drag an edge to trim it. **Split** cuts the selected clip at the playhead. **Duplicate** adds a copy at the end of that channel. Set **BPM** and **Meter** for the grid and choose **Snap** to align edits. Grid settings leave playback speed and pitch unchanged.
+4. **Save** writes a portable `.vmap` with the full source recordings, including audio outside trimmed regions. Reopen it in Music production to keep editable clips, channel grouping, tempo and meter. The main editor shows one track per clip. If you only want to share what you hear, **Export WAV** writes the full mix as 24-bit stereo at 44.1 kHz, respecting mute, solo, gain and pan.
+5. On desktop, select **Project folder** for project saves and mixes. New files get a suffix if the name is taken. Open **Production tools** to work on additional takes or master a mix. **Add to arrangement** brings an exported WAV into the session without replacing existing tracks. Save before closing the window.
+
 ## Zoom in the editor
 
-Point at a waveform or the time ruler and spread two fingers on the trackpad to zoom in. Pinch to zoom out. The time under the pointer stays in place until you reach the edge of the recording. On a touchscreen use two fingers directly on the waveform. With a mouse, hold **Ctrl** and scroll. Regular scrolling still moves through the session.
+In either editor, point at a waveform or the time ruler and spread two fingers on the trackpad to zoom in. Pinch to zoom out. The time under the pointer stays in place until you reach the edge of the recording. On a touchscreen use two fingers directly on the waveform. With a mouse, hold **Ctrl** and scroll. Regular scrolling still moves through the session.
 
 Zoom runs continuously from **Fit** to **2048×**. Choose **Fit** from the zoom menu to see the whole session, or select a passage and click **Zoom into selection**. You can zoom during playback and background jobs without changing your selection.
 
@@ -99,7 +109,7 @@ Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same in
 | Change a voice | Reference audio, source/target blend and short A/B preview | Also installed RVC weights, retrieval indexes, model search and local training |
 | Transcribe speech | Local Whisper, timed words, Hex JSON import, SRT, WebVTT | Also compatible installed Hex Helper runtimes |
 | Repair, extract notes and narrate | Neural speech cleanup, spectral denoising, high-pass, compression, single-melody MIDI and CSV, five English, German and Turkish narrators | Also Basic Pitch and dialogue with multiple roles |
-| Advanced production | Requires a local engine | Available in the local production window or tab |
+| Music production | Multitrack arrangement, recording, mixing, project files and WAV export | Also local production tools in a separate window or tab |
 
 **Connect the browser to the desktop engine.** On the same computer, open **Engine settings → Create pairing code** in Electron. In the web studio open **Engine settings**, paste the code and select **Connect local engine**. Allow local network access and pop-ups for the studio if prompted. Codes work once within two minutes. Keep Electron running. Access is limited to this session for up to eight hours. Reloading the browser drops the in-memory key. Disconnect from Electron to revoke access. Only pair your own browser on the official site. Close any open production tabs when finished.
 
@@ -172,6 +182,8 @@ In **Vocal studio**, choose the song, then **Replace singer and rebuild the mix*
 **Model library** searches public Hugging Face cards and downloads revision-pinned compatible RVC `.pth` or `.zip` files. An `.index` belongs to its matching voice. Choose an exported RVC inference checkpoint. Model cards explain their individual usage terms. Voice Map reads metadata without executing downloaded pickle instructions and uses restricted weight loading at inference.
 
 ### Produce and edit music
+
+In the desktop window, open **Music production → Production tools**.
 
 **Generate a new song** accepts style, lyrics and musical settings. Leave lyrics empty for instrumental generation. Bracketed labels such as `[Verse]` and `[Chorus]` mark sections. Use a fixed seed to reproduce a take with the same backend. A different seed requests a different performance. Lyrics, style and timing guide a generative model and can vary in the result.
 

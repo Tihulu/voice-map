@@ -5,38 +5,125 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Voice Map • Production studio</title>
     <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/arranger.css" />
     <script defer src="/app.js"></script>
     <script defer src="/voice-tools.js"></script>
     <script defer src="/production.js"></script>
   </head>
   <body>
+    <svg class="studioSymbols" aria-hidden="true" width="0" height="0">
+      <defs>
+        <symbol id="vm-home" viewBox="0 0 24 24">
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </symbol>
+        <symbol id="vm-arrange" viewBox="0 0 24 24">
+          <path d="M3 5h18M3 12h18M3 19h18" opacity=".5" />
+          <path d="M4 5h11m-5 7h10M4 19h8" stroke-width="4" />
+        </symbol>
+        <symbol id="vm-mic" viewBox="0 0 24 24">
+          <rect x="9" y="2" width="6" height="13" rx="3" />
+          <path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8" />
+        </symbol>
+        <symbol id="vm-keys" viewBox="0 0 24 24">
+          <rect x="2" y="4" width="20" height="16" rx="2" />
+          <path d="M8.5 4v16m7-16v16" />
+          <path d="M8.5 5v8m7-8v8" stroke-width="3.5" stroke-linecap="butt" />
+        </symbol>
+        <symbol id="vm-talk" viewBox="0 0 24 24">
+          <path d="M8 16H5l-3 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v1M6 9h3" />
+          <path d="M14 10h6a2 2 0 0 1 2 2v9l-3-3h-5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2Z" />
+        </symbol>
+        <symbol id="vm-voice" viewBox="0 0 24 24">
+          <path d="M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4" />
+        </symbol>
+        <symbol id="vm-repair" viewBox="0 0 24 24">
+          <path d="m3 18 11-11 3 3L6 21H3ZM11 10l3 3M5 3v5M2.5 5.5h5M19 2v4m-2-2h4m-3 11v6m-3-3h6" />
+        </symbol>
+        <symbol id="vm-script" viewBox="0 0 24 24">
+          <path d="M14 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-5M7 8h4m-4 4h2" />
+          <path d="m12 13 8-8 2 2-8 8-3 1Z" />
+        </symbol>
+        <symbol id="vm-library" viewBox="0 0 24 24">
+          <path d="M3 4v16M7 4v16m4-16v16m4-15 5 15" />
+        </symbol>
+        <symbol id="vm-train" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="2" />
+          <path d="M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14" />
+        </symbol>
+        <symbol id="vm-chip" viewBox="0 0 24 24">
+          <rect x="5" y="5" width="14" height="14" rx="2" />
+          <rect x="9" y="9" width="6" height="6" rx="1" />
+          <path d="M9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3" />
+        </symbol>
+        <symbol id="vm-folder" viewBox="0 0 24 24">
+          <path d="M2 18V6a2 2 0 0 1 2-2h6l2 3h7a2 2 0 0 1 2 2M2 18l3-7h17l-3 9H4a2 2 0 0 1-2-2Z" />
+        </symbol>
+        <symbol id="vm-next" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6" /></symbol>
+      </defs>
+    </svg>
     <header>
-      <a class="brand" href="#" id="homeBrand"
-        ><span class="mark" aria-hidden="true"
-          ><i></i><i></i><i></i><i></i><i></i></span
-        >Voice Map</a
-      >
+      <a class="brand" href="#" id="homeBrand" aria-label="Voice Map overview">
+        <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        Voice Map
+      </a>
       <div class="headActions">
-        <button id="chooseProject" class="quiet">Project folder</button
-        ><button id="jobTab" class="statusdot">Activity</button>
+        <button id="chooseProject" class="quiet" aria-label="Project folder">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-folder" /></svg>
+          <span>Project folder</span>
+        </button>
+        <button id="jobTab" class="statusdot" aria-controls="jobs">Activity</button>
       </div>
     </header>
     <div class="shell">
       <nav class="rail" aria-label="Workspaces">
-        <button data-page="home" class="selected">Overview</button
-        ><span class="railLabel">Voice &amp; dialogue</span
-        ><button data-page="studio">Conversation</button
-        ><button data-goal="voice">Voice changer</button
-        ><button data-goal="restore">Audio repair</button
-        ><button data-goal="narrate">Script narration</button
-        ><span class="railLabel">Music</span
-        ><button data-goal="vocals">Vocal studio</button
-        ><button data-goal="music">Music production</button
-        ><button data-goal="midi">Audio to MIDI</button
-        ><span class="railLabel">Voices</span
-        ><button data-page="models">Model library</button
-        ><button data-page="training">Voice training</button
-        ><button data-page="hardware" class="railHardware">
+        <button data-page="home" class="selected">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-home" /></svg>
+          Overview
+        </button>
+        <span class="railLabel">Music</span>
+        <button data-goal="music">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-arrange" /></svg>
+          Music production
+        </button>
+        <button data-goal="vocals">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-mic" /></svg>
+          Vocal studio
+        </button>
+        <button data-goal="midi">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-keys" /></svg>
+          Audio to MIDI
+        </button>
+        <span class="railLabel">Voice &amp; dialogue</span>
+        <button data-page="studio">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-talk" /></svg>
+          Conversation
+        </button>
+        <button data-goal="voice">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-voice" /></svg>
+          Voice changer
+        </button>
+        <button data-goal="restore">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-repair" /></svg>
+          Audio repair
+        </button>
+        <button data-goal="narrate">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-script" /></svg>
+          Script narration
+        </button>
+        <span class="railLabel">Voices</span>
+        <button data-page="models">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-library" /></svg>
+          Model library
+        </button>
+        <button data-page="training">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-train" /></svg>
+          Voice training
+        </button>
+        <button data-page="hardware" class="railHardware">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-chip" /></svg>
           Compute devices
         </button>
       </nav>
@@ -44,56 +131,92 @@
         <div id="msg" role="status" hidden></div>
         <section id="home" class="page">
           <div class="pagehead">
-            <div>
-              <h1>Production studio</h1>
-              <p>Choose what you want to make.</p>
-            </div>
+            <h1>Production Studio</h1>
           </div>
+          <button class="musicEntry" data-goal="music">
+            <span class="musicCopy">
+              <strong>Music production</strong>
+              <span>Arrange audio on a multitrack timeline, mix your tracks and export the result.</span>
+              <span class="openEditor">Open editor
+                <svg class="studioIcon" aria-hidden="true"><use href="#vm-next" /></svg>
+              </span>
+            </span>
+            <svg class="arrangeArt" aria-hidden="true" viewBox="0 0 420 166" fill="none">
+              <defs>
+                <pattern id="vm-grid" width="44" height="166" patternUnits="userSpaceOnUse" x="48">
+                  <path d="M.5 0v166M11 0v5M22 0v8M33 0v5" stroke="#38454f" />
+                </pattern>
+                <path id="vm-pulse" d="M0 0v1m4-4v7m4-9v11m4-14v17m4-13v9m4-12v15m4-18v21m4-16v11m4-8v5m4-4v3m4-4v5m4-8v11m4-14v17m4-15v13m4-10v7m4-5v3m4-3v3m4-5v7m4-12v17m4-12v7m4-5v3m4-3v3" />
+                <g id="vm-waves" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                  <use href="#vm-pulse" /><use href="#vm-pulse" x="88" transform="scale(1 .8)" />
+                </g>
+                <g id="vm-clip">
+                  <rect width="189" height="30" rx="4" fill="currentColor" fill-opacity=".19" stroke="currentColor" stroke-opacity=".48" />
+                  <use href="#vm-waves" x="8" y="15" />
+                </g>
+                <g id="vm-beats">
+                  <rect width="84" height="30" rx="4" fill="currentColor" fill-opacity=".2" stroke="currentColor" stroke-opacity=".5" />
+                  <path d="M9 5v20m4-16v12m4-9v6m6-5v4m6-9v14m4-12v10m4-7v4m9-12v20m4-16v12m4-9v6m6-5v4m6-9v14m4-12v10m4-7v4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+                </g>
+              </defs>
+              <rect x="1" y="1" width="418" height="164" rx="9" fill="#12171d" stroke="#38454f" />
+              <rect x="48" y="1" width="364" height="164" fill="url(#vm-grid)" />
+              <path d="M1 15h418M1 52h418M1 89h418M1 126h418M48 1v164" stroke="#303b44" />
+              <g color="#70e3bf">
+                <use href="#vm-clip" x="54" y="19" />
+                <use href="#vm-clip" x="257" y="19" transform="translate(59 0) scale(.8 1)" />
+              </g>
+              <g color="#b4a1fb">
+                <use href="#vm-clip" x="126" y="56" />
+              </g>
+              <g color="#ffae7e">
+                <use href="#vm-beats" x="54" y="93" />
+                <use href="#vm-beats" x="142" y="93" />
+                <use href="#vm-beats" x="230" y="93" />
+                <use href="#vm-beats" x="318" y="93" />
+              </g>
+              <use href="#vm-clip" x="196" y="130" color="#84bfff" />
+              <g stroke-width="3" stroke-linecap="round">
+                <path d="M12 34h10m6 0h7" stroke="#70e3bf" />
+                <path d="M12 71h10m6 0h7" stroke="#b4a1fb" />
+                <path d="M12 108h10m6 0h7" stroke="#ffae7e" />
+                <path d="M12 145h10m6 0h7" stroke="#84bfff" />
+              </g>
+              <path d="M215 1h12v7l-6 6-6-6Z" fill="#fcfcff" />
+              <path d="M221 12v153" stroke="#fcfcff" stroke-width="1.5" />
+            </svg>
+          </button>
+          <h2 class="toolsTitle">Audio tools</h2>
           <div class="goals">
             <button class="goal" data-page="studio">
-              <strong>Separate a conversation</strong
-              ><span
-                >Export an aligned track for every speaker and assign each a
-                voice.</span
-              >
+              <svg class="studioIcon" aria-hidden="true"><use href="#vm-talk" /></svg>
+              <strong>Conversation</strong>
+              <span>Separate speakers and export aligned tracks.</span>
             </button>
             <button class="goal" data-goal="voice">
-              <strong>Change a voice</strong
-              ><span
-                >Choose a weight, compare a short passage, then convert the full
-                recording.</span
-              >
+              <svg class="studioIcon" aria-hidden="true"><use href="#vm-voice" /></svg>
+              <strong>Voice changer</strong>
+              <span>Try a new voice on a short passage before converting the full recording.</span>
             </button>
             <button class="goal" data-goal="restore">
-              <strong>Clean a recording</strong
-              ><span
-                >Remove background music, reduce noise, or polish a vocal.</span
-              >
+              <svg class="studioIcon" aria-hidden="true"><use href="#vm-repair" /></svg>
+              <strong>Audio repair</strong>
+              <span>Reduce noise, remove background music or polish a vocal.</span>
             </button>
             <button class="goal" data-goal="narrate">
-              <strong>Narrate a script</strong
-              ><span
-                >Direct a narrator or cast a dialogue and export each voice on
-                its own track.</span
-              >
+              <svg class="studioIcon" aria-hidden="true"><use href="#vm-script" /></svg>
+              <strong>Script narration</strong>
+              <span>Direct a narrator or give each character a voice of their own.</span>
             </button>
             <button class="goal" data-goal="vocals">
-              <strong>Work with a singer</strong
-              ><span
-                >Isolate a lead vocal, replace the singer, or train a voice from
-                a song.</span
-              >
-            </button>
-            <button class="goal" data-goal="music">
-              <strong>Produce music</strong
-              ><span
-                >Make alternate takes from lyrics, extend a song, or edit an
-                existing mix.</span
-              >
+              <svg class="studioIcon" aria-hidden="true"><use href="#vm-mic" /></svg>
+              <strong>Vocal studio</strong>
+              <span>Isolate a lead vocal, replace the singer or train a voice.</span>
             </button>
             <button class="goal" data-goal="midi">
-              <strong>Transcribe to MIDI</strong
-              ><span>Export pitched notes and their timings for your DAW.</span>
+              <svg class="studioIcon" aria-hidden="true"><use href="#vm-keys" /></svg>
+              <strong>Audio to MIDI</strong>
+              <span>Convert a melody to editable notes and export a MIDI file.</span>
             </button>
           </div>
           <div id="recentHome"></div>

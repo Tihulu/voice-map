@@ -84,6 +84,7 @@ jobs:
         run: |
           node tests/jobs.mjs target/web
           node tests/responsive.mjs target/web
+          node tests/arrangement.mjs target/web
       - name: Verify the optional browser connection
         if: runner.os == 'Linux'
         run: node tests/bridge.cjs && node tests/hex.cjs
@@ -137,7 +138,7 @@ jobs:
             echo "Version $tag is already published; bump the version for a new immutable package."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Pinch over the waveform or ruler to zoom around the pointer while listening or processing audio. Touchscreens and Ctrl + scroll are supported. Choose Fit in the zoom menu to see the whole session. Includes concurrent jobs and external model and project folders." *.deb *.dmg SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Music production now opens a multitrack audio editor. Record and import tracks, pinch to zoom, snap to a beat grid, split and trim clips, mix channels, and export a stereo WAV. The redesigned Production Studio keeps your arrangement open while switching tools. Save a portable project to keep the full source recordings and editable regions. Includes concurrent processing and external storage support." *.deb *.dmg SHA256SUMS
   verify-installers:
     needs: publish
     uses: ./.github/workflows/validate-install.yml

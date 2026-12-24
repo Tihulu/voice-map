@@ -2,10 +2,10 @@ import { clamp } from "./media.js";
 
 // The time axis starts after a sticky track header. Zoom changes the ruler
 // and waveforms together, without moving the playhead or editing a clip.
-export function bindTimelineZoom({ timeline, transport, duration, queue, cancelDrag }) {
-  const ruler = document.getElementById("ruler");
-  const content = document.getElementById("laneContent");
-  const menu = document.getElementById("zoom");
+export function bindTimelineZoom({ timeline, transport, duration, queue, cancelDrag,
+  ruler = document.getElementById("ruler"), content = document.getElementById("laneContent"),
+  menu = document.getElementById("zoom"), zoomRange = document.getElementById("zoomRange"),
+}) {
   const presets = Array.from(menu.options, o => Number(o.value));
   const maximum = Math.max(...presets);
   const custom = new Option();
@@ -65,7 +65,7 @@ export function bindTimelineZoom({ timeline, transport, duration, queue, cancelD
     const r = transport.range;
     center(Number(menu.value), r ? (r.from + r.to) / 2 : transport.position);
   };
-  document.getElementById("zoomRange").onclick = () => {
+  zoomRange.onclick = () => {
     const r = transport.range;
     if (!r) return;
     const ratio = 0.88 * duration() / (r.to - r.from);
