@@ -1,0 +1,508 @@
+import { atRate, pcmHeader, WaveWriter } from "./media.js";
+
+// Reverb locates turns inside each window. WeSpeaker identifies voices across windows.
+export const speakerModels = {
+  Reverb: [
+    "https://huggingface.co/csukuangfj/sherpa-onnx-reverb-diarization-v1/resolve/d6a516efb21b1d22cb1c7baae704acacaa3ff71a/model.onnx",
+    "8249e2e323f8fb0566a387d94b40a73d0b75d54ee60d02dcd729a56a5ba8ecea",
+  ],
+  WeSpeaker: [
+    "https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34/resolve/ff1ac5bca8ef11e90662b879aa923979e0bd277b/voxceleb_resnet34.onnx",
+    "9fea6516d7ad6bf0a76c7689f5a49b65d330fad6dde96c91bb4435ffbfe056a1",
+  ],
+};
+
+const rate = 16000,
+  windowSize = rate * 10,
+  stride = rate * 8;
+async function recording(track, start, size) {
+  const channels = await atRate(track.blob, track.meta, start, size, rate);
+  const x = channels[0];
+  if (channels.length > 1)
+    for (let i = 0; i < x.length; i++) x[i] = (x[i] + channels[1][i]) * 0.5;
+  return x;
+}
+
+// Kaldi-compatible 25 ms frames, a 10 ms hop and 80 triangular log-mel filters.
+// Precompute the 512-point FFT permutation and tables once for the whole recording.
+function featureExtractor() {
+  const n = 512,
+    frame = 400,
+    hop = 160,
+    bands = 80;
+  const cos = new Float32Array(n / 2),
+    sin = new Float32Array(n / 2);
+  const reverse = new Uint16Array(n),
+    win = new Float32Array(frame);
+  const real = new Float32Array(n),
+    imag = new Float32Array(n);
+  const mel = (hz) => 1127 * Math.log1p(hz / 700);
+  const low = mel(20),
+    width = (mel(rate / 2) - low) / (bands + 1);
+  const leftBand = new Int16Array(n / 2),
+    frac = new Float32Array(n / 2);
+  for (let i = 0; i < n; i++)
+    reverse[i] = (reverse[i >> 1] >> 1) | ((i & 1) << 8);
+  for (let i = 0; i < frame; i++)
+    win[i] = 0.54 - 0.46 * Math.cos((2 * Math.PI * i) / (frame - 1));
+  for (let i = 0; i < n / 2; i++) {
+    const angle = (-2 * Math.PI * i) / n;
+    cos[i] = Math.cos(angle);
+    sin[i] = Math.sin(angle);
+    const bin = (mel((i * rate) / n) - low) / width - 1;
+    leftBand[i] = Math.floor(bin);
+    frac[i] = bin - leftBand[i];
+  }
+  return (samples) => {
+    const frames = 1 + Math.floor((samples.length - frame) / hop);
+    const features = new Float32Array(frames * bands),
+      mean = new Float64Array(bands);
+    for (let t = 0; t < frames; t++) {
+      const offset = hop * t,
+        row = t * bands;
+      let dc = 0;
+      for (let j = 0; j < frame; j++) dc += samples[offset + j];
+      dc /= frame;
+      real.fill(0);
+      imag.fill(0);
+      let previous = samples[offset] - dc;
+      for (let j = 0; j < frame; j++) {
+        const sample = samples[offset + j] - dc;
+        real[reverse[j]] = (sample - 0.97 * previous) * 32768 * win[j];
+        previous = sample;
+      }
+      for (let size = 2; size <= n; size *= 2) {
+        const half = size / 2;
+        for (let base = 0; base < n; base += size) {
+          for (let j = 0; j < half; j++) {
+            const a = base + j,
+              b = a + half,
+              k = (j * n) / size;
+            const re = real[b] * cos[k] - imag[b] * sin[k],
+              im = real[b] * sin[k] + imag[b] * cos[k];
+            real[b] = real[a] - re;
+            imag[b] = imag[a] - im;
+            real[a] += re;
+            imag[a] += im;
+          }
+        }
+      }
+      for (let j = 0; j < n / 2; j++) {
+        const energy = real[j] * real[j] + imag[j] * imag[j],
+          band = leftBand[j];
+        if (band >= 0 && band < bands)
+          features[row + band] += energy * (1 - frac[j]);
+        if (band >= -1 && band < bands - 1)
+          features[row + band + 1] += energy * frac[j];
+      }
+      for (let j = 0; j < bands; j++) {
+        const v = Math.log(Math.max(1.1920929e-7, features[row + j]));
+        features[row + j] = v;
+        mean[j] += v;
+      }
+    }
+    for (let j = 0; j < bands; j++) mean[j] /= frames;
+    for (let i = 0; i < features.length; i++) features[i] -= mean[i % bands];
+    return features;
+  };
+}
+
+function dot(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
+  return sum;
+}
+function normalized(v) {
+  const norm = Math.sqrt(dot(v, v));
+  if (!Number.isFinite(norm) || norm < 1e-10)
+    throw Error("Unable to identify a voice in this passage.");
+  for (let i = 0; i < v.length; i++) v[i] /= norm;
+  return v;
+}
+
+async function infer(session, input) {
+  let output;
+  try {
+    const result = await session.run({ [session.inputNames[0]]: input });
+    output = result[session.outputNames[0]];
+    return output.data.slice();
+  } finally {
+    input.dispose();
+    output?.dispose();
+  }
+}
+
+// The seven classes describe silence, three single speakers and three overlapping pairs.
+// Assign simultaneous speech once, staying with the prior voice where possible.
+function turnRegions(logits) {
+  const masks = [0, 1, 2, 4, 3, 5, 6],
+    shift = 270,
+    firstEdge = Math.round((991 - shift) / 2);
+  const regions = [];
+  let previous = 0;
+  for (let t = 0; t < logits.length / 7; t++) {
+    const base = 7 * t;
+    let label = 0;
+    for (let i = 1; i < 7; i++)
+      if (logits[base + i] > logits[base + label]) label = i;
+    const mask = masks[label];
+    if (!mask) continue;
+    const voice = previous & mask ? previous : mask & -mask;
+    previous = voice;
+    const start = firstEdge + t * shift,
+      end = start + shift;
+    let last = regions.at(-1);
+    if (!last || last.voice !== voice || start - last.end > 0.18 * rate) {
+      last = { start, end, voice, solo: [] };
+      regions.push(last);
+    }
+    last.end = end;
+    if (label <= 3) {
+      const run = last.solo.at(-1);
+      if (run?.end === start) run.end = end;
+      else last.solo.push({ start, end });
+    }
+  }
+  return regions.filter((r) => r.end - r.start >= 0.09 * rate);
+}
+
+// A steady noise floor can be labelled as a single speaker over a long pause.
+// Exclude low-energy frames from identity estimation without gating the export.
+function activeIntervals(x) {
+  const step = rate / 50;
+  const energy = new Float32Array(x.length / step);
+  for (let i = 0; i < energy.length; i++) {
+    let power = 0;
+    for (let j = i * step; j < (i + 1) * step; j++) power += x[j] * x[j];
+    energy[i] = power / step;
+  }
+  const sorted = energy.slice().sort();
+  const floor = sorted[Math.floor(energy.length * 0.2)];
+  const threshold = Math.max(1e-10, Math.min(floor * 5, sorted.at(-1) * 0.025));
+  const runs = [];
+  for (let i = 0; i < energy.length; i++) {
+    if (energy[i] < threshold) continue;
+    const start = Math.max(0, i * step - 2 * step),
+      end = Math.min(x.length, i * step + 3 * step);
+    const prev = runs.at(-1);
+    if (prev && prev.end >= start) prev.end = end;
+    else runs.push({ start, end });
+  }
+  return runs;
+}
+
+async function detectTurns(
+  track,
+  length,
+  ort,
+  segment,
+  identify,
+  features,
+  progress,
+) {
+  const turns = [];
+  for (let pos = 0; pos < length; pos += stride) {
+    progress(
+      "WASM · finding speakers · " + Math.floor(pos / rate / 60) + " min",
+      0.03 + (0.7 * pos) / length,
+    );
+    const offset = pos - rate,
+      start = Math.max(0, offset),
+      end = Math.min(length, offset + windowSize);
+    const x = new Float32Array(windowSize);
+    x.set(await recording(track, start, end - start), start - offset);
+    let peak = 0;
+    for (const v of x) peak = Math.max(peak, Math.abs(v));
+    if (peak < 1e-5) continue;
+    const scores = await infer(
+      segment,
+      new ort.Tensor("float32", x, [1, 1, windowSize]),
+    );
+    const regions = turnRegions(scores),
+      active = activeIntervals(x);
+    for (const region of regions) {
+      const a = Math.max(pos, region.start + offset),
+        b = Math.min(length, pos + stride, region.end + offset);
+      if (b <= a) continue;
+      // Use both margins when identifying a turn but place only its central portion.
+      const clean = [];
+      for (const solo of region.solo)
+        for (const run of active) {
+          const from = Math.max(solo.start, run.start),
+            to = Math.min(solo.end, run.end);
+          if (to > from) clean.push({ start: from, end: to });
+        }
+      const duration = clean.reduce(
+        (total, run) => total + run.end - run.start,
+        0,
+      );
+      let vector = null;
+      if (duration >= 0.35 * rate) {
+        const excerpt = new Float32Array(Math.min(duration, rate * 3));
+        let n = 0;
+        for (const run of clean) {
+          const take = Math.min(run.end - run.start, excerpt.length - n);
+          excerpt.set(x.subarray(run.start, run.start + take), n);
+          n += take;
+          if (n === excerpt.length) break;
+        }
+        const data = features(excerpt);
+        vector = normalized(
+          await infer(
+            identify,
+            new ort.Tensor("float32", data, [1, data.length / 80, 80]),
+          ),
+        );
+      }
+      turns.push({
+        start: a,
+        end: b,
+        vector,
+        weight: Math.min(1, duration / (2 * rate)),
+      });
+    }
+  }
+  return turns;
+}
+
+// Ambient noise can be a strong outlier in a quiet section. A seed with at
+// least one similar turn is preferable to a lone, unrelated embedding.
+function seedSupport(sample) {
+  const best = new Float32Array(sample.length);
+  for (let i = 0; i < sample.length; i++)
+    for (let j = 0; j < i; j++) {
+      const similarity = dot(sample[i].vector, sample[j].vector);
+      best[i] = Math.max(best[i], similarity);
+      best[j] = Math.max(best[j], similarity);
+    }
+  return best.map((value) => Math.min(1, (value + 0.1) / 0.6));
+}
+function clusterSeeds(usable, count, first, support) {
+  const seeds = [first];
+  const distances = new Float32Array(usable.length).fill(2);
+  while (seeds.length < count) {
+    let best = -1,
+      choice;
+    for (let i = 0; i < usable.length; i++) {
+      const t = usable[i];
+      distances[i] = Math.min(
+        distances[i],
+        1 - dot(t.vector, seeds.at(-1).vector),
+      );
+      const score = distances[i] * Math.sqrt(t.weight) * (support?.[i] ?? 1);
+      if (score > best) {
+        best = score;
+        choice = t;
+      }
+    }
+    if (best < 1e-4) return null;
+    seeds.push(choice);
+  }
+  return seeds.map((t) => t.vector);
+}
+
+// Weighted spherical k-means. A long solo excerpt is more reliable than an interjection.
+function refine(turns, centers) {
+  let score = 0;
+  for (let iteration = 0; iteration < 12; iteration++) {
+    const sums = centers.map((v) => new Float32Array(v.length));
+    let changed = false;
+    score = 0;
+    for (const t of turns) {
+      let nearest = 0,
+        best = -Infinity;
+      for (let i = 0; i < centers.length; i++) {
+        const similarity = dot(t.vector, centers[i]);
+        if (similarity > best) {
+          nearest = i;
+          best = similarity;
+        }
+      }
+      score += best * t.weight;
+      if (t.cluster !== nearest) changed = true;
+      t.cluster = nearest;
+      const sum = sums[nearest];
+      for (let j = 0; j < sum.length; j++) sum[j] += t.vector[j] * t.weight;
+    }
+    if (!changed && iteration > 0) break;
+    if (sums.some((v) => dot(v, v) < 1e-10)) return null;
+    centers = sums.map(normalized);
+  }
+  return { score, centers };
+}
+
+function identifyTurns(turns, count) {
+  const usable = turns.filter((t) => t.vector);
+  if (usable.length < count)
+    throw Error(
+      "Too few clear speech turns. Choose fewer speakers or use a longer conversation.",
+    );
+  // Evaluate several starts on a bounded sample, then refine once on every turn.
+  const sample = usable.filter(
+    (_, i) => i % Math.ceil(usable.length / 384) === 0,
+  );
+  const candidates = sample
+    .slice()
+    .sort((a, b) => b.weight - a.weight || b.end - b.start - (a.end - a.start));
+  const support = seedSupport(sample);
+  let best;
+  for (const first of candidates.slice(0, 8)) {
+    const seeds = clusterSeeds(sample, count, first, support);
+    if (!seeds) continue;
+    const result = refine(sample, seeds);
+    if (result && (!best || result.score > best.score)) best = result;
+  }
+  const centers = best?.centers || clusterSeeds(usable, count, usable[0]);
+  const fit = centers && refine(usable, centers);
+  if (!fit)
+    throw Error(
+      "Unable to find that many distinct voices. Try a smaller speaker count.",
+    );
+  // An isolated noisy observation can straddle a window seam. Follow the
+  // adjacent continuous turn only when the embedding gives no clear match.
+  for (let i = 0; i < usable.length; i++) {
+    const t = usable[i];
+    if (dot(t.vector, fit.centers[t.cluster]) > 0.3) continue;
+    const before = usable[i - 1],
+      after = usable[i + 1];
+    if (before && before.end === t.start) t.cluster = before.cluster;
+    else if (after && after.start === t.end) t.cluster = after.cluster;
+  }
+  const order = [...new Set(usable.map((t) => t.cluster))];
+  if (order.length < count)
+    throw Error("Choose fewer speakers or use a longer conversation.");
+  let next = 0;
+  for (const t of turns) {
+    while (next < usable.length && usable[next].end <= t.start) next++;
+    if (!t.vector) {
+      const before = usable[next - 1],
+        after = usable[next];
+      const closest =
+        before && (!after || t.start - before.end < after.start - t.end)
+          ? before
+          : after;
+      t.cluster = closest.cluster;
+    }
+    t.channel = order.indexOf(t.cluster);
+  }
+}
+
+// Extend speech edges into nearby pauses without ever duplicating the input.
+function paddedTurns(turns, length) {
+  const merged = [];
+  for (const t of turns) {
+    const previous = merged.at(-1);
+    if (
+      previous &&
+      previous.channel === t.channel &&
+      t.start - previous.end <= 0.35 * rate
+    )
+      previous.end = t.end;
+    else merged.push({ channel: t.channel, start: t.start, end: t.end });
+  }
+  for (let i = 0; i < merged.length; i++) {
+    const t = merged[i],
+      after = merged[i + 1];
+    if (i === 0) t.start = Math.max(0, t.start - 0.12 * rate);
+    if (after) {
+      const midpoint = Math.round((t.end + after.start) / 2);
+      t.end = Math.min(midpoint, t.end + 0.12 * rate);
+      after.start = Math.max(midpoint, after.start - 0.12 * rate);
+    } else t.end = Math.min(length, t.end + 0.12 * rate);
+  }
+  return merged;
+}
+
+// Reuse one immutable silence blob across channels. A multi-hour conversation
+// only needs to store speech PCM once, with bounded blocks during encoding.
+async function exportSpeakers(track, count, turns, length, progress) {
+  const block = 8 * rate,
+    fade = Math.round(0.005 * rate);
+  const silence = new Blob([new Uint8Array(block * 3)]),
+    head = pcmHeader(rate, 1, length);
+  const channels = Array.from({ length: count }, () => ({
+    cursor: 0,
+    parts: [head],
+  }));
+  function pad(channel, end) {
+    while (channel.cursor < end) {
+      const n = Math.min(end - channel.cursor, block);
+      channel.parts.push(n === block ? silence : silence.slice(0, n * 3));
+      channel.cursor += n;
+    }
+  }
+  for (const { start, end, channel } of turns) {
+    const out = channels[channel];
+    pad(out, start);
+    for (let p = start; p < end; p += block) {
+      progress("Writing aligned speaker tracks", 0.74 + (0.26 * p) / length);
+      const samples = await recording(track, p, Math.min(end - p, block));
+      for (let j = 0; j < samples.length; j++)
+        samples[j] *= Math.min(
+          1,
+          (p + j - start) / fade,
+          (end - p - j - 1) / fade,
+        );
+      const writer = new WaveWriter(rate, 1);
+      writer.write([samples]);
+      out.parts.push(writer.finish().slice(44));
+      out.cursor += samples.length;
+    }
+  }
+  return channels.map((channel, i) => {
+    pad(channel, length);
+    return {
+      name: "Speaker " + (i + 1),
+      blob: new Blob(channel.parts, { type: "audio/wav" }),
+    };
+  });
+}
+
+export async function separateSpeakers(track, count, progress, weights) {
+  if (!Number.isInteger(count) || count < 2 || count > 8)
+    throw Error("Choose 2–8 speakers.");
+  const length = Math.round((track.meta.frames * rate) / track.meta.rate);
+  if (length < count * 0.35 * rate)
+    throw Error("Choose a longer conversation.");
+  const ort = await import("./vendor/ort.wasm.min.mjs");
+  ort.env.wasm.numThreads = self.crossOriginIsolated
+    ? Math.min(4, navigator.hardwareConcurrency || 1)
+    : 1;
+  ort.env.wasm.wasmPaths = new URL("./vendor/", import.meta.url).href;
+  ort.env.logLevel = "error";
+  async function load(name) {
+    progress("Preparing " + name);
+    return ort.InferenceSession.create(await weights(name, progress), {
+      executionProviders: ["wasm"],
+      graphOptimizationLevel: "basic",
+      enableCpuMemArena: false,
+      enableMemPattern: false,
+    });
+  }
+  let segment, identify, turns;
+  try {
+    segment = await load("Reverb");
+    identify = await load("WeSpeaker");
+    turns = await detectTurns(
+      track,
+      length,
+      ort,
+      segment,
+      identify,
+      featureExtractor(),
+      progress,
+    );
+  } finally {
+    await segment?.release();
+    await identify?.release();
+  }
+  progress("Matching speakers across the recording", 0.73);
+  identifyTurns(turns, count);
+  return exportSpeakers(
+    track,
+    count,
+    paddedTurns(turns, length),
+    length,
+    progress,
+  );
+}

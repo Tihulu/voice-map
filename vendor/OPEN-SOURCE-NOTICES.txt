@@ -56,3 +56,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Studio interface
+Inter Variable 5.2.6 via Fontsource · https://fontsource.org/fonts/inter
+See inter-license.txt in the web vendor directory.
+Lucide 0.544.0 · https://lucide.dev · see lucide-license.txt.
+Piper phonemization and eSpeak NG · see PIPER-NOTICES.txt.
+
+Models downloaded on demand
+Reverb segmentation · https://huggingface.co/csukuangfj/sherpa-onnx-reverb-diarization-v1
+WeSpeaker · https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34
+Refer to each model card for its terms.
+
+RVC WebUI control reference
+https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI

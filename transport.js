@@ -34,11 +34,31 @@ export class Transport {
       split.connect(gains[i], i);
       gains[i].connect(join, 0, i);
     }
-    join.connect(c.destination);
-    b = { input: split, gains, join };
+    if (!this.output) {
+      this.output = c.createGain();
+      this.output.connect(c.destination);
+      const masterSplit = c.createChannelSplitter(2);
+      this.output.connect(masterSplit);
+      this.meters = [this.meter(masterSplit, 0), this.meter(masterSplit, 1)];
+    }
+    join.connect(this.output);
+    const meter = this.meter(join);
+    b = { input: split, gains, join, meter };
     this.buses.set(id, b);
     this.levels();
     return b;
+  }
+  meter(source, channel = 0) {
+    const analyser = this.ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser, channel);
+    const wave = new Float32Array(analyser.fftSize);
+    return () => {
+      analyser.getFloatTimeDomainData(wave);
+      let peak = 0;
+      for (const sample of wave) peak = Math.max(peak, Math.abs(sample));
+      return peak;
+    };
   }
   levels() {
     const ts = this.all(),
@@ -83,7 +103,9 @@ export class Transport {
   async play() {
     if (this.playing || !this.all().length) return;
     const ctx = this.context();
+    const resumeId = this.epoch;
     await ctx.resume();
+    if (this.epoch !== resumeId || this.playing || !this.all().length) return;
     const end = endTime(this.all());
     if (this.cursor >= end - 0.004) this.cursor = 0;
     this.anchor = this.cursor;
@@ -129,8 +151,9 @@ export class Transport {
         }
         if (this.position >= end) {
           this.pause();
-          this.cursor = end;
+          this.cursor = this.loop ? 0 : end;
           this.update();
+          if (this.loop) await this.play();
         } else this.timer = setTimeout(schedule, 90);
       } catch (e) {
         if (ticket === this.epoch) {
