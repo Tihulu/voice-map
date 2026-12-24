@@ -9,7 +9,25 @@ const builtins = {
   "t.c.": "türkiye cumhuriyeti", "tl": "türk lirası",
 };
 const numbers = /(?<![\p{L}\p{N}_%/])(?<![0-9][.,:+-])([+-]?)(%[ \t]*)?([0-9]{1,2}:[0-9]{2}|[0-9]{1,12}(?:,[0-9]{1,12})?)(%?)(?![\p{L}\p{N}_%/]|[.,:+-][0-9])/gu;
-const suffixes = /(?<=[a-zçğıöşüâîû])['’ʼ](?=(?:[yns]?[aeıiuü]|n?[ıiuü]n|n?[dt][ae](?:n|ki|y[ıi][mz])?|y?l[ae]|l[ıiuü]|[ıiuü]nc[ıiuü]|[dt][ıiuü]r)(?![\p{L}\p{N}_]))/gu;
+// Keep the spelling of the name itself. Only an explicit dictionary entry
+// can change the pronunciation of a final consonant.
+const suffixes = /(?<=[a-zçğıöşüâîû]{2})['’ʼ‘]([a-zçğıöşü]{1,14})(?![\p{L}\p{N}_])/gu;
+const endings = new Set((
+  "a e ı i u ü ya ye yı yi yu yü na ne nı ni nu nü sı si su sü " +
+  "ın in un ün nın nin nun nün la le yla yle lı li lu lü " +
+  "ıncı inci uncu üncü ncı nci ncu ncü dır dir dur dür tır tir tur tür"
+).split(" "));
+for (const [roots,tails] of [
+  ["da ta nda", "yım yız sın sınız lar dır ydı ydım ydın ydık ydınız ydılar ymış ymışım ymışız ymışlar"],
+  ["de te nde", "yim yiz sin siniz ler dir ydi ydim ydin ydik ydiniz ydiler ymiş ymişim ymişiz ymişler"],
+]) {
+  for (const root of roots.split(" ")) {
+    endings.add(root);
+    for (const tail of (tails + " n ki kini kine kinin kiler kileri kilerin kilerden kilerle yken").split(" "))
+      endings.add(root + tail);
+  }
+}
+const quotes = s => s.replace(/[’ʼ‘]/gu,"'");
 const lower = s => s.normalize("NFC").replaceAll("I","ı").replaceAll("İ","i").toLowerCase().replaceAll("i\u0307","i");
 const word = c => c && /[\p{L}\p{N}_]/u.test(c);
 const tooLong = (s,n) => typeof s !== "string" || s.length > 2*n || (s.length > n && [...s].length > n);
@@ -24,7 +42,7 @@ function terms(text, dictionary) {
     const left = line.slice(0,split).trim(), right = line.slice(split+1).trim();
     if (split < 0 || !left || !right || tooLong(left,80) || tooLong(right,160))
       throw Error("Use word = reading on each line (up to 80 and 160 characters).");
-    values.set(left,right);
+    values.set(quotes(left),right);
   }
 
   // One literal pass. Do not execute user terms as regular expressions or
@@ -34,12 +52,13 @@ function terms(text, dictionary) {
     if (!groups.has(key[0])) groups.set(key[0],[]);
     groups.get(key[0]).push(key);
   }
-  const parts = [];
+  const parts = [], lookup = quotes(text);
   let last = 0, size = [...text].length;
   for (let i=0; i<text.length; i++) {
-    const keys = groups.get(text[i]);
-    if (!keys || word(text[i-1])) continue;
-    const key = keys.find(k=>text.startsWith(k,i) && !word(text[i+k.length]));
+    const keys = groups.get(lookup[i]);
+    if (!keys || word(lookup[i-1])) continue;
+    if (i >= 2 && lookup[i-1] === "'" && /\p{L}/u.test(lookup[i-2])) continue;
+    const key = keys.find(k=>lookup.startsWith(k,i) && !word(lookup[i+k.length]));
     if (!key) continue;
     const value = values.get(key);
     size += [...value].length - [...key].length;
@@ -85,7 +104,8 @@ function number(match, sign, prefix, value, suffix) {
 
 export function turkishReading(text, dictionary = "") {
   if (tooLong(text,80000)) throw Error("Use a script of up to 80,000 characters.");
-  const result = terms(lower(text),dictionary).replace(numbers,number).replace(suffixes,"");
+  const result = terms(lower(text),dictionary).replace(numbers,number)
+    .replace(suffixes,(all,ending)=>endings.has(ending) ? ending : all);
   if (tooLong(result,maximum)) throw Error("Split this expanded script into shorter sections.");
   return result;
 }

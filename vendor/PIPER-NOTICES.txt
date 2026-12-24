@@ -1,6 +1,8 @@
 Piper voice files and model cards
 https://huggingface.co/diffusionstudio/piper-voices/tree/840e38a7e26d813bd6221b78cfbaefa3585b3f71
 
+Cem · https://huggingface.co/dcx514ai/piper-tr-turkish-tts-high/tree/3e5aedb158846c9fd8f1f0f11d160b800e90328f
+
 @diffusionstudio/piper-wasm 1.0.0 · Konstantin Paulus · MIT
 https://www.npmjs.com/package/@diffusionstudio/piper-wasm/v/1.0.0
 Voice Map appends an ES module export to the JavaScript wrapper.
