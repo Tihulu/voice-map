@@ -1,5 +1,5 @@
 // Only static studio assets enter this cache. User recordings live in the open session.
-const key = "voice-map-shell-0.4.0-r2";
+const key = "voice-map-shell-0.4.0-r3";
 const shell = [
   "./",
   "./index.html",
@@ -47,14 +47,21 @@ self.addEventListener("fetch", (e) => {
     return;
   const rel = "./" + url.pathname.slice(scope.pathname.length);
   if (!shell.includes(rel) && !rel.startsWith("./vendor/")) return;
-  e.respondWith(
-    (async () => {
-      const c = await caches.open(key),
-        hit = await c.match(e.request);
-      if (hit) return hit;
-      const res = await fetch(e.request);
-      if (res.ok) await c.put(e.request, res.clone());
-      return res;
-    })(),
-  );
+  // A full cache or an unsupported partial response must not block a live render.
+  const response = (async () => {
+    let cache;
+    try {
+      cache = await caches.open(key);
+      const hit = await cache.match(e.request);
+      if (hit) return { response: hit };
+    } catch {}
+    const fetched = await fetch(e.request);
+    const save =
+      cache && fetched.status === 200 && !e.request.headers.has("Range")
+        ? cache.put(e.request, fetched.clone()).catch(() => {})
+        : undefined;
+    return { response: fetched, save };
+  })();
+  e.respondWith(response.then((value) => value.response));
+  e.waitUntil(response.then((value) => value.save).catch(() => {}));
 });
