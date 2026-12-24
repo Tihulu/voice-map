@@ -1,4 +1,5 @@
 import { connectToStudio } from "./bridge.js";
+import { cacheName, canChooseFolders, copyModels, folders } from "./storage.js";
 const $ = (id) => document.getElementById(id);
 const builtIn = window.voiceMapDesktop;
 export let desktop = builtIn;
@@ -137,7 +138,7 @@ export function engineSettings() {
   const d = $("settingsDialog");
   if (!d.open) d.showModal();
   pairing().catch((e) => panel.append(text(e.message, true)));
-  cacheInfo();
+  storagePanel();
 }
 export function openProduction(view) {
   if (!desktop) {
@@ -146,14 +147,72 @@ export function openProduction(view) {
   }
   return desktop.openProduction(view);
 }
-const cacheName = "voice-map-verified-models-v1";
+let savingFolders = false;
+async function storagePanel() {
+  const box=$("storageFolders"), message=$("storageMessage");
+  if (savingFolders) return;
+  message.textContent="";
+  box.replaceChildren();
+  await cacheInfo();
+  if (!canChooseFolders()) {
+    box.append(text("Folder access needs the desktop app or a browser with a directory picker. Downloads and the internal cache still work."));
+    return;
+  }
+  let state;
+  try { state=await folders.storageInfo(); }
+  catch(e) { message.textContent=e.message; return; }
+  const control=(label,fn)=>action(label,async()=>{
+    guard();
+    if (savingFolders) return;
+    savingFolders=true;
+    box.inert=true;
+    $("clearCache").disabled=true;
+    let result="";
+    try { result=await fn(); }
+    catch(e) { if(e.name!=="AbortError") result=e.message; }
+    finally {
+      box.inert=false;
+      savingFolders=false;
+      await storagePanel();
+      if (typeof result==="string") message.textContent=result;
+    }
+  });
+  for (const kind of ["exports","models"]) {
+    const models=kind==="models", selected=state[kind];
+    const card=document.createElement("section"), name=document.createElement("strong");
+    name.textContent=models?"Models":"Projects and exports";
+    const description=selected
+      ? selected.name+(models?" / Voice Map Models":"")+(selected.available?"":" · Reconnect drive")
+      : models?"Internal storage":"Default downloads";
+    card.append(name,text(description,selected && !selected.available));
+    const controls=document.createElement("div");
+    const update=async fn=>{
+      await fn(kind);
+      if (models && builtIn) connectedCallback();
+    };
+    controls.append(control(selected?"Change folder":"Choose folder",()=>update(k=>folders.pickStorage(k))));
+    if (selected) {
+      if (!selected.available) controls.append(control("Reconnect",()=>
+        builtIn ? folders.storageInfo() : folders.reconnectStorage(kind)));
+      controls.append(control(models?"Use internal storage":"Use downloads",()=>update(k=>folders.resetStorage(k))));
+      if (models && selected.available) controls.append(control("Copy cached models",async()=>{
+        const n=await copyModels(n=>message.textContent="Verified "+n+" files…");
+        return n ? n+" studio model files ready. The internal cache is unchanged." : "No cached studio models to copy.";
+      }));
+    }
+    card.append(controls);
+    if (models) card.append(text("Choose the parent folder of Voice Map Models. New studio models download there on demand."+
+      (builtIn?" The production voice library also follows this setting. Close Production before switching.":"")));
+    box.append(card);
+  }
+}
 async function cacheInfo() {
   try {
     const cache = await caches.open(cacheName),
       keys = await cache.keys();
     $("cacheState").textContent = keys.length
-      ? keys.length + " verified model files stored on this device."
-      : "Models download when first needed.";
+      ? keys.length + " model files in the internal studio cache."
+      : "The internal studio cache is empty.";
     $("clearCache").disabled = locked() || !keys.length;
   } catch {
     $("cacheState").textContent =
@@ -178,7 +237,7 @@ export function initEngine(onConnection, busy) {
     if (
       !locked() &&
       confirm(
-        "Delete the downloaded browser models? The next render will download them again.",
+        "Clear the internal studio cache? Files in your selected folder will stay untouched.",
       )
     ) {
       await caches.delete(cacheName);

@@ -31,6 +31,8 @@ import {
 } from "./engine.js";
 import { recorder } from "./recorder.js";
 import { repairPresets } from "./repair.js";
+import { studioProfiles, studioDefaults } from "./studio-voice.js";
+import { connectModelStore, folders, saveToFolder } from "./storage.js";
 import { narrators } from "./narration.js";
 decorate();
 let previewURLs = [],
@@ -425,6 +427,7 @@ function splitClip(t) {
         character: t.character,
         rvc: { ...t.rvc },
         repair: t.repair,
+        studioVoice: t.studioVoice,
         tune: t.tune,
       });
       parts.push(row);
@@ -539,7 +542,7 @@ function editSelection(action, target) {
     if (action === "export") {
       const clip = await clipPart(t, first, last, signal);
       signal.throwIfAborted();
-      download(clip.blob, t.name + "-selection.wav");
+      await download(clip.blob, t.name + "-selection.wav", signal);
       return "Selection exported.";
     }
     if (action === "trim") {
@@ -673,6 +676,7 @@ const conversation = {
   scan: true,
   soloRetention: 0.75,
   clean: false,
+  polish: false,
 };
 function speakers(p, t) {
   const members=t.batch?tracks.filter(x=>x.batch===t.batch):[];
@@ -692,6 +696,7 @@ function speakers(p, t) {
       mark();transport.levels();render();
     }),button("Edit channel",()=>openTool("channel"))),
     tile("Transcribe this voice","text-cursor",()=>openTool("transcript")),
+    tile("Studio Voice","mic-vocal",()=>openTool("studioVoice")),
     tile("Clean this voice","wand-sparkles",()=>openTool("repair")),
     tile("Map to another voice","mic-vocal",()=>openTool("voice")));
     return;
@@ -729,6 +734,7 @@ function speakers(p, t) {
     );
     p.append(
       tile("Transcribe this voice", "text-cursor", () => openTool("transcript")),
+      tile("Studio Voice", "mic-vocal", () => openTool("studioVoice")),
       tile("Clean this voice", "wand-sparkles", () => openTool("repair")),
       tile("Map to another voice", "mic-vocal", () => openTool("voice")),
       tile("Auto tune", "chart-spline", () => openTool("tune")),
@@ -850,9 +856,12 @@ function speakers(p, t) {
       check(
         "Clean each voice after splitting",
         conversation.clean,
-        (v) => (conversation.clean = v),
+        (v) => { conversation.clean = v; inspector(); },
       ),
     );
+  if (mode !== "speakers" && conversation.clean)
+    p.append(select("Voice treatment", [["clean","Noise reduction"],["studio","Studio Voice · Natural"]],
+      conversation.polish ? "studio" : "clean", v=>conversation.polish=v==="studio"));
   const separate = async (source, signal) => {
     const parts = await processAudio(
       {
@@ -872,7 +881,7 @@ function speakers(p, t) {
           {
             op: "repair",
             track: { blob: x.blob, meta },
-            settings: {
+            settings: conversation.polish ? studioDefaults : {
               ...repairPresets.Speech,
               denoise: 0.7,
               mix: 0.85,
@@ -916,7 +925,62 @@ function speakers(p, t) {
   if (desktop)
     p.append(tile("Load speaker tracks", "layers", loadSpeakerTracks));
 }
+function studioVoicePanel(p, t) {
+  const cfg = { ...studioDefaults, ...t.studioVoice, mode: "studio" };
+  const profiles = node("div", null, "micProfiles");
+  profiles.setAttribute("role","group");
+  profiles.setAttribute("aria-label","Mic tone");
+  const tags = {Natural:"Balanced", Bright:"More detail", Full:"Deeper lows", Warm:"Softer highs"};
+  for (const [name, tone] of Object.entries(studioProfiles)) {
+    const b = button("", () => {
+      setProfile(t,"studioVoice",{...cfg, ...tone, profile:name});
+      inspector();
+    });
+    b.setAttribute("aria-pressed",String(name===cfg.profile));
+    b.append(node("strong",name),node("small",tags[name]));
+    profiles.append(b);
+  }
+  const s = (...args) => profileSlider(t,"studioVoice",cfg,...args);
+  const amount = (name,label) => s(name,label,0,1,.01,pct);
+  const tone = node("div",null,"voiceCleanup studioCard");
+  tone.append(node("h3","Mic tone"),profiles,
+    textLine("Smooth uneven speech and soften room sound. Compare a busy passage before applying."));
+  p.append(tone, amount("mix","Studio mix"), amount("denoise","Noise reduction"));
+  const convert = async (source,signal) =>
+    (await processAudio({op:"repair",track:source,settings:cfg},signal))[0].blob;
+  effectActions(p,t,convert,{
+    label:"Enhance voice", compare:"Studio Voice", name:t.name+" · Studio",
+    message:"Enhancing speech…",
+  });
+  const group = tracks.filter(other=>
+    (other === t || !other.mute) &&
+    ((t.batch && t.batch===other.batch) || (t.pair && t.pair===other.pair)));
+  if (group.length>1) {
+    p.append(button("Enhance all "+group.length+" voices",()=>
+      work("Enhancing speaker tracks…",async signal=>{
+        const rows=[];
+        for (const target of group) {
+          const source=await effectInput(target,signal);
+          let blob=await convert(source,signal);
+          if (transport.range) blob=await patch(target,transport.range,"effect",signal,blob);
+          rows.push({...await freshVersion(target,blob,transport.range,signal),studioVoice:{...cfg}});
+        }
+        commitVersions(rows,signal);
+        return "Enhanced "+rows.length+" aligned voices. Undo restores all of them.";
+      })),textLine("Applies these settings to the whole speaker group in place. Undo restores every channel."));
+  }
+  p.append(tweaks("Tone and dynamics",
+    amount("room","Reduce room sound"),amount("deEss","Soften sibilance"),
+    amount("leveling","Level speech"),amount("warmth","Warmth"),amount("clarity","Clarity"),
+    amount("compression","Compression"),
+    s("highpass","Low cut",0,250,1,v=>v?v+" Hz":"Off"),
+    s("gateDb","Noise gate",-80,-18,1,v=>v<=-80?"Off":v+" dB"),
+    s("gainDb","Output gain",-24,18,.1,v=>v.toFixed(1)+" dB")),
+    textLine("On-device processing. Noise reduction downloads a 0.54 MB model on first use. Set it to 0% to skip the model."),
+    button("Reset Studio Voice",()=>{setProfile(t,"studioVoice",{...studioDefaults});inspector();},"compact"));
+}
 function repairPanel(p, t) {
+  p.append(tile("Studio Voice","mic-vocal",()=>openTool("studioVoice")));
   const remove=(source,signal)=>removeMusic(source,signal,processAudio);
   const card=node("div",null,"voiceCleanup");
   card.append(node("h3","Keep speech only"),
@@ -946,7 +1010,7 @@ function repairPanel(p, t) {
   p.append(
     node("h3", "Clean up audio"),
     actionRow(
-      Object.keys(repairPresets).map((n) => [n, n]),
+      Object.keys(repairPresets).filter(n=>repairPresets[n].mode!=="studio").map((n) => [n, n]),
       preset,
       (key) => {
         setProfile(t, "repair", { ...repairPresets[key], preset: key });
@@ -1353,17 +1417,24 @@ function filename(s) {
       .slice(0, 100) || "Session"
   );
 }
-function download(blob, name) {
+async function download(blob, name, signal) {
+  if (!signal)
+    return work("Saving…", async token => "Saved " + await download(blob,name,token));
   const a = node("a");
   a.download =
-    filename(name.split(".").slice(0, -1).join(".")) +
+    (filename(name.split(".").slice(0, -1).join(".")).replace(/^\.+/,"") || "Session") +
     "." +
     name.split(".").at(-1);
+  const saved = await saveToFolder(blob,a.download,signal,
+    n=>status("Saving "+a.download+"…",n));
+  if (saved) return saved;
+  signal.throwIfAborted();
   a.href = URL.createObjectURL(blob);
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return a.download;
 }
 function status(message, frac, error = false) {
   $("activity").hidden = !message;
@@ -1448,9 +1519,10 @@ async function processAudio(data, signal) {
     const w = new Worker(new URL("./process.js", import.meta.url), {
       type: "module",
     });
+    const disconnectStore = connectModelStore(w);
     const pause = $("pauseJob");
     let paused = false;
-    if (["overlap","group","speakers","split"].includes(data.op)) {
+    if (["overlap","group","speakers","split"].includes(data.op) || data.settings?.mode==="studio") {
       pause.hidden = false;
       pause.disabled = false;
       pause.textContent = "Pause";
@@ -1469,6 +1541,7 @@ async function processAudio(data, signal) {
     function close() {
       pause.hidden = true;
       pause.onclick = null;
+      disconnectStore?.();
       w.terminate();
       signal.removeEventListener("abort", cancel);
     }
@@ -1482,7 +1555,7 @@ async function processAudio(data, signal) {
         paused = true;
         pause.disabled = false;
         pause.textContent = "Resume";
-        status("Separation paused. Keep this session open.", r.fraction);
+        status("Processing paused. Keep this session open.", r.fraction);
       } else if (r.type === "progress") status(r.message, r.fraction);
       else if (r.type === "done") {
         close();
@@ -1933,6 +2006,7 @@ async function addResults(
       batch,
       transcript: results.length===1 && !muted && Math.abs(duration(source)-duration(t))<.02 ? source.transcript : undefined,
       repair: source.repair,
+      studioVoice: source.studioVoice,
       tune: source.tune,
       gain: source.gain,
       pan: source.pan,
@@ -2283,6 +2357,7 @@ const titles = {
   transcript: "Transcript",
   stems: "Stem splitter",
   repair: "Audio repair",
+  studioVoice: "Studio Voice",
   tune: "Auto tune",
   midi: "Audio to MIDI",
   narrate: "Narration",
@@ -2341,6 +2416,7 @@ function inspector() {
         "Import a mix to isolate vocals, drums, bass and other instruments.",
       repair:
         "Import a recording to reduce steady noise, remove rumble and even out loudness.",
+      studioVoice: "Import or record speech to adjust its tone, reduce room sound and balance the level.",
       midi: "Import an isolated melodic instrument or vocal to export MIDI notes.",
     };
     p.append(
@@ -2371,6 +2447,7 @@ function inspector() {
     voice,
     speakers,
     repair: repairPanel,
+    studioVoice: studioVoicePanel,
     tune: tunePanel,
     midi: midiPanel,
   })[tab](p, t);
@@ -2439,7 +2516,8 @@ function exportChannel(t) {
       if (
         t.blob.size >= 128 * 1024 * 1024 &&
         window.showSaveFilePicker &&
-        !window.voiceMapDesktop
+        !window.voiceMapDesktop &&
+        !(await folders.storageInfo()).exports
       ) {
         const file = await window.showSaveFilePicker({
           suggestedName: filename(t.name) + ".wav",
@@ -2461,7 +2539,7 @@ function exportChannel(t) {
       }
       signal.throwIfAborted();
       if (stream) await stream.close();
-      else download(new Blob(pieces, { type: "audio/wav" }), name);
+      else await download(new Blob(pieces, { type: "audio/wav" }), name, signal);
       return "Channel exported as WAV.";
     } catch (error) {
       if (stream) await stream.abort().catch(() => {});
@@ -2475,13 +2553,13 @@ $("exportTrack").onclick = () => {
 };
 $("add").onclick = $("choose").onclick = () => $("audioFiles").click();
 $("openProject").onclick = () => $("projectFile").click();
-$("saveProject").onclick = () => {
+$("saveProject").onclick = () => work("Saving project…", async signal => {
   const title = $("title").value.trim() || "Untitled session";
-  download(packProject(title, tracks, references), title + ".vmap");
+  const file=await download(packProject(title, tracks, references), title + ".vmap", signal);
   dirty = false;
   updateHistory();
-  status("Portable project saved with its audio.");
-};
+  return "Saved "+file+" with its audio.";
+});
 $("exportMix").onclick = () =>
   work("Exporting stereo mix…", async (signal) => {
     const blob = await mixdown(
@@ -2492,8 +2570,8 @@ $("exportMix").onclick = () =>
       signal,
     );
     signal.throwIfAborted();
-    download(blob, ($("title").value || "Session") + "-mix.wav");
-    return "Stereo mix exported as 24-bit WAV.";
+    const file=await download(blob, ($("title").value || "Session") + "-mix.wav",signal);
+    return "Stereo mix exported as "+file;
   });
 $("rewind").onclick = () =>
   transport.seek(transport.range?.from || 0).catch(showError);

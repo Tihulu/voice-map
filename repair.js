@@ -1,6 +1,8 @@
 import { clamp, pcmHeader, readFrames, WaveWriter } from "./media.js";
+import { studioDefaults, studioStage } from "./studio-voice.js";
 
 export const repairPresets = {
+  "Studio Voice": studioDefaults,
   Speech: {
     mode: "neural",
     denoise: 0.97,
@@ -167,6 +169,7 @@ function outputStage(
   rate,
   channels,
   { highpass, compression, gainDb, gateDb, mix },
+  polish,
 ) {
   // Butterworth high-pass in transposed direct form II. Filter state is
   // independent per channel, while gain reduction is linked for stereo.
@@ -196,17 +199,19 @@ function outputStage(
     remaining = 0;
   return (input, dry) => {
     for (let i = 0; i < input[0].length; i++) {
-      let peak = 0;
-      for (let c = 0; c < channels; c++) {
-        if (highpass) {
+      if (highpass) {
+        for (let c = 0; c < channels; c++) {
           const x = input[c][i] * norm;
           const y = x + z1[c];
           z1[c] = z2[c] - 2 * x - a1 * y;
           z2[c] = x - a2 * y;
           input[c][i] = y;
         }
-        peak = Math.max(peak, Math.abs(input[c][i]));
       }
+      if (polish) polish(input, i);
+      let peak = 0;
+      for (let c = 0; c < channels; c++)
+        peak = Math.max(peak, Math.abs(input[c][i]));
       const power = peak * peak;
       if (gateDb > -80) {
         // Reopen at the selected RMS threshold, then hold through breath
@@ -281,6 +286,7 @@ export async function repair(
   settings = {},
   progress = () => {},
   wasmDsp,
+  checkpoint,
 ) {
   const { blob, meta } = track;
   const { rate, channels, frames } = meta;
@@ -294,10 +300,12 @@ export async function repair(
     mix: 1,
     gateDb: -80,
     ...(settings.mode === "neural" ? repairPresets.Speech : {}),
+    ...(settings.mode === "studio" ? studioDefaults : {}),
     ...settings,
   };
-  if (!["neural", "spectral"].includes(values.mode))
-    throw Error("Choose a speech or spectral repair mode.");
+  if (!["neural", "spectral", "studio"].includes(values.mode))
+    throw Error("Choose a valid repair mode.");
+  const studio = values.mode === "studio";
   const options = {};
   for (const [name, min, max] of [
     ["denoise", 0, 1],
@@ -306,6 +314,7 @@ export async function repair(
     ["gainDb", -24, 18],
     ["mix", 0, 1],
     ["gateDb", -80, -18],
+    ...(studio ? ["warmth","clarity","deEss","room","leveling"].map(k=>[k,0,1]) : []),
   ]) {
     if (!Number.isFinite(values[name]))
       throw Error("Check the audio repair settings.");
@@ -314,23 +323,25 @@ export async function repair(
   const { denoise, highpass, compression, gainDb, mix, gateDb } = options;
   if (
     !mix ||
-    (!denoise && !highpass && !compression && !gainDb && gateDb === -80)
+    (!studio && !denoise && !highpass && !compression && !gainDb && gateDb === -80)
   )
     return [{ name: "Original audio", blob }];
   pcmHeader(rate, channels, frames);
   const writer = new WaveWriter(rate, channels);
-  const shape = outputStage(rate, channels, options);
+  const polish = studio ? studioStage(rate, channels, options) : null;
+  const shape = outputStage(rate, channels, options, polish);
   const write = limiter(rate, writer);
-  if (values.mode === "neural" && denoise) {
+  if ((studio || values.mode === "neural") && denoise) {
     const { speechBlocks } = await import("./denoise.js");
-    for await (const { dry, wet, end } of speechBlocks(track, progress)) {
+    for await (const { dry, wet, end } of speechBlocks(track, progress, studio)) {
+      await checkpoint?.(end / frames);
       if (denoise < 1)
         for (let c = 0; c < channels; c++)
           for (let i = 0; i < wet[c].length; i++)
             wet[c][i] = dry[c][i] + denoise * (wet[c][i] - dry[c][i]);
       shape(wet, dry);
       write(wet, end === frames);
-      progress("GTCRN · enhancing speech", end / frames);
+      progress(studio ? "Studio Voice · enhancing speech" : "GTCRN · enhancing speech", end / frames);
     }
   } else {
     let filter;
@@ -340,6 +351,7 @@ export async function repair(
       await filter.profile(track);
     }
     for (let start = 0; start < frames; start += block) {
+      await checkpoint?.(start / frames);
       const n = Math.min(block, frames - start);
       const from = filter ? Math.max(0, start - margin) : start;
       const end = filter ? Math.min(frames, start + n + margin) : start + n;
@@ -350,10 +362,10 @@ export async function repair(
         : dry.map((x) => x.slice());
       shape(output, dry);
       write(output, start + n === frames);
-      progress("Cleaning the recording", (start + n) / frames);
+      progress(studio ? "Studio Voice · shaping speech" : "Cleaning the recording", (start + n) / frames);
     }
   }
   if (writer.frames !== frames)
     throw Error("The audio repair output is incomplete.");
-  return [{ name: "Cleaned audio", blob: writer.finish() }];
+  return [{ name: studio ? "Studio Voice" : "Cleaned audio", blob: writer.finish() }];
 }

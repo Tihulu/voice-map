@@ -1,5 +1,6 @@
 // This worker accepts PCM buffers only. No inference API or user-provided URL.
 import { weights } from "./models.js";
+import { bindModelStore } from "./storage.js";
 import { env, pipeline } from "./vendor/transformers.mjs";
 
 const files = {
@@ -46,7 +47,9 @@ self.fetch = async (input, options) => {
   throw Error("Unknown speech resource.");
 };
 let asr;
-self.onmessage = async ({data:{pcm,language}}) => {
+self.onmessage = async ({data}) => {
+  if (data.op === "model-store") return bindModelStore(data.port);
+  const {pcm,language}=data;
   try {
     if (!asr) {
       progress("Loading multilingual Whisper on this device…");

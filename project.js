@@ -18,6 +18,7 @@ const simple = (t) => ({
   pair: t.pair,
   batch: t.batch,
   repair: t.repair,
+  studioVoice: t.studioVoice,
   tune: t.tune,
 });
 export function packProject(title, tracks, references = new Map()) {
@@ -132,6 +133,7 @@ export async function unpackProject(file) {
       batch: typeof t.batch === "string" ? t.batch.slice(0,40) : undefined,
       pair: typeof t.pair === "string" ? t.pair.slice(0, 40) : undefined,
       repair: t.repair && typeof t.repair === "object" ? t.repair : undefined,
+      studioVoice: t.studioVoice && typeof t.studioVoice === "object" ? t.studioVoice : undefined,
       tune: t.tune && typeof t.tune === "object" ? t.tune : undefined,
       transcript: restoreTranscript(t.transcript,meta[t.render].frames/meta[t.render].rate),
       original: blobs[t.source],

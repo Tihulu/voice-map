@@ -1994,6 +1994,14 @@ dialog::backdrop {
 .voiceCleanup h3,.voiceCleanup p {margin:0}
 .voiceCleanup .link {border:0;background:transparent;color:var(--accent);padding:3px 4px}
 .voiceCleanup .audition {margin:0}
+#panel .studioCard {margin-bottom:4px}
+.micProfiles {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.micProfiles button {display:grid;gap:4px;text-align:left;padding:10px;white-space:normal}
+.micProfiles button small {color:var(--dim);font-size:11px;font-weight:450}
+.micProfiles button[aria-pressed=true] {
+  border-color:#ad95ee;background:#3a3057;color:#e3d6ff;
+}
+.micProfiles button[aria-pressed=true] small {color:#d8c8ff}
 #scriptDock {
   margin-top:14px;
   padding:16px;
@@ -2048,3 +2056,10 @@ dialog::backdrop {
   .scriptLine {grid-template-columns:1fr;gap:3px}
   #scriptDock {padding:12px}
 }
+
+#storageFolders {display:grid;gap:10px}
+#storageFolders section {background:#1b1d26;padding:12px;border:1px solid var(--line);border-radius:10px}
+#storageFolders p,#storageMessage {overflow-wrap:anywhere;margin:6px 0}
+#storageFolders section>div {display:flex;flex-wrap:wrap;gap:6px}
+#storageFolders button,#clearCache {font-size:12px;padding:8px 10px}
+#storageFolders .warning {color:#ffd69c}
