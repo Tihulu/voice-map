@@ -34,6 +34,12 @@ Open **Music production** in the sidebar. On desktop it opens the Production Stu
 4. **Save** writes a portable `.vmap` with the full source recordings, including audio outside trimmed regions. Reopen it in Music production to keep editable clips, channel grouping, tempo and meter. The main editor shows one track per clip. If you only want to share what you hear, **Export WAV** writes the full mix as 24-bit stereo at 44.1 kHz, respecting mute, solo, gain and pan.
 5. On desktop, select **Project folder** for project saves and mixes. New files get a suffix if the name is taken. Open **Production tools** to work on additional takes or master a mix. **Add to arrangement** brings an exported WAV into the session without replacing existing tracks. Save before closing the window.
 
+### Channel controls
+
+Click **⋯** by a track name, or right-click its header in the main editor, Mixer or Production Studio. **Move up** and **Move down** change the order without changing the audio timing. **Duplicate track** copies the channel and all its clips. You can rename, mix and edit the copy separately. **Remove track** takes the channel out of the session and leaves the original audio file on disk. Use **Undo** to bring it back.
+
+Choose **Export aligned WAV** in the main editor or **Export track WAV** in Production Studio. Both write a 24-bit stereo WAV from zero to the end of the project, including gaps and the track’s volume and pan. Other channels, including soloed channels, are excluded. You can export a muted take without unmuting it. Import channel WAVs at time zero in your DAW. For the original recording without mixer settings or silence padding, use the main editor’s channel **WAV** button.
+
 ### Fill a region
 
 Select a channel, then drag across the ruler. You can also press **R** to draw directly on the track, or hold **Shift** and drag. For a whole clip, click it without dragging. Press **F** to open the region panel. **Snap** follows the time signature and tempo of the arrangement.
@@ -116,7 +122,7 @@ Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same in
 | Correct pitch | Six scales, three presets, formant control and response settings | Same |
 | Change a voice | Reference audio, source/target blend and short A/B preview | Also installed RVC weights, retrieval indexes, model search and local training |
 | Transcribe speech | Local Whisper, timed words, Hex JSON import, SRT, WebVTT | Also compatible installed Hex Helper runtimes |
-| Repair, extract notes and narrate | Neural speech cleanup, spectral denoising, high-pass, compression, single-melody MIDI and CSV, five English, German and Turkish narrators | Also Basic Pitch and dialogue with multiple roles |
+| Repair, extract notes and narrate | Neural speech cleanup, spectral denoising, high-pass, compression, single-melody MIDI and CSV, six English, German and Turkish narrators | Also Basic Pitch and dialogue with multiple roles |
 | Music production | Multitrack arrangement, recording, mixing, project files and WAV export | Also local production tools in a separate window or tab |
 
 **Connect the browser to the desktop engine.** On the same computer, open **Engine settings → Create pairing code** in Electron. In the web studio open **Engine settings**, paste the code and select **Connect local engine**. Allow local network access and pop-ups for the studio if prompted. Codes work once within two minutes. Keep Electron running. Access is limited to this session for up to eight hours. Reloading the browser drops the in-memory key. Disconnect from Electron to revoke access. Only pair your own browser on the official site. Close any open production tabs when finished.
@@ -144,7 +150,7 @@ AIFF supports mono and stereo signed PCM at 8, 16, 24 or 32 bits. AIFF-C include
 | Conversation | One audio/video file, 2–8 speakers, optional solo reference times, independent RVC weight, voice controls and short A/B preview for each track | Aligned original speaker WAVs, converted 40 kHz WAVs, final mix |
 | Voice changer | Recording, target weight, model presets and sample comparison | Full converted WAV and time-aligned A/B excerpts |
 | Audio repair | Optional background music removal with UVR MDX-Net, speech noise reduction with GTCRN, or full-bandwidth spectral cleanup for singing | Clean speech or polished vocals, plus separated stems when selected |
-| Script narration | Single narrator or up to eight speaking roles, five English/German/Turkish narrators, individual pacing and RVC mapping | Narrated WAV, or a full dialogue mix, one aligned stem per role, SRT and CSV cues |
+| Script narration | Single narrator or up to eight speaking roles, six English/German/Turkish narrators, individual pacing and RVC mapping | Narrated WAV, or a full dialogue mix, one aligned stem per role, SRT and CSV cues |
 | Vocal studio | A recording of a song. Export vocals/backing, replace the singer, or learn a voice from isolated singing | Vocal and accompaniment, cleaned vocal, converted lead and stereo remix, or an RVC weight |
 | Music production | Style prompt, original lyrics or instrumental mode, language, tempo, key, meter, seed, duration and up to four takes. Extend audio from a chosen point, add an instrument using source context, change a time range, restyle a recording, or master a mix | Stereo 48 kHz takes, full extension and separate continuation, separate new instrument and full mix, revised audio, or a two-pass loudness master |
 | Audio to MIDI | Pitched performance or isolated vocal, onset threshold, minimum note duration and General MIDI program | Standard MIDI and a CSV note list with onset, offset, pitch and amplitude |
@@ -178,6 +184,14 @@ In the mixer, use **Voice map → Installed weight · RVC** and **Preview 6 s**.
 | Output gain (−36 to +12 dB) | Adjust the track level with peak protection for positive boosts. |
 
 Use **Render A/B preview** for a 1–15 second excerpt. A start of **−1** finds the first audible passage on a sparse track. Switch between **A · Original** and **B · Converted** at the same playback position. Changes to blend or gain reuse the converted audio. When satisfied, render the full recording or all conversation tracks.
+
+### Turkish narration
+
+Choose **Turkish · Cem**, **Turkish · Fahrettin** or **Turkish · Fettah** in Narration or Script narration. In Production Studio, use **Preview narrator** to check the opening sentence before applying any output voice. It saves a short WAV in the project folder. Compare that with **Original narration** and **Mapped narration** after rendering. Voice conversion can change the clarity of consonants.
+
+Use the Turkish letters in the script. Turkish reading handles dotted and dotless I, common name suffixes, times, percentages, numbers and abbreviations. It does not guess missing accents. For a name or an abbreviation, add one entry per line in **Turkish pronunciation**, such as `DAW = dav` or `Cagil = Çağıl`. Single-speaker mode supports up to 100 entries within 4,000 characters. Dialogue has one entry per Turkish speaker. Pronunciation changes only affect the spoken input. The original script stays in the editor and subtitles.
+
+The first use downloads the selected voice. [Cem](https://huggingface.co/dcx514ai/piper-tr-turkish-tts-high/tree/3e5aedb158846c9fd8f1f0f11d160b800e90328f) uses a separate 24 kHz Piper model and a dedicated local desktop runtime. Model downloads use the configured model storage. Speech processing runs locally.
 
 ### Direct a dialogue
 

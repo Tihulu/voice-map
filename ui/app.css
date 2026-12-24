@@ -907,3 +907,8 @@ summary::marker {
   main > footer { font-size: 11px; }
   .model, .output, .hit { grid-template-columns: minmax(0, 1fr); }
 }
+.narratorCheck { display:flex; flex-wrap:wrap; gap:7px 12px; align-items:center; padding:10px 12px; border:1px solid var(--line,#394357); border-radius:8px; background:#141a24; }
+.narratorCheck .hint { margin:0; flex:1 1 175px; }
+.dryAudition { width:100%; color:#b9c9de; display:grid; gap:5px; }
+.dryAudition:empty { display:none; }
+.dryAudition audio { width:100%; height:33px; }

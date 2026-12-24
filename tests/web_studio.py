@@ -41,6 +41,32 @@ const ok=(v,s)=>{if(!v)throw Error(s);};
 try{await until(()=>w.studioReady,'startup');const d=w.document,get=id=>d.getElementById(id);
 const errors=[];w.addEventListener('error',e=>errors.push(e.message));const interact=async()=>{await sleep(0);await until(()=>!w.studioBusy(),'render');if(get('activity').classList.contains('error'))throw Error(get('activityText').textContent);};
 const wav=await(await fetch('./qa.wav')).blob();
+const dry=(await readFrames(wav,await inspectWave(wav),0,88200))[0];
+const captures=[];w.HTMLAnchorElement.prototype.click=function(){captures.push([this.download,this.href]);};
+async function menuAction(trigger,selector){
+  ok(trigger&&!trigger.disabled,'missing menu trigger for '+selector);
+  trigger.click();
+  await until(()=>d.querySelector(selector)?.getClientRects().length,selector);
+  const action=d.querySelector(selector);
+  ok(!action.disabled,'disabled '+selector);
+  action.click();
+  await sleep(0);
+}
+// Both editors should print only the requested channel, even while it is
+// muted and another channel is solo. Compare the complete render against
+// the original fixture, including placement, fader gain and hard-right pan.
+async function alignedChannel(expectedName,repeats,offset){
+  await until(()=>captures.length===1,'aligned channel download');
+  const [filename,url]=captures.pop();
+  ok(expectedName.test(filename),'unexpected track export name '+filename);
+  const blob=await(await fetch(url)).blob(),meta=await inspectWave(blob);
+  ok(meta.rate===44100&&meta.channels===2&&meta.bits===24&&meta.frames===offset+repeats*dry.length,
+    'aligned track format or duration');
+  const [left,right]=await readFrames(blob,meta,0,meta.frames), gain=10**(-6/20);
+  ok(left.every(v=>Math.abs(v)<1e-6),'other channel leaked or pan ignored');
+  ok(right.every((v,i)=>Math.abs(v-(i<offset?0:gain*dry[(i-offset)%dry.length]))<1e-6),
+    'muted track missing, gain ignored or channel misplaced');
+}
 function fileInput(id,file){const dt=new w.DataTransfer();dt.items.add(file);get(id).files=dt.files;get(id).dispatchEvent(new w.Event('change'));}
 fileInput('audioFiles',new w.File([wav],'Calibration.wav',{type:'audio/wav'}));await interact();
 ok(d.querySelectorAll('.lane').length===1&&d.querySelector('canvas').width>0,'waveform missing');
@@ -66,6 +92,50 @@ desk('[data-apply]').click();
 ok(desk('.daw-clip span').textContent==='Alternate.wav','replacement label');
 desk('[data-undo]').click();
 ok(desk('.daw-clip').dataset.clip===wavClip,'take undo');
+{
+  const rows=()=>d.querySelectorAll('#musicDesk .daw-track');
+  const channel=(i,action)=>menuAction(rows()[i].querySelector('[data-track-menu]'),
+    '#musicDesk .daw-track-menu [data-track-action='+action+']');
+  const title=i=>rows()[i].querySelector('.daw-name').value;
+  const clips=i=>Array.from(rows()[i].querySelectorAll('.daw-clip'),c=>c.dataset.clip);
+  const source=rows()[0].dataset.track, original=title(0);
+  desk('[data-duplicate]').click();
+  const regions=clips(0);
+  ok(regions.length===2,'second region missing');
+  await channel(0,'duplicate');
+  const copy=rows()[1].dataset.track, copied=clips(1);
+  ok(rows().length===2&&copy!==source&&title(1)===original+' copy','production channel copy');
+  ok(copied.length===2&&new Set([...regions,...copied]).size===4,'production copy shared region IDs');
+  await channel(1,'rename');
+  const field=rows()[1].querySelector('.daw-name');
+  await until(()=>d.activeElement===field,'production rename focus');
+  field.value='Desk Print';
+  field.dispatchEvent(new w.Event('change',{bubbles:true}));
+  field.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  await channel(1,'up');
+  ok(rows()[0].dataset.track===copy&&title(0)==='Desk Print'&&title(1)===original,'production move up and rename');
+  await channel(0,'down');
+  ok(rows()[0].dataset.track===source&&clips(1).join()===copied.join(),'production move down');
+  const [gain,pan]=rows()[1].querySelectorAll('.daw-fader input[type=range]');
+  for(const [slider,value] of [[gain,-6],[pan,1]]){
+    slider.value=value;
+    slider.dispatchEvent(new w.Event('input'));
+    slider.dispatchEvent(new w.Event('change'));
+  }
+  rows()[0].querySelector('[data-solo]').click();
+  rows()[1].querySelector('[data-mute]').click();
+  await channel(1,'export');
+  await alignedChannel(/-02-Desk Print\.wav$/,2,0);
+  await until(()=>!desk('[data-export]').disabled,'production channel save');
+  ok(rows()[0].querySelector('[data-solo]').getAttribute('aria-pressed')==='true'&&
+     rows()[1].querySelector('[data-mute]').getAttribute('aria-pressed')==='true','production export changed mixer');
+  await channel(1,'remove');
+  ok(rows().length===1&&rows()[0].dataset.track===source,'production remove');
+  desk('[data-undo]').click();
+  ok(title(1)==='Desk Print'&&clips(1).join()===copied.join(),'production undo removal');
+  for(let n=0;n<16&&(rows().length>1||clips(0).length>1);n++)desk('[data-undo]').click();
+  ok(rows().length===1&&clips(0).join()===wavClip&&title(0)===original,'production restore channel edits');
+}
 desk('[data-mute]').click();
 desk('[data-close]').click();
 ok(!get('musicDesk').open && !d.querySelector('.lane').classList.contains('muted'),'independent production mix');
@@ -76,9 +146,63 @@ desk('[data-close]').click();
 get('play').click();await until(()=>get('play').getAttribute('aria-label')==='Pause','transport');get('rewind').click();await sleep(100);if(get('play').getAttribute('aria-label')==='Pause')get('play').click();
 const control=t=>{const l=[...d.querySelectorAll('#panel label')].find(l=>l.firstChild?.textContent===t);if(!l)throw Error('Missing control '+t);return d.getElementById(l.htmlFor);};
 const press=t=>{const b=[...d.querySelectorAll('#panel button')].find(b=>b.textContent===t);if(!b)throw Error('Missing action '+t);b.click();};
-const captures=[];w.HTMLAnchorElement.prototype.click=function(){captures.push([this.download,this.href]);};
 const adjust=(l,type,v)=>{const a=control(l);a.value=v;a.dispatchEvent(new w.Event(type));};
 const tool=name=>d.querySelector('[data-tab='+name+']').click(),lanes=()=>d.querySelectorAll('.lane').length;
+{
+  tool('channel');
+  const row=i=>d.querySelectorAll('#lanes .lane')[i];
+  const channel=(i,action)=>menuAction(row(i).querySelector('.channelMore'),
+    '#channelMenu [data-channel-action='+action+']');
+  const title=i=>row(i).querySelector('.laneTitle').textContent;
+  const source=row(0).dataset.id, original=title(0);
+  await channel(0,'duplicate');
+  const copy=row(1).dataset.id;
+  ok(lanes()===2&&source!==copy&&title(1)===original+' copy'&&row(1).classList.contains('selected'),
+    'editor channel duplicate');
+  await channel(1,'rename');
+  await until(()=>get('renameChannel').open,'channel rename dialog');
+  get('channelName').value='Editor Print';
+  get('applyChannelName').click();
+  await until(()=>!get('renameChannel').open&&title(1)==='Editor Print','editor rename');
+  await channel(1,'up');
+  ok(row(0).dataset.id===copy&&title(1)===original&&row(0).classList.contains('selected'),'editor move up');
+  ok(d.querySelector('#strips .strip').dataset.id===copy,'mixer order out of sync');
+  tool('mixer');
+  d.querySelector('#console .stripHead').dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+  ok(!get('channelMenu').hidden&&d.querySelector('#channelMenu [data-channel-action=up]').disabled,
+    'mixer context menu or first-track boundary');
+  d.querySelector('#channelMenu [data-channel-action=down]').click();
+  await until(()=>d.querySelector('#console .strip').dataset.id===source,'mixer move down');
+  tool('channel');
+  ok(row(0).dataset.id===source&&row(1).dataset.id===copy&&row(1).classList.contains('selected'),'editor move down');
+  adjust('Start on timeline (seconds)','change',.5);
+  adjust('Gain','input',-6);
+  adjust('Pan','input',1);
+  const toggle=(i,k)=>row(i).querySelectorAll('.laneButtons .ms')[k];
+  toggle(0,1).click();
+  await until(()=>toggle(0,1).getAttribute('aria-pressed')==='true','editor solo source');
+  toggle(1,0).click();
+  await until(()=>toggle(1,0).getAttribute('aria-pressed')==='true','editor mute duplicate');
+  await channel(1,'export');
+  await alignedChannel(/^Editor Print-aligned\.wav$/,1,22050);
+  await interact();
+  ok(toggle(0,1).getAttribute('aria-pressed')==='true'&&toggle(1,0).getAttribute('aria-pressed')==='true',
+    'editor export changed mixer');
+  const confirm=w.confirm;
+  try{
+    w.confirm=()=>false;
+    await channel(1,'remove');
+    ok(lanes()===2,'editor ignored cancelled removal');
+    w.confirm=()=>true;
+    await channel(1,'remove');
+  }finally{w.confirm=confirm;}
+  ok(lanes()===1&&row(0).dataset.id===source,'editor removed wrong channel');
+  get('undo').click();
+  ok(lanes()===2&&row(1).dataset.id===copy&&title(1)==='Editor Print','editor undo removal');
+  for(let n=0;n<16&&lanes()>1;n++)get('undo').click();
+  ok(lanes()===1&&row(0).dataset.id===source&&!row(0).classList.contains('muted')&&title(0)===original,
+    'editor restore channel edits');
+}
 tool('mixer');ok(d.querySelectorAll('#console .strip').length===1&&!get('console').hidden,'mixer');
 tool('channel');const ruler=get('ruler'),box=ruler.getBoundingClientRect();ruler.dispatchEvent(new w.MouseEvent('click',{clientX:box.left+box.width/2}));await sleep(50);
 press('Split at playhead');await sleep(50);await interact();ok(lanes()===2,'split');get('undo').click();ok(lanes()===1,'undo');get('redo').click();ok(lanes()===2,'redo');get('undo').click();
@@ -139,7 +263,7 @@ get('exportMix').click();await sleep(50);await interact();const mix=await(await 
 get('saveProject').click();await until(()=>captures.length===1,'project export');await interact();const [name,url]=captures.pop();ok(name==='Stereo test.vmap','project title');const project=await(await fetch(url)).blob();w.confirm=()=>true;
 fileInput('projectFile',new w.File([project],name));await interact();ok(d.querySelectorAll('.lane').length===2&&get('title').value==='Stereo test','project reopen');
 d.querySelector('[data-tab=voice]').click();ok(get('panel').textContent.includes('Target reference.wav'),'reference missing after reopening');const solo=d.querySelectorAll('.ms')[3];solo.click();await until(()=>d.querySelectorAll('.ms')[3].getAttribute('aria-pressed')==='true','solo');
-const sw=new WaveWriter(44100,2),dry=(await readFrames(wav,await inspectWave(wav),0,88200))[0];
+const sw=new WaveWriter(44100,2);
 sw.write([dry,Float32Array.from(dry,x=>-.6*x)]);
 fileInput('audioFiles',new w.File([sw.finish()],'Interview.wav',{type:'audio/wav'}));
 await interact();tool('speakers');
@@ -172,7 +296,7 @@ tool('channel');checkOutside(origA,await channelSamples());
 get('clearRange').click();ok(get('editActions').hidden,'selection not cleared');
 const {checkMultitasking}=await import('./multitask_probe.js');
 await checkMultitasking({w,d,get,ok,until,interact,fileInput,tool,press,setTime,captures,dry});
-ok(!errors.length,'browser errors '+errors.join(';'));await fetch('./qa-result',{method:'POST',body:'PASS · parallel jobs, queue, pause, cancellation, independent ranges, playback and edits, mixer, split, undo/redo, repair, MIDI, RVC presets, preview, WAV import, waveform, transport, 220→440 Hz, original length, voice bypass, mute/solo, pan, aligned 24-bit mix, portable project, stereo mics, selection swap and undo, silence, Auto tune, paired cleaning and intact surrounding samples'});
+ok(!errors.length,'browser errors '+errors.join(';'));await fetch('./qa-result',{method:'POST',body:'PASS · editor and production channel menus, track order, copies, rename, delete/undo, isolated muted WAV exports, parallel jobs, queue, pause, cancellation, independent ranges, playback and edits, mixer, split, undo/redo, repair, MIDI, RVC presets, preview, WAV import, waveform, transport, 220→440 Hz, original length, voice bypass, mute/solo, pan, aligned 24-bit mix, portable project, stereo mics, selection swap and undo, silence, Auto tune, paired cleaning and intact surrounding samples'});
 }catch(e){await fetch('./qa-result',{method:'POST',body:'FAIL '+e.stack});}</script>"""
 
 

@@ -86,6 +86,7 @@ jobs:
           node tests/responsive.mjs target/web
           node tests/arrangement.mjs target/web
           node tests/regions.mjs target/web
+          node tests/turkish.mjs target/web
       - name: Verify the optional browser connection
         if: runner.os == 'Linux'
         run: node tests/bridge.cjs && node tests/hex.cjs
@@ -101,6 +102,8 @@ jobs:
           path: ${{ runner.temp }}/voice-map-studio.png
       - name: Test real speaker separation and aligned exports
         run: python3 tests/engine_smoke.py "target/${{ matrix.target }}/release/voice-map"
+      - name: Validate the Turkish voices and the external model folder
+        run: python3 tests/narrator_smoke.py
       - name: Validate local production workflows with real models
         env:
           VM_TEST_AUDIO_EDIT: '1'
@@ -139,7 +142,7 @@ jobs:
             echo "Version $tag is already published; bump the version for a new immutable package."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Select audio on the ruler or Shift-drag a region, then press F. Compare up to four local AI Fill alternatives in the desktop editor before applying a take. Loop an existing clip or import a replacement on desktop and web. Includes the redesigned Production Studio, anchored pinch zoom, faster local window startup, external folders and concurrent processing." *.deb *.dmg SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Open the menu next to a channel to reorder, rename, duplicate, remove or export that track as an aligned WAV. Try Turkish · Cem and add your own pronunciation entries. Preview the original narrator before converting the voice. Includes AI Fill in Production Studio, two-finger timeline zoom, concurrent editing and external storage." *.deb *.dmg SHA256SUMS
   verify-installers:
     needs: publish
     uses: ./.github/workflows/validate-install.yml

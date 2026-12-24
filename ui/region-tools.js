@@ -10,7 +10,10 @@ async function requestRegionEdit(reference, settings, progress, signal) {
   if (target !== project) throw Error("The project folder changed. Start the fill again.");
   progress("Queued · See Activity for progress and cancellation.");
   const result = await new Promise((resolve,reject)=>{
-    const task = {resolve,reject};
+    const task = {resolve, reject,
+      name: "AI Fill · " + settings.takes + (settings.takes === 1 ? " take" : " takes"),
+      ready: "Fill ready. Open Music production → AI Fill to compare takes.",
+    };
     launch("recipe",{
       goal:"music",mode:"rework",source,
       prompt:settings.prompt,bpm:settings.bpm,meter:String(settings.meter),
