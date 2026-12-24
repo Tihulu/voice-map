@@ -254,6 +254,8 @@ async function run(){
  console.log("PASS · Eight consecutive secondary editor starts after offline work");
  clearTimeout(deadline);
  await page.bringToFront();
+ if (await page.locator("#jobDrawer").isVisible()) await page.locator("#jobToggle").click();
+ await page.locator('[data-tab="channel"]').click();
  const numTracks = await page.locator(".lane").count();
  await page.locator(".lane .channelMore").first().click();
  await page.locator('[data-channel-action="duplicate"]').click();
