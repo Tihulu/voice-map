@@ -1,8 +1,8 @@
 # Voice Map Studio
 
-Voice Map is a local multitrack audio studio for Debian, Ubuntu and Pop!_OS on x86-64 and for Apple Silicon Macs on macOS 14 or newer. The Electron desktop app includes a Rust engine for long recordings, production and RVC. The GitHub Pages edition runs the arrangement and audio processors in your browser. Model downloads are on demand. Imported recordings, voice references and renders stay on your device.
+Voice Map is a local multitrack audio studio. **[Open Web Studio](https://tihulu.github.io/voice-map/)** to separate overlapping voices, clean up recordings and edit tracks directly in your browser.
 
-[Open the WebAssembly studio](https://tihulu.github.io/voice-map/)
+The Electron desktop app includes a Rust engine for long recordings, production and RVC. It runs on Debian, Ubuntu and Pop!_OS on x86-64 and on Apple Silicon Macs with macOS 14 or newer. Models download on demand. Imported recordings, voice references and renders stay on your device.
 
 ## Install
 
