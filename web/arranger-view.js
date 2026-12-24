@@ -1,6 +1,10 @@
 import { clamp } from "./media.js";
 
 const paths = {
+  up: "M5 10 12 3l7 7M12 3v18",
+  down: "M5 14l7 7 7-7M12 3v18",
+  rename: "m4 15 11-11 5 5L9 20l-6 1zM12 7l5 5M14 21h7",
+  more: "M5 11a1 1 0 1 1 0 2 1 1 0 1 1 0-2m7 0a1 1 0 1 1 0 2 1 1 0 1 1 0-2m7 0a1 1 0 1 1 0 2 1 1 0 1 1 0-2",
   fill: "M10 3c1 6 2 7 8 8-6 1-7 2-8 9-1-7-2-8-8-9 6-1 7-2 8-8ZM19 2v5m-2.5-2.5h5m-3 11v5m-2.5-2.5h5",
   rangeTool: "M7 3H4v18h3m10-18h3v18h-3M8 11v2m4-5v8m4-6v4",
   open: "M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8z",
@@ -114,6 +118,114 @@ export function createView(root, options) {
 }
 
 export const palette = ["#62e1bb","#86afff","#f9bb76","#cb9cff","#ff909c","#71d8ed","#c5de76","#ff9f70"];
+
+// Keep the menu outside the scrolling canvas so the last track and narrow
+// windows have the same controls. Never interpolate a user-entered name.
+export function createTrackMenu(root, enabled, perform) {
+  const menu = document.createElement("div");
+  menu.className = "daw-track-menu";
+  menu.setAttribute("role","menu");
+  menu.id = "track-actions-" + crypto.randomUUID();
+  menu.hidden = true;
+  root.append(menu);
+  const title = document.createElement("strong");
+  menu.append(title);
+  let current;
+  const actions = [
+    ["rename","Rename track"], ["up","Move up"], ["down","Move down"],
+    ["duplicate","Duplicate track"], ["export","Export track WAV"], ["remove","Remove track"],
+  ].map(([key,label]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role","menuitem");
+    b.tabIndex = -1;
+    b.dataset.trackAction = key;
+    b.innerHTML = icon(key === "remove" ? "delete" : key);
+    b.append(label);
+    if (key === "export") b.title = "Aligned from zero to project end, with volume and pan. Ignores mute and solo.";
+    if (key === "remove") b.title = "Remove all clips on this track. Undo to restore.";
+    b.onclick = () => {
+      if (!current) return;
+      const { track } = current;
+      close(true);
+      if (enabled(track,key)) perform(track,key);
+    };
+    menu.append(b);
+    return b;
+  });
+  function close(restore = false) {
+    if (!current) return;
+    const { anchor } = current;
+    current = null;
+    menu.hidden = true;
+    anchor.setAttribute("aria-expanded","false");
+    if (restore) anchor.focus({ preventScroll:true });
+  }
+  function open(track,anchor,last = false) {
+    close();
+    current = {track,anchor};
+    anchor.setAttribute("aria-expanded","true");
+    menu.setAttribute("aria-label",track.name + " track actions");
+    title.textContent = track.name;
+    menu.style.setProperty("--color",palette[track.color]);
+    for (const b of actions) b.disabled = !enabled(track,b.dataset.trackAction);
+    const bounds = root.getBoundingClientRect(), at = anchor.getBoundingClientRect();
+    const top = Math.max(0,-bounds.top) + 4;
+    const bottom = Math.min(innerHeight,bounds.bottom) - bounds.top - 4;
+    menu.style.maxHeight = Math.max(0,bottom - top) + "px";
+    menu.hidden = false;
+    menu.style.left = clamp(at.right - bounds.left + 5,4,bounds.width - menu.offsetWidth - 4) + "px";
+    menu.style.top = clamp(at.top - bounds.top - 5,top,bottom - menu.offsetHeight) + "px";
+    const focus = actions.filter(b=>!b.disabled).at(last ? -1 : 0);
+    if (!focus) return close(true);
+    focus.focus({preventScroll:true});
+    menu.scrollTop = last ? menu.scrollHeight : 0;
+  }
+  function attach(strip,track) {
+    const anchor = document.createElement("button");
+    anchor.type = "button";
+    anchor.dataset.trackMenu = "";
+    anchor.innerHTML = icon("more");
+    anchor.title = "Track actions";
+    anchor.setAttribute("aria-label","Track actions for " + track.name);
+    anchor.setAttribute("aria-haspopup","menu");
+    anchor.setAttribute("aria-controls",menu.id);
+    anchor.setAttribute("aria-expanded","false");
+    anchor.onclick = () => current?.anchor === anchor ? close() : open(track,anchor);
+    anchor.onkeydown = e => {
+      if (!["ArrowDown","ArrowUp"].includes(e.key)) return;
+      e.preventDefault();
+      open(track,anchor,e.key === "ArrowUp");
+    };
+    strip.oncontextmenu = e => {
+      if (e.target.closest("input")) return;
+      e.preventDefault();
+      open(track,anchor);
+    };
+    strip.querySelector(".daw-channel").append(anchor);
+    return anchor;
+  }
+  menu.onkeydown = e => {
+    e.stopPropagation();
+    if (e.key === "Tab") return close(true);
+    if (e.key === "Escape") { e.preventDefault(); return close(true); }
+    const list = actions.filter(b=>!b.disabled);
+    const i = list.indexOf(e.target);
+    const next = { ArrowUp:i - 1, ArrowDown:i + 1, Home:0, End:list.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    list[(next + list.length) % list.length].focus();
+  };
+  const outside = e => {
+    if (current && !menu.contains(e.target) && !current.anchor.contains(e.target)) close();
+  };
+  document.addEventListener("pointerdown",outside,true);
+  document.addEventListener("focusin",outside,true);
+  window.addEventListener("blur",()=>close());
+  window.addEventListener("resize",()=>close());
+  return { close, attach };
+}
+
 export const span = c => (c.last - c.first) / c.meta.rate;
 export const stamp = seconds => {
   const ms = Math.round(seconds * 1000);

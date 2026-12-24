@@ -208,6 +208,14 @@ function updateHistory() {
   $("redo").disabled = !canRestore("redo");
   $("sessionState").textContent = dirty ? "Unsaved changes" : "";
 }
+// Selection and range changes do not create undo entries of their own.
+// Capture the editor context immediately before a structural edit.
+function rememberSelection() {
+  if (journal.last) {
+    journal.last.range = transport.range;
+    journal.last.selected = selected;
+  }
+}
 function mark(field = null) {
   if (journal.last && (!field || field !== journal.field)) {
     journal.undo.push(journal.last);
@@ -281,8 +289,7 @@ function renderMixer() {
     c.style.setProperty("--track", colors[t.color]);
     c.dataset.id = t.id;
     c.classList.toggle("selected", selected === t.id);
-    const head = button(t.name, () => choose(t), "laneSelect");
-    head.title = t.name;
+    const head = channelHeading(t, rack);
     const toggles = group();
     for (const [field, caption] of [
       ["mute", "Mute"],
@@ -1325,6 +1332,17 @@ const draft = {
   rhythmVariation: 0.8,
 };
 function narrationPanel(p) {
+  const reading = node("div", null, "field");
+  const legend = node("label", "Turkish pronunciation");
+  const aliases = node("textarea");
+  aliases.id = legend.htmlFor = "narratorReadings";
+  aliases.maxLength = 4000;
+  aliases.rows = 2;
+  aliases.value = draft.pronunciations ?? "";
+  aliases.placeholder = "DAW = dav";
+  aliases.oninput = () => { draft.pronunciations = aliases.value; };
+  reading.append(legend, aliases, textLine("Use Turkish letters, including ı, ş and ğ. Optional, one word = reading per line."));
+  reading.hidden = !draft.language.startsWith("tr");
   const script = node("textarea");
   script.value = draft.text;
   script.placeholder = "Write or paste the script…";
@@ -1368,8 +1386,12 @@ function narrationPanel(p) {
       "Narrator",
       Object.entries(narrators),
       draft.language,
-      (v) => (draft.language = v),
+      (v) => {
+        draft.language = v;
+        reading.hidden = !v.startsWith("tr");
+      },
     ),
+    reading,
     slider(
       "Speaking speed",
       draft.speed,
@@ -1474,6 +1496,8 @@ function lock() {
   // Replacing an entire project is exclusive. Routine work leaves playback,
   // navigation, other tracks and the mixer available.
   const loading = jobs.exclusive;
+  if (loading) closeChannelMenu();
+  else if (activeMenu) updateChannelMenu(activeMenu.t);
   $("openProject").disabled = jobs.busy;
   $("openProject").title = jobs.busy ? "Wait for jobs to finish before replacing this session." : "Open a .vmap project";
   for (const id of ["add","choose","record","recordTake","title"]) $(id).disabled = loading;
@@ -1492,10 +1516,7 @@ function validateCommit(signal) {
   signal.throwIfAborted();
   const job = jobFor(signal);
   verifySources(job);
-  if (journal.last) {
-    journal.last.range = transport.range;
-    journal.last.selected = selected;
-  }
+  rememberSelection();
   return job;
 }
 function following(job) {
@@ -1745,7 +1766,201 @@ function seek(e, el) {
 function drawAll() {
   timeline.draw();
 }
+// A single menu lives outside the scrolling lanes and mixer. Keep the track
+// object itself, not a row number that could change as a job finishes.
+const channelMenu = $("channelMenu");
+let activeMenu;
+function channelHeading(t, rack) {
+  const row = node("div", null, "stripHead");
+  const name = button(t.name, () => choose(t), "laneSelect");
+  if (rack === $("lanes")) name.classList.add("laneTitle");
+  name.title = t.name;
+  const more = node("button", null, "channelMore");
+  more.type = "button";
+  more.title = "Track actions · " + t.name;
+  more.setAttribute("aria-label", more.title);
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-controls", channelMenu.id);
+  more.setAttribute("aria-expanded", "false");
+  more.onclick = () => {
+    if (activeMenu?.trigger === more) closeChannelMenu(true);
+    else showChannelMenu(t, more, rack);
+  };
+  row.oncontextmenu = e => {
+    e.preventDefault();
+    showChannelMenu(t, more, rack);
+  };
+  row.append(name, more);
+  return row;
+}
+function closeChannelMenu(restoreFocus = false) {
+  if (!activeMenu) return;
+  const {trigger} = activeMenu;
+  activeMenu = null;
+  channelMenu.hidden = true;
+  trigger.setAttribute("aria-expanded", "false");
+  if (restoreFocus) trigger.focus({preventScroll:true});
+}
+function updateChannelMenu(t) {
+  const i = tracks.indexOf(t);
+  const action = key => channelMenu.querySelector('[data-channel-action="' + key + '"]');
+  action("up").disabled = i <= 0;
+  action("down").disabled = i >= tracks.length - 1;
+  action("duplicate").disabled = tracks.length >= 256;
+  action("remove").disabled = reserved(t);
+  action("remove").title = reserved(t) ? "Finish or cancel jobs on this track first." : "";
+}
+function showChannelMenu(t, trigger, rack) {
+  closeChannelMenu();
+  if (jobs.exclusive || !tracks.includes(t) || !trigger.isConnected) return;
+  activeMenu = {t, trigger, rack};
+  trigger.setAttribute("aria-expanded", "true");
+  $("channelMenuTitle").textContent = t.name;
+  channelMenu.style.setProperty("--track", colors[t.color]);
+  updateChannelMenu(t);
+  channelMenu.hidden = false;
+  channelMenu.scrollTop = 0;
+  const rect = trigger.getBoundingClientRect();
+  const left = Math.min(rect.right + 6, document.documentElement.clientWidth - channelMenu.offsetWidth - 8);
+  const top = Math.min(rect.top - 8, innerHeight - channelMenu.offsetHeight - 8);
+  channelMenu.style.left = Math.max(8, left) + "px";
+  channelMenu.style.top = Math.max(8, top) + "px";
+  channelMenu.querySelector("button:enabled").focus({preventScroll:true});
+}
+for (const event of ["pointerdown", "focusin"]) {
+  document.addEventListener(event, e => {
+    if (activeMenu && !activeMenu.trigger.contains(e.target) && !channelMenu.contains(e.target))
+      closeChannelMenu();
+  }, true);
+}
+window.addEventListener("resize", () => closeChannelMenu());
+document.addEventListener("scroll", e => {
+  if (activeMenu && !channelMenu.contains(e.target)) closeChannelMenu();
+}, true);
+channelMenu.onkeydown = e => {
+  e.stopPropagation();
+  if (e.key === "Escape" || e.key === "Tab") {
+    if (e.key === "Escape") e.preventDefault();
+    closeChannelMenu(true);
+    return;
+  }
+  const items = [...channelMenu.querySelectorAll("button:enabled")];
+  const i = items.indexOf(document.activeElement);
+  const next = {
+    ArrowUp:(i - 1 + items.length) % items.length, ArrowDown:(i + 1) % items.length,
+    Home:0, End:items.length - 1,
+  }[e.key];
+  if (Number.isInteger(next)) {
+    e.preventDefault();
+    items[next].focus();
+  }
+};
+function focusChannel(rack, id) {
+  const target = rack.querySelector('[data-id="' + id + '"] .channelMore');
+  if (!target) return;
+  target.focus({preventScroll:true});
+  target.scrollIntoView({block:"nearest", inline:"nearest"});
+}
+function renameTrack(t, value) {
+  const name = value.trim() || "Track";
+  if (!tracks.includes(t) || jobs.exclusive || name === t.name) return;
+  rememberSelection();
+  t.name = name;
+  // Session references retain the media even after a source disappears.
+  for (const [id, ref] of references)
+    if (ref.id === t.id) references.set(id, {...ref, name});
+  mark();
+  render();
+}
+function renameChannel({id, name}, rack) {
+  const dialog = $("renameChannel"), field = $("channelName");
+  field.value = name;
+  field.setCustomValidity("");
+  field.oninput = () => field.setCustomValidity("");
+  dialog.querySelector("form").onsubmit = e => {
+    e.preventDefault();
+    if (!field.value.trim()) {
+      field.setCustomValidity("Enter a track name.");
+      field.reportValidity();
+      return;
+    }
+    dialog.close();
+    const current = tracks.find(x => x.id === id);
+    if (!current || jobs.exclusive) return showError(Error("This track is no longer available."));
+    renameTrack(current, field.value);
+    focusChannel(rack, current.id);
+  };
+  dialog.showModal();
+  field.select();
+}
+function removeTrack(t) {
+  const index = tracks.indexOf(t);
+  if (index < 0 || jobs.exclusive) return;
+  if (reserved(t)) return showError(Error("Finish or cancel this track’s jobs before removing it."));
+  if (!window.confirm("Remove " + t.name + " from this session? You can undo this change.")) return;
+  rememberSelection();
+  transport.pause();
+  tracks.splice(index, 1);
+  references.delete(t.id);
+  for (const [id, ref] of references)
+    if (ref.id === t.id) references.set(id, {...ref, id:undefined, file:true});
+  if (selected === t.id) selected = (tracks[index] ?? tracks[index - 1])?.id;
+  const end = endTime(tracks);
+  transport.cursor = Math.min(transport.cursor, end);
+  if (transport.range?.to > end) transport.range = null;
+  mark();
+  render();
+  return true;
+}
+function copyTrack(t) {
+  // Audio, waveform envelopes and transcripts are immutable snapshots.
+  // Keep the duplicate independent of the original speaker pair or batch.
+  const names = new Set(tracks.map(x => x.name));
+  let name = t.name.slice(0, 95) + " copy";
+  for (let i = 2; names.has(name); i++) {
+    const suffix = " copy " + i;
+    name = t.name.slice(0, 100 - suffix.length) + suffix;
+  }
+  const copy = {
+    ...t, id:crypto.randomUUID(), name,
+    pair:undefined, batch:undefined, rvc:{...t.rvc},
+  };
+  if (references.has(t.id)) references.set(copy.id, {...references.get(t.id)});
+  return copy;
+}
+channelMenu.onclick = e => {
+  const item = e.target.closest("button[data-channel-action]");
+  if (!activeMenu || !item || item.disabled) return;
+  const {t, rack} = activeMenu;
+  closeChannelMenu(true);
+  const i = tracks.indexOf(t), action = item.dataset.channelAction;
+  if (i < 0 || jobs.exclusive) return;
+  if (action === "rename") return renameChannel(t, rack);
+  if (action === "export") return exportAlignedChannel(t);
+  if (action === "remove") {
+    if (removeTrack(t)) {
+      if (tracks.length) focusChannel(rack, (tracks[i] ?? tracks[i-1]).id);
+      else $("add").focus();
+    }
+    return;
+  }
+  rememberSelection();
+  if (action === "duplicate") {
+    if (tracks.length >= 256) return showError(Error("A session supports up to 256 tracks."));
+    const copy = copyTrack(t);
+    tracks.splice(i + 1, 0, copy);
+    selected = copy.id;
+  } else {
+    const target = i + (action === "up" ? -1 : 1);
+    if (target < 0 || target >= tracks.length) return;
+    [tracks[i], tracks[target]] = [tracks[target], tracks[i]];
+  }
+  mark();
+  render();
+  focusChannel(rack, action === "duplicate" ? selected : t.id);
+};
 function renderLanes() {
+  closeChannelMenu();
   cancelClipMove?.();
   transport.syncTracks();
   const lanes = $("lanes");
@@ -1764,9 +1979,7 @@ function renderLanes() {
     lane.classList.toggle("selected", t.id === selected);
     lane.classList.toggle("muted", t.mute || (anySolo && !t.solo));
     const head = node("div", null, "laneHead"),
-      name = button(t.name, () => choose(t), "laneTitle laneSelect"),
       buttons = node("div", null, "laneButtons");
-    name.title = t.name;
     for (const [key, short] of [
       ["mute", "M"],
       ["solo", "S"],
@@ -1790,7 +2003,7 @@ function renderLanes() {
     }
     buttons.append(meter());
     head.append(
-      name,
+      channelHeading(t, lanes),
       buttons,
       node(
         "small",
@@ -1838,11 +2051,7 @@ function channel(p, t) {
       "Track name",
       "text",
       t.name,
-      (v) => {
-        t.name = v.trim() || "Track";
-        mark();
-        render();
-      },
+      (v) => renameTrack(t, v),
       { maxLength: 100 },
     ),
     input(
@@ -1957,22 +2166,7 @@ function channel(p, t) {
     group(
       button("Split at playhead", () => splitClip(t)),
       button("Export channel WAV", () => exportChannel(t)),
-      button(
-        "Remove track",
-        () => {
-          if (reserved(t)) return showError(Error("Finish or cancel this track’s jobs before removing it."));
-          if (!window.confirm("Remove " + t.name + " from this session?"))
-            return;
-          transport.pause();
-          tracks = tracks.filter((x) => x !== t);
-          references.delete(t.id);
-          selected = tracks[0]?.id;
-          transport.cursor = Math.min(transport.cursor, endTime(tracks));
-          mark();
-          render();
-        },
-        "remove",
-      ),
+      button("Remove track", () => removeTrack(t), "remove"),
     ),
   );
 }
@@ -2559,6 +2753,21 @@ $("referenceFile").onchange = async (e) => {
 };
 $("title").oninput = () => mark($("title"));
 $("ruler").onclick = (e) => seek(e, $("ruler"));
+function exportAlignedChannel(t) {
+  // Snapshot at click time, including the duration of the entire session.
+  // Subsequent fader moves and job completions cannot alter the render.
+  const {blob, meta, start, gain, pan} = t;
+  const source = {blob, meta, start, gain, pan, mute:false, solo:false};
+  const end = endTime(tracks);
+  const name = filename(t.name).slice(0, 92) + "-aligned.wav";
+  return work("Exporting aligned channel…", async signal => {
+    const blob = await mixdown([source], 0, end,
+      n => updateJob(signal, "Exporting aligned channel…", n), signal);
+    signal.throwIfAborted();
+    const saved = await download(blob, name, signal);
+    return "Aligned channel exported as " + saved;
+  }, {lane:"file", targets:[], name:t.name});
+}
 function exportChannel(t) {
   t = {...t};
   const name = t.name + ".wav";

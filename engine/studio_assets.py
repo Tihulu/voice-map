@@ -11,7 +11,15 @@ ROOT = ASSETS / "production"
 ACE = model_dir(ROOT / "ace-step")
 SONG_PLANNER = "acestep-5Hz-lm-0.6B-Q8_0"
 SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+CEM_URL = (
+    "https://huggingface.co/dcx514ai/piper-tr-turkish-tts-high/resolve/"
+    "3e5aedb158846c9fd8f1f0f11d160b800e90328f/"
+)
 VOICES = {
+    "tr-cem": (
+        "tr_TR-cem-high",
+        "c4090e21a40edddb604eb7bc1083231970a90f24cbee5b0c75c819934c5fd7f4",
+    ),
     "en-amy": (
         "en_US-amy-medium",
         "9a5d1fc497f85e8022b785bff5f8105203b1e33099ee6265203efc70b0cb0264",
@@ -69,6 +77,14 @@ def prepare(action):
         )
     elif action == "narrate":
         voice, sha = VOICES[os.environ.get("VM_NARRATOR", "en")]
+        if voice == "tr_TR-cem-high":
+            dest = narrator_folder(voice)
+            status("Verifying Turkish · Cem")
+            fetch(CEM_URL + "last.onnx.json", dest / (voice + ".onnx.json"),
+                  "d08d74c70c60d35d5c9ca54d867636815909fbf974b969f320aaa66027b5eafe",
+                  limit=1024 * 1024)
+            fetch(CEM_URL + "last.onnx", dest / (voice + ".onnx"), sha, limit=85000000)
+            return
         folder = "vits-piper-" + voice
         if (narrator_folder(voice) / (voice + ".onnx")).is_file():
             return

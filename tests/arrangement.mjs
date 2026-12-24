@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 const load = name => import(pathToFileURL(join(process.argv[2] || "target/web", name)));
-const { newTrack, splitClip, cloneTracks, flatten, packArrangement, unpackArrangement } =
+const { newTrack, splitClip, cloneTracks, duplicateTrack, channelPlan, flatten, packArrangement, unpackArrangement } =
   await load("arrangement.js");
 const { inspectWave, pcmHeader, mixdown, endTime } = await load("media.js");
 const { packProject, unpackProject } = await load("project.js");
@@ -76,6 +76,41 @@ assert.equal(tracks[0].clips[1].last, right.last);
 assert.equal(tracks[1].mute, true);
 assert.equal(packArrangement(tracks, settings).size, file.size);
 assert.equal(new Set(flatten(tracks).map(t => t.id)).size, 3);
+
+// Duplicating a multi-region track must preserve trims and channel settings
+// without sharing edit identities. The project still deduplicates its audio.
+const copy = duplicateTrack(track);
+assert.notEqual(copy.id, track.id);
+assert.equal(copy.name, "Field copy");
+assert.equal(copy.gain, -3);
+assert.equal(copy.pan, -0.5);
+assert.equal(copy.solo, true);
+assert.equal(new Set(flatten([track, copy]).map(t => t.id)).size, 4);
+for (const [i,c] of copy.clips.entries()) {
+  const src = track.clips[i];
+  assert.notEqual(c, src);
+  assert.equal(c.blob, src.blob);
+  assert.equal(c.peaks, src.peaks);
+  assert.deepEqual([c.first, c.last, c.start], [src.first, src.last, src.start]);
+}
+const duplicateProject = packArrangement([second, copy, track], config);
+assert(duplicateProject.size - file.size < 4096);
+assert.deepEqual((await unpackArrangement(duplicateProject)).tracks.map(t => t.name),
+  ["Mono", "Field copy", "Field"]);
+copy.mute = true;
+copy.solo = false;
+const aligned = channelPlan(copy);
+assert.equal(copy.mute, true);
+assert.equal(aligned.length, 2);
+assert(aligned.every(c => !c.mute && !c.solo && c.gain === -3 && c.pan === -0.5));
+copy.gain = -12;
+copy.clips[0].start = 0;
+assert.equal(track.clips[0].start, 1);
+assert.equal(aligned[0].start, 1);
+assert.equal(aligned[0].gain, -3);
+assert.equal(aligned[1].meta.offset, parts[1].meta.offset);
+const exported = await inspectWave(await mixdown(aligned, 0, 3));
+assert.deepEqual([exported.frames, exported.channels, exported.bits], [3 * rate, 2, 24]);
 
 const legacy = packProject("Previous session", [{
   name: "Edited", original: blob, blob: mono, gain: -2, pan: 0.6, start: 0.25, color: 5,

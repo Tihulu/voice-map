@@ -38,6 +38,8 @@ case "$action" in
     recipe|search|detail|download|import) flavor=base; py=3.11;;
     *) echo "Unknown operation"; exit 1;;
 esac
+# Keep the raw Piper runtime separate from sherpa-onnx and its bundled ORT.
+if [ "$action" = narrate ] && [ "${VM_NARRATOR:-}" = tr-cem ]; then flavor=cem; fi
 kind=cpu
 if [ "$(uname -s)" = Darwin ]; then kind=metal
 elif command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then kind=cu128; fi
@@ -55,7 +57,7 @@ if [ ! -f "$envdir/.ready" ]; then
         fi
     fi
     case "$flavor" in
-        audio) "${pipcmd[@]}" -r "$here/audio.txt";;
+        audio|cem) "${pipcmd[@]}" -r "$here/$flavor.txt";;
         pixit) "${pipcmd[@]}" -r "$here/audio.txt" -r "$here/pixit.txt";;
         midi)
             "${pipcmd[@]}" -r "$here/midi.txt"

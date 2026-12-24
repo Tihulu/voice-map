@@ -77,6 +77,7 @@ def run(args):
                 "language",
                 "speed",
                 "sentencePause",
+                "pronunciations",
                 "timbreVariation",
                 "rhythmVariation",
             )

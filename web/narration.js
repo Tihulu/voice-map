@@ -1,8 +1,8 @@
 import { WaveWriter } from "./media.js";
+import { turkishReading } from "./turkish.js";
 import { weights } from "./models.js";
 
-// The five pinned single-speaker Piper models share a 22,050 Hz output,
-// one speaker and the same three inference scales as the desktop narrators.
+// Voices are pinned separately. Use the actual training rate of each model.
 const voiceRoot =
   "https://huggingface.co/diffusionstudio/piper-voices/resolve/840e38a7e26d813bd6221b78cfbaefa3585b3f71/";
 const voices = {
@@ -23,6 +23,13 @@ const voices = {
     espeak: "de",
     path: "de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx",
     sha: "7e64762d8e5118bb578f2eea6207e1a35a8e0c30595010b666f983fc87bb7819",
+  },
+  "tr-cem": {
+    label: "Turkish · Cem",
+    espeak: "tr",
+    rate: 24000,
+    url: "https://huggingface.co/dcx514ai/piper-tr-turkish-tts-high/resolve/3e5aedb158846c9fd8f1f0f11d160b800e90328f/last.onnx",
+    sha: "c4090e21a40edddb604eb7bc1083231970a90f24cbee5b0c75c819934c5fd7f4",
   },
   tr: {
     label: "Turkish · Fettah",
@@ -123,11 +130,13 @@ export async function narrate(settings, progress, ort) {
   )
     throw Error("Check reading speed, pauses and voice variation.");
   const voice = voices[language];
-  const parts = passages(text);
+  const parts = passages(voice.espeak === "tr"
+    ? turkishReading(text, settings.pronunciations ?? "")
+    : text);
   progress("WASM · preparing " + voice.label);
   const phonemes = await phonemizer(voice.espeak);
   const model = await weights(voice.label, progress, [
-    voiceRoot + voice.path,
+    voice.url ?? voiceRoot + voice.path,
     voice.sha,
   ]);
   const session = await ort.InferenceSession.create(model, {
@@ -135,7 +144,7 @@ export async function narrate(settings, progress, ort) {
     enableCpuMemArena: false,
     enableMemPattern: false,
   });
-  const rate = 22050;
+  const rate = voice.rate ?? 22050;
   const writer = new WaveWriter(rate, 1);
   const silence = new Float32Array(Math.round(sentencePause * rate));
   const scales = new ort.Tensor(

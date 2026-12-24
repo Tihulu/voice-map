@@ -2,32 +2,39 @@ name: Verify local Turkish narrator compatibility
 on:
   push:
     branches: [studio-0.7]
-    paths: ['.github/workflows/narrator-check.yml']
+    paths: ['.github/workflows/narrator-check.yml','tests/narrator_smoke.py','engine/turkish.py','engine/cem.txt','engine/production.py','engine/studio_assets.py','engine/runtime.sh']
 permissions:
   contents: read
 jobs:
   voices:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-22.04]
+    timeout-minutes: 14
     steps:
-      - name: Check published ONNX and phoneme data
+      - uses: actions/checkout@v4
+      - name: Validate Turkish narrators on the offline worker and a temporary model drive
+        run: python3 tests/narrator_smoke.py "$RUNNER_TEMP"
+      - name: Compare local readings with a Turkish transcription
+        if: runner.os == 'Linux'
         run: |
-          python3 - <<'PY'
-          import hashlib, json,subprocess
-          def get(url):
-              return subprocess.check_output(['curl','-fsSL','--retry','3',url])
-          host='https://huggingface.co/'
-          name='dcx514ai/piper-tr-turkish-tts-high'
-          data=json.loads(get(host+'api/models/'+name))
-          rev=data['sha']
-          print(rev, [f['rfilename'] for f in data['siblings']])
-          base=host+name+'/resolve/'+rev+'/'
-          data=get(base+"last.onnx")
-          print("ONNX",len(data),hashlib.sha256(data).hexdigest())
-          meta=json.loads(get(host+'diffusionstudio/piper-voices/resolve/840e38a7e26d813bd6221b78cfbaefa3585b3f71/tr/tr_TR/fettah/medium/tr_TR-fettah-medium.onnx.json'))
-          config=get(base+'last.onnx.json')
-          print('config',hashlib.sha256(config).hexdigest())
-          model=json.loads(config)
-          for m in [model,meta]:
-              print([m.get(k) for k in ('espeak','audio','inference','num_speakers','phoneme_type')])
-          print('id difference',[(k,v,meta['phoneme_id_map'].get(k)) for k,v in model['phoneme_id_map'].items() if meta['phoneme_id_map'].get(k)!=v][:12])
-          PY
+          set -eu
+          curl -fsSL --retry 3 https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.7.6.tar.gz -o /tmp/w.tgz
+          mkdir /tmp/w
+          tar -xf /tmp/w.tgz -C /tmp/w --strip-components=1
+          cmake -S /tmp/w -B /tmp/w/build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DGGML_NATIVE=OFF >/dev/null
+          cmake --build /tmp/w/build -j 4 --target whisper-cli >/dev/null
+          curl -fsSL --retry 3 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin -o /tmp/small.bin
+          ffmpeg=$(find "$HOME" -path "*/imageio_ffmpeg/binaries/ffmpeg-linux*" -type f | head -1)
+          if [ -z "$ffmpeg" ]; then
+            pip install -q --target /tmp/codec imageio-ffmpeg==0.6.0
+            ffmpeg=$(find /tmp/codec -type f -name 'ffmpeg-linux*' | head -1)
+          fi
+          for lang in tr tr-cem tr-fahrettin; do
+            echo "Speech recognition for $lang"
+            "$ffmpeg" -v error -y -i "$RUNNER_TEMP/$lang.wav" -ar 16000 -ac 1 /tmp/reading.wav
+            /tmp/w/build/bin/whisper-cli -np -nt -t 3 -l tr -m /tmp/small.bin -f /tmp/reading.wav
+            echo
+          done

@@ -20,6 +20,22 @@ export function cloneTracks(tracks) {
   return tracks.map(t => ({ ...t, clips: t.clips.map(c => ({ ...c })) }));
 }
 
+// Independent edit identities prevent a move or fill on the copy from
+// targeting the source. Keep immutable blobs and peak maps shared.
+export function duplicateTrack(track) {
+  const [copy] = cloneTracks([track]);
+  copy.id = uid();
+  copy.name = track.name.slice(0, 95).trimEnd() + " copy";
+  for (const clip of copy.clips) clip.id = uid();
+  return copy;
+}
+
+// An isolated bounce prints the faders even if the channel is muted in
+// the live mix. Keep each clip's absolute session position and source trim.
+export function channelPlan(track) {
+  return flatten([{ ...track, mute: false, solo: false }]);
+}
+
 // Source boundaries are integer frames in [first, last). Only the playback
 // view changes byte offsets. Trimming either edge remains reversible.
 export function flatten(tracks) {

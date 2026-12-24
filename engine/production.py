@@ -149,8 +149,6 @@ def clean(src, tmp, args):
 
 
 def narrate(tmp, args):
-    import sherpa_onnx as sh
-
     from textwrap import wrap
 
     entries = args.get("entries")
@@ -166,18 +164,43 @@ def narrate(tmp, args):
     p = narrator_folder(voice)
     speed = number(args.get("speed", 1), 0.6, 1.6, "Reading speed")
     pause = number(args.get("sentencePause", 0.14), 0, 3, "Sentence pause")
-    cfg = sh.OfflineTtsConfig()
-    cfg.model.vits.model = str(p / (voice + ".onnx"))
-    cfg.model.vits.tokens = str(p / "tokens.txt")
-    cfg.model.vits.data_dir = str(p / "espeak-ng-data")
-    cfg.model.vits.noise_scale = number(
-        args.get("timbreVariation", 0.667), 0, 1.4, "Timbre variation"
-    )
-    cfg.model.vits.noise_scale_w = number(
-        args.get("rhythmVariation", 0.8), 0, 1.4, "Rhythm variation"
-    )
-    cfg.model.num_threads = THREADS
-    tts = sh.OfflineTts(cfg)
+    if voice.startswith("tr_TR-"):
+        from turkish import turkish_reading
+
+        texts = [turkish_reading(t, args.get("pronunciations", "")) for t in texts]
+        if sum(map(len, texts)) > 240000:
+            raise ValueError("Split this expanded script into shorter sections.")
+    timbre = number(args.get("timbreVariation", 0.667), 0, 1.4, "Timbre variation")
+    rhythm = number(args.get("rhythmVariation", 0.8), 0, 1.4, "Rhythm variation")
+    if args.get("language") == "tr-cem":
+        import onnxruntime as ort
+        from piper import PiperVoice, SynthesisConfig
+
+        ort.disable_telemetry_events()
+        tts = PiperVoice.load(p / (voice + ".onnx"))
+        sample_rate = tts.config.sample_rate
+        options = SynthesisConfig(
+            length_scale=1 / speed, noise_scale=timbre, noise_w_scale=rhythm,
+        )
+
+        def speak(text):
+            chunks = [c.audio_float_array for c in tts.synthesize(text, syn_config=options)]
+            return np.concatenate(chunks) if chunks else np.empty(0)
+    else:
+        import sherpa_onnx as sh
+
+        cfg = sh.OfflineTtsConfig()
+        cfg.model.vits.model = str(p / (voice + ".onnx"))
+        cfg.model.vits.tokens = str(p / "tokens.txt")
+        cfg.model.vits.data_dir = str(p / "espeak-ng-data")
+        cfg.model.vits.noise_scale = timbre
+        cfg.model.vits.noise_scale_w = rhythm
+        cfg.model.num_threads = THREADS
+        tts = sh.OfflineTts(cfg)
+        sample_rate = tts.sample_rate
+
+        def speak(text):
+            return np.asarray(tts.generate(text, sid=0, speed=speed).samples)
     status("Piper VITS · CPU · " + voice)
     files = []
     for line_no, text in enumerate(texts, 1):
@@ -192,18 +215,18 @@ def narrate(tmp, args):
             )
         ]
         out = tmp / ("narration.wav" if entries is None else f"line_{line_no:03}.wav")
-        with sf.SoundFile(out, "w", tts.sample_rate, 1, subtype="PCM_24") as dest:
+        with sf.SoundFile(out, "w", sample_rate, 1, subtype="PCM_24") as dest:
             for i, sentence in enumerate(chunks):
                 status(
                     f"Reading line {line_no}/{len(texts)} · passage {i + 1}/{len(chunks)}"
                 )
-                samples = np.asarray(tts.generate(sentence, sid=0, speed=speed).samples)
+                samples = speak(sentence)
                 if not len(samples) or not np.isfinite(samples).all():
                     raise RuntimeError(
                         "The selected voice could not read this passage."
                     )
                 if i:
-                    dest.write(np.zeros(round(tts.sample_rate * pause), np.float32))
+                    dest.write(np.zeros(round(sample_rate * pause), np.float32))
                 dest.write(samples)
         files.append(out)
     return files
@@ -561,6 +584,8 @@ def run(action, args):
     other = paths([args["layer"]]) if args.get("layer") else []
     src = sources[0] if sources else None
     inputs = {k: v for k, v in args.items() if k not in ("source", "layer", "project")}
+    if action == "narrate" and args.get("language") in ("tr", "tr-fahrettin", "tr-cem"):
+        inputs["readingRevision"] = 2
     # Random takes are intentionally separate; fixed seeds and deterministic restoration can resume.
     if action == "music" and int(args.get("seed", -1)) < 0:
         import secrets

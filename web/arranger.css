@@ -47,6 +47,7 @@ dialog#musicDesk {
 }
 dialog#musicDesk::backdrop { background:#090c10e8; }
 .vm-daw {
+  position:relative;
   --d-line:#303945;
   --d-fg:#edf2f7;
   --d-sub:#a7b5c5;
@@ -324,6 +325,31 @@ dialog#musicDesk::backdrop { background:#090c10e8; }
   border-radius:5px;
   background:#191f27;
   color:#beccda;
+}
+.vm-daw button[data-track-menu] {
+  height:24px; width:24px; min-width:24px; padding:0;
+  background:transparent; color:#afbece; border-color:transparent; border-radius:5px;
+}
+.vm-daw [data-track-menu][aria-expanded=true] { border-color:var(--color); color:var(--color); }
+.vm-daw .daw-track-menu {
+  position:absolute; z-index:11; overflow-y:auto; overscroll-behavior:contain;
+  width:min(210px,calc(100% - 8px)); padding:6px; border-radius:10px;
+  background:#202833; border:1px solid #485565; box-shadow:0 12px 35px #02070c99;
+}
+.vm-daw .daw-track-menu strong {
+  display:block; font-size:12px; color:var(--color); margin:4px 8px 7px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.vm-daw .daw-track-menu button {
+  width:100%; justify-content:flex-start; gap:10px; height:34px;
+  background:transparent; border-color:transparent; font-weight:500; font-size:13px;
+}
+.vm-daw .daw-track-menu [data-track-action=remove] { color:#ffa49d; }
+.vm-daw .daw-track-menu [data-track-action=remove]:enabled:hover { background:#563434; border-color:#91524e; }
+.vm-daw .daw-track-menu [data-track-action=export] { color:var(--d-accent); }
+@container daw (max-width:680px) {
+  .vm-daw .daw-channel { gap:3px; }
+  .vm-daw .daw-channel .daw-switch { width:21px; }
 }
 .vm-daw button[data-mute][aria-pressed=true] { background:#f78b83; color:#301817; }
 .vm-daw button[data-solo][aria-pressed=true] { background:#fed589; color:#31230d; }

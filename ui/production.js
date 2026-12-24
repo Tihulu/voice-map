@@ -95,7 +95,7 @@ function field(label, id, kind, defaults, options, help) {
   input.addEventListener("input", record);
   input.addEventListener("change", () => {
     record();
-    if (id === "mode" || id === "target") drawProduction();
+    if (id === "mode" || id === "target" || id === "language") drawProduction();
   });
   if (help) row.append(el("p", help, "hint"));
   return row;
@@ -150,6 +150,7 @@ const narrators = [
   ["en", "English · Lessac"],
   ["en-amy", "English · Amy"],
   ["de", "German · Thorsten"],
+  ["tr-cem", "Turkish · Cem"],
   ["tr", "Turkish · Fettah"],
   ["tr-fahrettin", "Turkish · Fahrettin"],
 ];
@@ -158,6 +159,46 @@ const deliveryParameters = [
   ["Voice variation", "timbreVariation", 0.667, [0, 1.4, 0.001]],
   ["Rhythm variation", "rhythmVariation", 0.8, [0, 1.4, 0.01]],
 ];
+const dryTakes = new Map();
+function narratorCheck(d) {
+  const fieldset = el("section", null, "narratorCheck");
+  const host = el("div", null, "dryAudition");
+  const language = d.language || "en";
+  const label = narrators.find(([id]) => id === language)?.[1] || language;
+  const draw = () => {
+    host.replaceChildren();
+    const last = dryTakes.get(language);
+    if (last) {
+      host.append(el("small", label + " · Last preview without conversion"), audio(last));
+    }
+  };
+  const button = btn("Preview narrator", async () => {
+    const args = currentRecipe();
+    if (!args.text) throw Error("Enter a line to preview first.");
+    // Bound a preview to the opening sentence, cutting long text between words.
+    const first = args.text.split(/(?<=[.!?…])\s+|[\r\n]+/u, 1)[0].trim();
+    const excerpt = Array.from(first).slice(0, 240).join("");
+    args.text = excerpt === first ? first : excerpt.replace(/\s+\S*$/u,"");
+    delete args.target;
+    button.disabled = true;
+    try {
+      const result = await new Promise((resolve,reject) => {
+        launch("recipe", args, {resolve, reject, name:"Narrator preview · " + label,
+          ready:"Narrator preview ready in Script narration."});
+      });
+      if (!result.files?.[0]) throw Error("Narrator preview unavailable.");
+      dryTakes.set(language, result.files[0]);
+      // Another setting may have re-rendered the form while queued.
+      const current = document.querySelector(".dryAudition");
+      if (current?.dataset.voice === language) current.refresh();
+    } finally { button.disabled = false; }
+  }, "compact");
+  host.dataset.voice = language;
+  host.refresh = draw;
+  fieldset.append(button, el("span","First sentence · Saves a short WAV before output voice conversion.", "hint"), host);
+  draw();
+  return fieldset;
+}
 function dialogueCast(d) {
   const roles = (d.cast ??= [
     { name: "Alex", language: "en" },
@@ -210,7 +251,7 @@ function dialogueCast(d) {
         input.oninput = write;
         input.onchange = () => {
           write();
-          if (key === "target") draw();
+          if (key === "target" || key === "language") draw();
         };
         box.append(name, input);
         return box;
@@ -246,6 +287,12 @@ function dialogueCast(d) {
           ...library.map((m) => [m.id, m.name]),
         ]),
       );
+      if (role.language?.startsWith("tr")) {
+        performance.append(edit("Turkish pronunciation", "pronunciations", "text", ""));
+        const entry = performance.lastChild.querySelector("input");
+        entry.placeholder = "DAW = dav";
+        entry.maxLength = 240;
+      }
       if (role.target) {
         performance.open = true;
         performance.append(voiceTuner(role, role.target));
@@ -433,6 +480,11 @@ function drawProduction() {
           field("Narrator", "language", "select", "en", narrators),
           field("Reading speed", "speed", "number", 1, [0.6, 1.6, 0.05]),
         ),
+        ...(d.language?.startsWith("tr") ? [
+          field("Turkish pronunciation", "pronunciations", "textarea", "", null,
+            "Keep Turkish letters like ı, ğ and ş. To change a name or abbreviation, add one spelling = reading per line. Example: DAW = dav"),
+        ] : []),
+        narratorCheck(d),
         advanced(
           group(
             ...deliveryParameters.map(([l, k, v, b]) =>
@@ -442,6 +494,12 @@ function drawProduction() {
         ),
         targetField(),
       );
+      if (d.language?.startsWith("tr")) {
+        const input = fields.find(f => f.querySelector("#p_pronunciations")).querySelector("textarea");
+        input.maxLength = 4000;
+        input.rows = 2;
+        input.placeholder = "DAW = dav";
+      }
       if (d.target) fields.push(voiceTuner(d, d.target));
     }
   } else if (goal === "vocals") {
