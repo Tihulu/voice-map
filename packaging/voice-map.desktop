@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Voice Map
-Comment=Local voice and music production studio
-Exec=voice-map
-Icon=voice-map
-Terminal=false
-Categories=AudioVideo;Audio;AudioVideoEditing;
-StartupNotify=false

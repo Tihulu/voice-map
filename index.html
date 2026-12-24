@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101619" />
+    <meta
+      name="description"
+      content="A local multitrack audio studio. Separate vocals and instruments, transpose recordings and map a performance to a reference voice in your browser."
+    />
+    <link rel="icon" href="./mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./studio.css" />
+    <title>Voice Map Studio</title>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="./" aria-label="Voice Map Studio home"
+        ><span class="mark" aria-hidden="true"
+          ><i></i><i></i><i></i><i></i><i></i></span
+        >Voice Map <span class="brandMode">Studio</span></a
+      >
+      <div class="headlinks">
+        <span id="platform">Web studio</span
+        ><button id="native" hidden>Production tools ↗</button
+        ><a
+          id="desktopLink"
+          href="https://github.com/Tihulu/voice-map/releases/tag/v0.4.0"
+          target="_blank"
+          rel="noreferrer"
+          >Desktop app ↗</a
+        >
+      </div>
+    </header>
+    <main>
+      <div class="sessionBar">
+        <div class="projectTitle">
+          <label for="title">Session</label
+          ><input
+            id="title"
+            aria-label="Session name"
+            value="Untitled session"
+            maxlength="100"
+          />
+        </div>
+        <div class="tools">
+          <button id="openProject">Open project</button
+          ><button id="saveProject">Save project</button
+          ><button id="exportMix" class="primary">Export mix ↓</button>
+        </div>
+      </div>
+      <div class="studio">
+        <section class="arrangement" aria-label="Arrangement">
+          <div class="arrangeHead">
+            <div>
+              <h1>Arrangement</h1>
+              <span id="trackCount">0 tracks</span>
+            </div>
+            <button id="add" class="add">＋ Import audio</button>
+          </div>
+          <div class="transport">
+            <button
+              id="rewind"
+              title="Return to start"
+              aria-label="Return to start"
+            >
+              ↤</button
+            ><button
+              id="play"
+              class="play"
+              title="Play or pause (Space)"
+              aria-label="Play"
+            >
+              ▶</button
+            ><output id="clock">0:00.0</output><span class="dim">/</span
+            ><span id="end">0:00.0</span
+            ><label class="zoom"
+              >Zoom
+              <select id="zoom">
+                <option value="1">Fit</option>
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+                <option value="8">8×</option>
+              </select></label
+            >
+          </div>
+          <div id="timeline" class="timeline">
+            <div id="laneContent">
+              <div class="rulerRow">
+                <span class="rulerLabel">Tracks</span>
+                <div id="ruler" title="Seek on the timeline"></div>
+              </div>
+              <div id="lanes"></div>
+              <div id="empty">
+                <div class="emptyArt" aria-hidden="true">
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+                <h2>Drop a recording here</h2>
+                <p>Start with a mix, a vocal take or a set of stems.</p>
+                <button id="choose" class="add">Choose audio files</button>
+              </div>
+              <div id="playhead" hidden></div>
+            </div>
+          </div>
+          <div class="foot">
+            <span id="format">WAV · MP3 · M4A</span
+            ><span>Audio stays on this device</span>
+          </div>
+          <div id="activity" role="status" aria-live="polite" hidden>
+            <span id="activityText"></span
+            ><progress id="progress" max="1"></progress
+            ><button id="cancel" hidden>Cancel</button>
+          </div>
+        </section>
+        <aside>
+          <div class="inspectHead">
+            <h2>Inspector</h2>
+            <span id="selectedLabel">No track selected</span>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Track tools">
+            <button data-tab="channel" role="tab">Channel</button
+            ><button data-tab="stems" role="tab">Stems</button
+            ><button data-tab="voice" role="tab">Voice map</button>
+          </div>
+          <div id="panel"></div>
+        </aside>
+      </div>
+      <details class="guide">
+        <summary>Studio guide</summary>
+        <div>
+          <p>
+            <strong>Arrange and mix.</strong> Import mono or stereo files,
+            select a waveform, then set the track start, gain or pan. M mutes a
+            channel and S solos it. Space controls playback. Save the session as
+            a portable .vmap file with its audio.
+          </p>
+          <p>
+            <strong>Separate and map.</strong> Open Stems to split a mix into
+            vocals, drums, bass and other instruments. Select the vocal, then
+            open Voice map and choose a clean recording of the target voice. For
+            an RVC .pth weight, open this session in the desktop app.
+          </p>
+          <p>
+            <strong>Local processing.</strong> The first stem split downloads
+            about 79 MB of models. Reference voice mapping downloads about 34
+            MB. Repeated jobs reuse verified models when browser storage is
+            available. The desktop Production tools include long conversations,
+            voice training, script narration, MIDI transcription and music
+            production.
+          </p>
+          <a
+            href="https://github.com/Tihulu/voice-map"
+            target="_blank"
+            rel="noreferrer"
+            >Documentation and source ↗</a
+          >
+        </div>
+      </details>
+    </main>
+    <input
+      id="audioFiles"
+      type="file"
+      accept="audio/*,.wav,.wave,.flac,.aiff,.m4a,.mp3,.ogg"
+      multiple
+      hidden
+    /><input id="projectFile" type="file" accept=".vmap" hidden /><input
+      id="referenceFile"
+      type="file"
+      accept="audio/*,.wav,.flac,.m4a,.mp3"
+      hidden
+    />
+    <script type="module" src="./studio.js"></script>
+  </body>
+</html>
