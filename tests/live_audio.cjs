@@ -20,7 +20,7 @@ async function run(){
   const pageErrors=[];
   page.on("pageerror",e=>{pageErrors.push(e.message);console.log("Page error",e.message);});
   page.setDefaultTimeout(75000);
-  await page.goto(site+"?v=0.7.3");
+  await page.goto(site+"?v=0.7.4");
   await page.waitForFunction(()=>window.studioReady);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
   const click=name=>page.getByRole("button",{name,exact:true}).click();
@@ -42,7 +42,7 @@ async function run(){
   const localFile=path.resolve(process.argv[2]);
   const start=Date.now();
   await page.locator("#audioFiles").setInputFiles(localFile);
-  await page.waitForFunction(()=>document.querySelectorAll(".lane").length===1 && !document.querySelector("#panel").inert);
+  await page.waitForFunction(()=>document.querySelectorAll(".lane").length===1 && !window.studioBusy());
   const length=await page.locator("#end").innerText();
   await page.locator('[data-tab="speakers"]').click();
   assert(await page.getByLabel("Scan for missed overlap").isChecked());
@@ -60,12 +60,28 @@ async function run(){
   await page.locator('[data-mode="overlap"]').click();
   assert.deepEqual(await page.locator(".voiceCount button").allTextContents(),["2 voices","3 voices","4 voices"]);
   await click("4 voices");
+  let interactionChecks = 0;
   async function processAudio(button) {
     const previous=await page.locator("#activityText").textContent();
     await click(button);
-    await page.waitForFunction(old=>document.querySelector("#panel").inert ||
+    await page.waitForFunction(old=>window.studioBusy() ||
       document.querySelector("#activity.error") || document.querySelector("#activityText").textContent!==old,previous);
-    await page.waitForFunction(()=>!document.querySelector("#panel").inert,null,{timeout:160000});
+    if (await page.evaluate(()=>{
+      if (!window.studioBusy()) return false;
+      const d=document;
+      for(const selector of ["#play","#lanes .laneTitle","[data-tab=mixer]","#jobToggle"]) {
+        const element=d.querySelector(selector);
+        if (!element || element.disabled || element.closest("[inert]")) throw Error("Locked "+selector);
+      }
+      const jobs=d.getElementById("jobToggle");
+      jobs.click();
+      const row=d.querySelector("#jobList .jobRow");
+      if(!row || row.closest("[hidden]") || !row.querySelector(".jobCancel"))
+        throw Error("Cannot inspect active job");
+      jobs.click();
+      return true;
+    })) interactionChecks++;
+    await page.waitForFunction(()=>!window.studioBusy(),null,{timeout:160000});
     console.log(button,await page.locator("#activityText").innerText());
     assert.equal(await page.locator("#activity.error").count(),0);
   }
@@ -143,8 +159,8 @@ async function run(){
   for(const offline of [false,true]){
     if(offline)await context.setOffline(true);
     await page.getByRole("button",{name:"Transcribe selection",exact:true}).click();
-    await page.waitForFunction(()=>document.querySelector("#panel").inert || document.querySelector("#activity").classList.contains("error"));
-    await page.waitForFunction(()=>!document.querySelector("#panel").inert,null,{timeout:150000});
+    await page.waitForFunction(()=>window.studioBusy() || document.querySelector("#activity").classList.contains("error"));
+    await page.waitForFunction(()=>!window.studioBusy(),null,{timeout:150000});
     const msg=await page.locator("#activityText").innerText();
     console.log("Transcript",offline?"network disabled":"online",msg);
     assert.ok(!await page.locator("#activity.error").count());
@@ -154,6 +170,8 @@ async function run(){
     console.log("Word click",await page.locator("#clock").textContent());
     if(await page.locator("#play").getAttribute("aria-label")==="Pause")await page.locator("#play").click();
   }
+  assert.ok(interactionChecks>0);
+  console.log("PASS · open Jobs and check playback, channel and mixer controls during processing",interactionChecks);
   console.log("Network hosts",Array.from(new Set(requests)),"non-GET or body requests",failures);
   assert.deepEqual(failures,[]);
   assert.deepEqual(pageErrors,[]);
