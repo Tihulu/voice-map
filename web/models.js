@@ -1,9 +1,11 @@
+import { speakerModels } from "./speakers.js";
 const base = "https://huggingface.co/";
 const open =
   "moonbox-dev/OpenVoiceV2-ONNX/resolve/1be2e319a10a88ff2d268eb1ec2977740df729f2/int8/";
 const split =
   "Best-Practice/spleeter-4stems-onnx/resolve/486643021f18a4d057d282fff1d11b89a30e9887/";
 export const models = {
+  ...speakerModels,
   ref: [
     base + open + "ref_encoder.onnx",
     "2e8b8b34c880b6f5759b31e7a8ee4ac0a5eeeca2362ec5d1270c10793703ad02",
@@ -30,8 +32,8 @@ export const models = {
   ],
 };
 // Only fixed, versioned model URLs are fetched. Source media stays in this worker.
-export async function weights(name, progress) {
-  const [url, sha] = models[name];
+export async function weights(name, progress, asset = models[name]) {
+  const [url, sha] = asset;
   let cache;
   try {
     cache = await caches.open("voice-map-verified-models-v1");

@@ -75,6 +75,17 @@ if [ ! -f "$envdir/.ready" ]; then
     esac
     touch "$envdir/.ready"
 fi
+# Upgrade a pre-existing runtime only when a track actually asks for Praat.
+# A cached RMVPE / FCPE / CREPE session can still run entirely offline.
+if [ "$action" = map ] && ! "$envdir/bin/python" -c 'from importlib.util import find_spec; import sys; sys.exit(find_spec("parselmouth") is None)'; then
+    request="$(cat)"
+    if "$envdir/bin/python" -c 'import json,sys; sys.exit(not any(c.get("method") == "pm" for c in json.load(sys.stdin)["channels"]))' <<<"$request"; then
+        echo "VM Installing the Praat pitch tracker…"
+        "$uvbin" pip install --python "$envdir/bin/python" --no-deps "praat-parselmouth==0.4.7"
+    fi
+    exec 0<<<"$request"
+    unset request
+fi
 if [ "$flavor" = pixit ]; then export TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1; fi
 export PATH="$envdir/bin:$PATH"
 if [ "$flavor" = rvc ]; then

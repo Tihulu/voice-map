@@ -3,86 +3,154 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#101619" />
+    <meta name="theme-color" content="#111217" />
     <meta
       name="description"
-      content="A local multitrack audio studio. Separate vocals and instruments, transpose recordings and map a performance to a reference voice in your browser."
+      content="Record, edit and mix audio on your device. Separate speakers and stems, map voices, transcribe and export with Voice Map Studio."
     />
     <link rel="icon" href="./mark.svg" type="image/svg+xml" />
+    <link
+      rel="preload"
+      href="./vendor/inter.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="stylesheet" href="./studio.css" />
     <title>Voice Map Studio</title>
   </head>
   <body>
     <header>
-      <a class="brand" href="./" aria-label="Voice Map Studio home"
-        ><span class="mark" aria-hidden="true"
-          ><i></i><i></i><i></i><i></i><i></i></span
-        >Voice Map <span class="brandMode">Studio</span></a
-      >
-      <div class="headlinks">
-        <span id="platform">Web studio</span
-        ><button id="native" hidden>Production tools</button
-        ><a
-          id="desktopLink"
-          href="https://github.com/Tihulu/voice-map/releases/tag/v0.4.0"
-          target="_blank"
-          rel="noreferrer"
-          >Desktop app</a
+      <div class="brand">
+        <span class="mark" data-icon="audio-lines"></span>Voice Map
+      </div>
+      <div class="session">
+        <input
+          id="title"
+          aria-label="Session name"
+          value="Untitled session"
+          maxlength="100"
+        /><span id="sessionState"></span>
+      </div>
+      <div class="projectTools">
+        <button
+          id="openProject"
+          data-icon="folder-open"
+          title="Open a .vmap project"
         >
+          Open
+        </button>
+        <button
+          id="saveProject"
+          data-icon="save"
+          title="Save project (Ctrl or Cmd + S)"
+        >
+          Save
+        </button>
+        <button id="exportMix" data-icon="download" class="primary">
+          Export mix
+        </button>
       </div>
     </header>
-    <main>
-      <div class="sessionBar">
-        <div class="projectTitle">
-          <label for="title">Session</label
-          ><input
-            id="title"
-            aria-label="Session name"
-            value="Untitled session"
-            maxlength="100"
-          />
+    <div id="workspace">
+      <nav id="rail" aria-label="Studio tools">
+        <div class="navTitle">Workspace</div>
+        <button data-tab="channel" data-icon="audio-waveform">
+          Arrangement
+        </button>
+        <button data-tab="mixer" data-icon="sliders-vertical">Mixer</button>
+        <div class="navTitle">Audio tools</div>
+        <button data-tab="voice" data-icon="mic-vocal">Voice map</button>
+        <button data-tab="speakers" data-icon="users-round">Speakers</button>
+        <button data-tab="stems" data-icon="layers">Stem splitter</button>
+        <button data-tab="repair" data-icon="wind">Audio repair</button>
+        <button data-tab="midi" data-icon="piano">Audio to MIDI</button>
+        <button data-tab="narrate" data-icon="square-pen">Narration</button>
+        <div class="navTitle">Production</div>
+        <button data-view="models" data-icon="library">Voice library</button>
+        <button data-view="training" data-icon="radio">Voice training</button>
+        <button data-view="music" data-icon="music-2">Music studio</button>
+        <button id="native" data-icon="workflow">All workflows</button>
+        <div class="bottom">
+          <button id="engine" data-icon="cpu">Engine settings</button>
+          <button id="help" data-icon="circle-question-mark">
+            Studio guide
+          </button>
         </div>
-        <div class="tools">
-          <button id="openProject">Open project</button
-          ><button id="saveProject">Save project</button
-          ><button id="exportMix" class="primary">Export mix ↓</button>
-        </div>
-      </div>
-      <div class="studio">
+      </nav>
+      <main>
         <section class="arrangement" aria-label="Arrangement">
           <div class="arrangeHead">
-            <div>
-              <h1>Arrangement</h1>
+            <div class="sectionName">
+              <h1 id="workspaceName">Arrangement</h1>
               <span id="trackCount">0 tracks</span>
             </div>
-            <div class="arrangeTools">
-              <button id="speakerImport" hidden>Separate speakers</button
-              ><button id="add" class="add">＋ Import audio</button>
+            <div class="history">
+              <button
+                class="icon"
+                data-icon="undo-2"
+                id="undo"
+                aria-label="Undo"
+                title="Undo (Ctrl or Cmd + Z)"
+              ></button
+              ><button
+                class="icon"
+                data-icon="redo-2"
+                id="redo"
+                aria-label="Redo"
+                title="Redo (Ctrl or Cmd + Shift + Z)"
+              ></button>
             </div>
+            <button id="add" data-icon="plus" class="add">Import audio</button>
           </div>
           <div class="transport">
             <button
               id="rewind"
+              data-icon="skip-back"
+              class="icon"
               title="Return to start"
               aria-label="Return to start"
-            >
-              ↤</button
-            ><button
+            ></button>
+            <button
               id="play"
-              class="play"
+              class="play icon"
+              data-icon="play"
               title="Play or pause (Space)"
               aria-label="Play"
+            ></button>
+            <button
+              id="record"
+              class="icon"
+              aria-label="Record microphone"
+              title="Record microphone"
             >
-              ▶</button
-            ><output id="clock">0:00.0</output><span class="dim">/</span
-            ><span id="end">0:00.0</span
-            ><label class="zoom"
-              >Zoom
-              <select id="zoom">
+              <span></span>
+            </button>
+            <button
+              id="loop"
+              class="icon"
+              data-icon="repeat"
+              aria-label="Loop playback"
+              title="Loop playback"
+              aria-pressed="false"
+            ></button>
+            <div class="time">
+              <output id="clock">0:00.0</output><span>/</span
+              ><span id="end">0:00.0</span>
+            </div>
+            <div class="mainMeter" title="Stereo output">
+              <div class="meter"><i></i></div>
+              <div class="meter"><i></i></div>
+            </div>
+            <label class="zoom"
+              ><span data-icon="zoom-in"></span
+              ><select id="zoom" aria-label="Timeline zoom">
                 <option value="1">Fit</option>
                 <option value="2">2×</option>
                 <option value="4">4×</option>
                 <option value="8">8×</option>
+                <option value="16">16×</option>
+                <option value="32">32×</option>
               </select></label
             >
           </div>
@@ -94,78 +162,172 @@
               </div>
               <div id="lanes"></div>
               <div id="empty">
-                <div class="emptyArt" aria-hidden="true">
-                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                <div id="dropZone">
+                  <canvas
+                    id="signalArt"
+                    width="1000"
+                    height="270"
+                    aria-hidden="true"
+                  ></canvas>
+                  <h2>Start with a recording</h2>
+                  <p>Drop audio files here or record a take.</p>
+                  <div class="lineBtns">
+                    <button class="primary" data-icon="upload" id="choose">
+                      Choose files
+                    </button>
+                    <button id="recordTake" data-icon="mic">Record</button>
+                  </div>
+                  <small>WAV · MP3 · FLAC · M4A · OGG</small>
                 </div>
-                <h2>Drop a recording here</h2>
-                <p>Start with a mix, a vocal take or a set of stems.</p>
-                <button id="choose" class="add">Choose audio files</button>
               </div>
               <div id="playhead" hidden></div>
             </div>
           </div>
-          <div class="foot">
-            <span id="format">WAV · MP3 · M4A</span
-            ><span>Audio stays on this device</span>
-          </div>
+          <div id="console" hidden></div>
           <div id="activity" role="status" aria-live="polite" hidden>
             <span id="activityText"></span
             ><progress id="progress" max="1"></progress
-            ><button id="cancel" hidden>Cancel</button>
+            ><button id="cancel" hidden>Cancel</button
+            ><button
+              id="dismiss"
+              class="icon"
+              data-icon="x"
+              aria-label="Dismiss message"
+            ></button>
           </div>
         </section>
-        <aside>
-          <div class="inspectHead">
-            <h2>Inspector</h2>
-            <span id="selectedLabel">No track selected</span>
+        <section class="startTools" id="tasks" aria-label="Popular workflows">
+          <h2>Quick start</h2>
+          <div class="cards">
+            <button data-start="voice">
+              <span data-icon="mic-vocal" class="glyph"></span
+              ><strong>Change a voice</strong
+              ><small>Map to a recording or weight</small>
+            </button>
+            <button data-start="speakers">
+              <span data-icon="users-round" class="glyph"></span
+              ><strong>Split speakers</strong
+              ><small>One track per person</small>
+            </button>
+            <button data-start="stems">
+              <span data-icon="layers" class="glyph"></span
+              ><strong>Separate stems</strong
+              ><small>Vocals, drums, bass and more</small>
+            </button>
           </div>
-          <div class="tabs" role="tablist" aria-label="Track tools">
-            <button data-tab="channel" role="tab">Channel</button
-            ><button data-tab="stems" role="tab">Stems</button
-            ><button data-tab="voice" role="tab">Voice map</button>
-          </div>
-          <div id="panel"></div>
-        </aside>
-      </div>
-      <details class="guide">
-        <summary>Studio guide</summary>
-        <div>
-          <p>
-            <strong>Arrange and mix.</strong> Import mono or stereo files,
-            select a waveform, then set the track start, gain or pan. M mutes a
-            channel and S solos it. Space controls playback. Save the session as
-            a portable .vmap file with its audio.
-          </p>
-          <p>
-            <strong>Separate and map.</strong> Open Stems to split a mix into
-            vocals, drums, bass and other instruments. Select the vocal, then
-            open Voice map and choose a clean recording of the target voice. For
-            an RVC .pth weight, open this session in the desktop app.
-          </p>
-          <p>
-            <strong>Local processing.</strong> The first stem split downloads
-            about 79 MB of models. Reference voice mapping downloads about 34
-            MB. Repeated jobs reuse verified models when browser storage is
-            available. The desktop Production tools include long conversations,
-            voice training, script narration, MIDI transcription and music
-            production.
-          </p>
-          <a
-            href="https://github.com/Tihulu/voice-map"
-            target="_blank"
-            rel="noreferrer"
-            >Documentation and source</a
-          >
+        </section>
+        <section id="mixRack" hidden>
+          <h2>Channel strips</h2>
+          <div id="strips"></div>
+        </section>
+      </main>
+      <aside aria-label="Inspector">
+        <div class="inspectHead">
+          <span data-icon="sliders-horizontal"></span>
+          <h2 id="toolTitle">Inspector</h2>
+          <button
+            id="resetView"
+            class="icon"
+            data-icon="x"
+            title="Back to arrangement"
+            aria-label="Back to arrangement"
+            hidden
+          ></button>
         </div>
-      </details>
-    </main>
+        <div id="selectedLabel"></div>
+        <div id="panel"></div>
+      </aside>
+    </div>
+    <footer>
+      <span id="platform">Web studio</span
+      ><span id="localState">On-device audio</span
+      ><button id="deviceState" data-icon="cpu">WASM</button
+      ><span id="format">44.1 kHz · 24-bit</span
+      ><button id="foothelp">Shortcuts</button>
+    </footer>
+    <dialog id="settingsDialog">
+      <div class="dialogHead">
+        <h2>Engine settings</h2>
+        <button
+          class="icon"
+          data-icon="x"
+          aria-label="Close settings"
+          data-close
+        ></button>
+      </div>
+      <div class="dialogContent">
+        <h3>Processing device</h3>
+        <select id="device" aria-label="Processing device">
+          <option value="auto">Automatic · WebGPU with WASM fallback</option>
+          <option value="wasm">WASM · CPU</option>
+        </select>
+        <p class="hint" id="gpuDetail"></p>
+        <h3>Local production engine</h3>
+        <div id="pairing"></div>
+        <a
+          id="desktopLink"
+          href="https://github.com/Tihulu/voice-map/releases/tag/v0.5.0"
+          target="_blank"
+          rel="noreferrer"
+          >Download for macOS or Linux</a
+        >
+        <h3>Model storage</h3>
+        <p class="hint" id="cacheState"></p>
+        <button id="clearCache">Clear downloaded models</button>
+      </div>
+    </dialog>
+    <dialog id="guide">
+      <div class="dialogHead">
+        <h2>Studio guide</h2>
+        <button
+          class="icon"
+          data-icon="x"
+          aria-label="Close guide"
+          data-close
+        ></button>
+      </div>
+      <div class="dialogContent">
+        <h3>Record and arrange</h3>
+        <p>
+          Import one or more files, drag a clip to move it, or click the
+          timeline to seek. Select the track name to edit levels and transpose.
+          Use M to mute and S to solo. Save a portable .vmap project to keep
+          your audio, references and controls.
+        </p>
+        <h3>Map a performance</h3>
+        <p>
+          For a conversation use Speakers. For a song use Stem splitter. Select
+          a vocal track, choose Voice map, then select an isolated reference or
+          an installed RVC weight. Audition a short excerpt before rendering.
+        </p>
+        <h3>Engines and privacy</h3>
+        <p>
+          Model files download on first use. Your recordings stay on your
+          computer. Connect the local engine for RVC weights, training, music
+          production, long conversations and advanced workflows.
+        </p>
+        <h3>Shortcuts</h3>
+        <p>
+          Space plays or pauses. Home returns to the start. Ctrl or Cmd + S
+          saves. Ctrl or Cmd + Z undoes an edit. Add Shift to redo.
+        </p>
+        <a
+          href="https://github.com/Tihulu/voice-map"
+          target="_blank"
+          rel="noreferrer"
+          >Documentation and source</a
+        >
+      </div>
+    </dialog>
     <input
       id="audioFiles"
       type="file"
       accept="audio/*,.wav,.wave,.flac,.aiff,.m4a,.mp3,.ogg"
       multiple
       hidden
-    /><input id="projectFile" type="file" accept=".vmap" hidden /><input
+    />
+    <input id="projectFile" type="file" accept=".vmap" hidden />
+    <input
       id="referenceFile"
       type="file"
       accept="audio/*,.wav,.flac,.m4a,.mp3"

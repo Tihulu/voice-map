@@ -166,7 +166,10 @@ async function openProduction(view) {
   production.show();
   production.focus();
 }
+const handlers = new Map();
+let progressMessage = "";
 function register(name, fn) {
+  handlers.set(name, fn);
   ipcMain.handle("studio:" + name, (e, ...args) => {
     if (
       !mixer ||
@@ -218,8 +221,26 @@ const fields = [
   "registerHz",
   "formantTone",
   "formantQuefrency",
+  "pitchCents",
+  "filterRadius",
+  "pitchRange",
 ];
 const speakerImports = new Map();
+const pairing = require("./bridge.cjs").bridge({
+  handlers,
+  views,
+  backend: getBackend,
+  imports: speakerImports,
+  progress: () => progressMessage,
+  activeRender: () => active,
+});
+register("issue-code", () => pairing.issue());
+register("connection", () => pairing.status());
+register("disconnect", () => {
+  if (active) throw Error("Finish your render before disconnecting.");
+  pairing.stop();
+});
+app.on("will-quit", () => pairing.stop());
 async function speakerRows() {
   const [sessionInfo, job] = await Promise.all([api("session"), api("status")]);
   const saved = Array.isArray(sessionInfo.saved?.channels)
@@ -296,6 +317,7 @@ register("begin", async (opts) => {
   );
   const s = { id: randomUUID(), model: opts.model, settings, size: 0 };
   active = s;
+  progressMessage = "";
   try {
     s.dir = await fs.mkdtemp(path.join(os.tmpdir(), "voice-map-render-"));
     s.source = path.join(s.dir, "input.wav");
@@ -364,6 +386,7 @@ register("render", async (id) => {
     const log = job.logs?.at(-1);
     if (log && log !== last) {
       last = log;
+      progressMessage = log.slice(0, 250);
       mixer?.webContents.send("studio:progress", log.slice(0, 250));
     }
     await wait(300);
@@ -397,6 +420,7 @@ function setupProtocol() {
     ".wasm": "application/wasm",
     ".svg": "image/svg+xml",
     ".txt": "text/plain",
+    ".woff2": "font/woff2",
   };
   protocol.handle("studio", async (req) => {
     const u = new URL(req.url);
@@ -452,7 +476,7 @@ function createMixer() {
     minWidth: 600,
     minHeight: 460,
     show: !smoke,
-    backgroundColor: "#101619",
+    backgroundColor: "#111217",
     title: "Voice Map Studio",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -501,9 +525,10 @@ if (!smoke && !app.requestSingleInstanceLock()) {
     setupProtocol();
     session.defaultSession.setPermissionRequestHandler((wc, p, cb, d) =>
       cb(
-        !!backend &&
-          wc === production?.webContents &&
-          wc.getURL().startsWith(backend.origin + "/") &&
+        ((wc === mixer?.webContents && wc.getURL().startsWith(studio)) ||
+          (backend &&
+            wc === production?.webContents &&
+            wc.getURL().startsWith(backend.origin + "/"))) &&
           p === "media" &&
           (d.mediaTypes || []).every((t) => t === "audio"),
       ),

@@ -1,11 +1,11 @@
 :root {
   color-scheme: dark;
-  --bg: #11161b;
-  --panel: #1a2229;
-  --line: #35414a;
-  --fg: #e9f1f2;
-  --muted: #a4b8bf;
-  --accent: #89e1ce;
+  --bg: #111217;
+  --panel: #1b1d26;
+  --line: #363846;
+  --fg: #eeeff5;
+  --muted: #adb1c3;
+  --accent: #b6a4ff;
   --orange: #f2b789;
   font-family:
     Inter,
@@ -32,7 +32,7 @@ header {
   padding: 0 max(calc((100vw - 1060px) / 2), 24px);
   min-height: 74px;
   border-bottom: 1px solid var(--line);
-  background: #161d23;
+  background: #171820;
 }
 button,
 input,
@@ -42,8 +42,8 @@ select {
 }
 button {
   color: var(--fg);
-  background: #2b3841;
-  border: 1px solid #495a65;
+  background: #303141;
+  border: 1px solid #505262;
   border-radius: 8px;
   padding: 9px 14px;
   cursor: pointer;
@@ -82,7 +82,7 @@ summary:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  background: #1f4942;
+  background: #41395b;
   border-radius: 8px;
 }
 .mark i {
@@ -116,7 +116,7 @@ nav button {
 }
 nav .selected {
   color: var(--accent);
-  background: #243a37;
+  background: #2b273e;
 }
 .statusdot {
   margin-left: auto;
@@ -194,9 +194,9 @@ textarea {
   width: 100%;
   min-height: 41px;
   border-radius: 7px;
-  background: #131b21;
+  background: #111218;
   color: var(--fg);
-  border: 1px solid #40505a;
+  border: 1px solid #414352;
   padding: 8px 11px;
 }
 textarea {
@@ -231,12 +231,12 @@ textarea {
 }
 .primary {
   background: var(--accent);
-  color: #112e28;
+  color: #1b142c;
   border-color: var(--accent);
 }
 .primary:hover {
-  color: #102a25;
-  background: #a5eddc;
+  color: #221936;
+  background: #cdbfff;
 }
 .quiet {
   color: #cbd9dc;
@@ -367,7 +367,7 @@ a {
   right: max(15px, calc((100vw - 1080px) / 2));
   bottom: 18px;
   width: min(620px, 95vw);
-  background: #1b252c;
+  background: #1c1e28;
   box-shadow: 0 18px 70px #0009;
   z-index: 4;
 }
@@ -379,7 +379,7 @@ a {
   overflow-wrap: anywhere;
   max-height: 34vh;
   overflow: auto;
-  background: #11191e;
+  background: #121319;
   padding: 12px;
   border-radius: 7px;
 }
@@ -456,12 +456,12 @@ footer button {
 }
 /* Workspace navigation stays visible while each task reveals its own controls. */
 :root {
-  --bg: #10141a;
-  --panel: #1a2028;
-  --line: #343c46;
-  --muted: #a1adb9;
+  --bg: #111217;
+  --panel: #1b1d26;
+  --line: #343543;
+  --muted: #a8adbf;
   --ink: #f3f5f7;
-  --mint: #a7e7d4;
+  --mint: #b6a4ff;
   color-scheme: dark;
 }
 body {
@@ -483,7 +483,7 @@ header {
   justify-content: space-between;
   padding: 0 32px;
   border-bottom: 1px solid var(--line);
-  background: #151a20;
+  background: #171820;
 }
 .brand {
   color: #f4f6f7;
@@ -510,7 +510,7 @@ nav.rail {
   gap: 4px;
   padding: 27px 14px;
   border-right: 1px solid var(--line);
-  background: #13181e;
+  background: #15161e;
 }
 nav.rail button {
   border: 0;
@@ -524,8 +524,8 @@ nav.rail button {
 }
 nav.rail button.selected,
 nav.rail button:hover {
-  background: #253832;
-  color: #b5eddb;
+  background: #2e2844;
+  color: #cabfff;
 }
 .railLabel {
   color: #8999a8;
@@ -611,8 +611,8 @@ button.goal span {
   font-weight: 400;
 }
 button.goal:hover {
-  border-color: #769a8d;
-  background: #202c2b;
+  border-color: #8976c7;
+  background: #252236;
 }
 article,
 aside {

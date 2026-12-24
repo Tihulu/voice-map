@@ -49,17 +49,26 @@ const control=t=>{const l=[...d.querySelectorAll('#panel label')].find(l=>l.firs
 const press=t=>{const b=[...d.querySelectorAll('#panel button')].find(b=>b.textContent===t);if(!b)throw Error('Missing action '+t);b.click();};
 const captures=[];w.HTMLAnchorElement.prototype.click=function(){captures.push([this.download,this.href]);};
 const adjust=(l,type,v)=>{const a=control(l);a.value=v;a.dispatchEvent(new w.Event(type));};
+const tool=name=>d.querySelector('[data-tab='+name+']').click(),lanes=()=>d.querySelectorAll('.lane').length;
+tool('mixer');ok(d.querySelectorAll('#console .strip').length===1&&!get('console').hidden,'mixer');
+tool('channel');const ruler=get('ruler'),box=ruler.getBoundingClientRect();ruler.dispatchEvent(new w.MouseEvent('click',{clientX:box.left+box.width/2}));await sleep(50);
+press('Split at playhead');await sleep(50);await interact();ok(lanes()===2,'split');get('undo').click();ok(lanes()===1,'undo');get('redo').click();ok(lanes()===2,'redo');get('undo').click();
+tool('repair');press('Render cleaned track');await sleep(50);await interact();ok(lanes()===2,'repair');get('undo').click();ok(lanes()===1,'repair undo');
+tool('midi');press('Transcribe track');await sleep(50);await interact();press('Save MID');await until(()=>captures.length===1,'MIDI');ok((await (await fetch(captures.pop()[1])).text()).startsWith('MThd'),'MIDI header');
+tool('speakers');ok(control('Number of speakers').value==='4','four speakers');
+tool('voice');adjust('Voice engine','change','rvc');adjust('Pitch tracker','change','pm');adjust('Fine tuning','input',23);press('Save preset');await sleep(40);press('Reset');await sleep(40);press('Recall preset');await sleep(40);ok(control('Fine tuning').value==='23'&&control('Pitch tracker').value==='pm','RVC recall');adjust('Voice engine','change','ref');
+tool('channel');
 adjust('Pitch shift','input',12);press('Apply transposition');await sleep(50);await interact();
 press('Export channel WAV');await until(()=>captures.length===1,'track download');const pitched=await(await fetch(captures.pop()[1])).blob(),m=await inspectWave(pitched);ok(m.frames===88200,'transpose changed duration');
 const samples=(await readFrames(pitched,m,22050,44100))[0];let crossings=0;for(let i=1;i<samples.length;i++)if(samples[i-1]<0&&samples[i]>=0)crossings++;ok(Math.abs(crossings-440)<=5,'incorrect pitch '+crossings);
 d.querySelector('[data-tab=stems]').click();ok(d.querySelector('.stemlist').children.length===4,'stem groups');
-d.querySelector('[data-tab=voice]').click();fileInput('referenceFile',new w.File([wav],'Target reference.wav'));await interact();const character=control('Voice character');character.value=0;character.dispatchEvent(new w.Event('input'));press('Render mapped track');await sleep(50);await interact();ok(d.querySelectorAll('.lane').length===2,'mapped channel missing');ok(d.querySelector('.lane').classList.contains('muted'),'original plays twice');
+d.querySelector('[data-tab=voice]').click();fileInput('referenceFile',new w.File([wav],'Target reference.wav'));await interact();const character=control('Voice character');character.value=0;character.dispatchEvent(new w.Event('input'));press('Preview 6 s');await sleep(50);await interact();press('Update preview');await sleep(50);await interact();press('Render mapped track');await sleep(50);await interact();ok(d.querySelectorAll('.lane').length===2,'mapped channel missing');ok(d.querySelector('.lane').classList.contains('muted'),'original plays twice');
 d.querySelector('[data-tab=channel]').click();adjust('Start on timeline (seconds)','change',.5);adjust('Pan','input',1);get('title').value='Stereo test';
 get('exportMix').click();await sleep(50);await interact();const mix=await(await fetch(captures.pop()[1])).blob(),mm=await inspectWave(mix);ok(mm.channels===2&&mm.bits===24&&mm.frames===110250,'mix layout or alignment');const [left,right]=await readFrames(mix,mm,35000,4096);ok(left.every(x=>Math.abs(x)<1e-6)&&right.some(x=>Math.abs(x)>.02),'pan or mute ignored');
 get('saveProject').click();const [name,url]=captures.pop();ok(name==='Stereo test.vmap','project title');const project=await(await fetch(url)).blob();w.confirm=()=>true;
 fileInput('projectFile',new w.File([project],name));await interact();ok(d.querySelectorAll('.lane').length===2&&get('title').value==='Stereo test','project reopen');
 d.querySelector('[data-tab=voice]').click();ok(get('panel').textContent.includes('Target reference.wav'),'reference missing after reopening');const solo=d.querySelectorAll('.ms')[3];solo.click();await until(()=>d.querySelectorAll('.ms')[3].getAttribute('aria-pressed')==='true','solo');
-ok(!errors.length,'browser errors '+errors.join(';'));await fetch('./qa-result',{method:'POST',body:'PASS · WAV import, waveform, transport, 220→440 Hz, original length, voice bypass, mute/solo, pan, aligned 24-bit mix, portable project'});
+ok(!errors.length,'browser errors '+errors.join(';'));await fetch('./qa-result',{method:'POST',body:'PASS · Mixer, split, undo/redo, repair, MIDI, RVC presets, preview, WAV import, waveform, transport, 220→440 Hz, original length, voice bypass, mute/solo, pan, aligned 24-bit mix, portable project'});
 }catch(e){await fetch('./qa-result',{method:'POST',body:'FAIL '+e.stack});}</script>"""
 
 

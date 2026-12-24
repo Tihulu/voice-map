@@ -67,10 +67,19 @@ const rvcAdvanced = [
     "rmvpe",
     [
       ["rmvpe", "RMVPE"],
+      ["pm", "Praat · PM"],
       ["fcpe", "FCPE"],
       ["crepe", "CREPE"],
     ],
   ],
+  ["pitchCents", "Fine tuning (cents)", 0, [-100, 100, 1]],
+  [
+    "pitchRange",
+    "Pitch contour spread (1× keeps the original)",
+    1,
+    [0, 2, 0.05],
+  ],
+  ["filterRadius", "F0 median radius (10 ms frames)", 0, [0, 7, 1]],
   ["speakerId", "Weight speaker ID", 0, [0, 65535, 1]],
   ["registerHz", "Target pitch register (Hz, 0 to keep)", 0, [0, 440, 1]],
   ["formantTone", "Formant timbre", 1, [0.5, 2, 0.05]],
@@ -158,7 +167,14 @@ function voiceTuner(state, modelId, onEdit = saveSoon) {
       wrap.append(l, control);
       inputs.append(wrap);
     }
-    advanced.append(inputs);
+    advanced.append(
+      inputs,
+      el(
+        "p",
+        "Lower spread narrows the pitch range. Higher spread emphasizes inflection. Median smoothing removes brief pitch jumps within voiced passages. Try a radius of 1–3 frames or leave it at 0 to keep fast vibrato. Register matching accepts 65–440 Hz.",
+        "hint",
+      ),
+    );
     grid.replaceChildren();
     let updateProtection = () => {};
     for (const p of voiceParameters) {
@@ -184,12 +200,14 @@ function voiceTuner(state, modelId, onEdit = saveSoon) {
         const needsIndex = p.key === "indexRate" || p.key === "protection";
         const noIndex = needsIndex && !model?.index;
         const noRetrieval =
-          p.key === "protection" && Number(state.indexRate ?? 0.65) === 0;
+          p.key === "protection" &&
+          (Number(state.indexRate ?? 0.65) === 0 ||
+            Number(state.character ?? 1) === 0);
         range.disabled = Boolean(noIndex || noRetrieval);
         hint.textContent = noIndex
           ? "This weight has no companion .index file."
           : noRetrieval
-            ? "Increase index influence to enable protection."
+            ? "Raise voice character and index influence to enable protection."
             : p.help;
         val.textContent = range.disabled
           ? "Unavailable"
@@ -201,7 +219,7 @@ function voiceTuner(state, modelId, onEdit = saveSoon) {
       if (p.key === "protection") updateProtection = show;
       range.oninput = () => {
         state[p.key] = Number(range.value);
-        if (p.key === "indexRate") updateProtection();
+        if (p.key === "indexRate" || p.key === "character") updateProtection();
         show();
         onEdit();
       };

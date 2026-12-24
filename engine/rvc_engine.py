@@ -77,6 +77,7 @@ def collect(args, announce=True):
                     [BINARY, "--collect", str(pcm), str(part)],
                     stderr=subprocess.PIPE,
                     text=True,
+                    check=False,
                 )
                 if capture.returncode:
                     if "does not contain enough speech" in capture.stderr:
@@ -239,6 +240,243 @@ def mask(audio, sr, converted):
     )
 
 
+def tune_pitch(f0, radius, spread, correction, register, shift):
+    """Adjust the voiced contour in log frequency, leaving breaths and rests at zero."""
+    hz = np.asarray(f0, dtype=np.float64).copy()
+    voiced = np.isfinite(hz) & (hz > 0)
+    hz[~voiced] = 0
+    if not voiced.any():
+        return hz
+    if radius:
+        from scipy.ndimage import median_filter
+
+        edges = np.flatnonzero(np.diff(voiced, prepend=False, append=False))
+        for start, stop in edges.reshape(-1, 2):
+            hz[start:stop] = median_filter(
+                hz[start:stop], size=2 * radius + 1, mode="nearest"
+            )
+    notes = 69 + 12 * np.log2(hz[voiced] / 440)
+    center = np.median(notes)
+    if spread != 1:
+        notes = center + spread * (notes - center)
+    if register:
+        # Keep the original contour, with at most an octave of register adjustment.
+        target = 69 + 12 * np.log2(register / 440)
+        shift += np.clip(np.round(target - center), -12, 12)
+    if correction:
+        notes += (np.rint(notes) - notes) * correction
+    hz[voiced] = 440 * np.exp2((notes + shift - 69) / 12)
+    return hz
+
+
+def praat_pitch(audio, rate, count, step, floor, ceiling):
+    import parselmouth
+
+    pitch = parselmouth.Sound(audio, sampling_frequency=rate).to_pitch_ac(
+        time_step=step / rate,
+        voicing_threshold=0.6,
+        pitch_floor=floor,
+        pitch_ceiling=ceiling,
+    )
+    # Praat centers its first estimate inside the analysis window. Align on
+    # actual timestamps rather than stretching or offsetting the performance.
+    start = max(0, round(pitch.x1 * rate / step))
+    estimates = pitch.selected_array["frequency"][: max(0, count - start)]
+    hz = np.zeros(count)
+    hz[start : start + len(estimates)] = estimates
+    return hz
+
+
+def load_index(file, dimension):
+    import faiss
+
+    advice = "Choose the matching populated .index or set index influence to zero."
+    try:
+        index = faiss.read_index(file)
+    except RuntimeError as exc:
+        raise ValueError(f"Could not open the voice index. {advice}") from exc
+    if not index.is_trained or index.ntotal <= 0:
+        raise ValueError(f"The index has no voice examples. {advice}")
+    if index.d != dimension:
+        raise ValueError(
+            f"This weight uses {dimension} features but the index contains {index.d}. {advice}"
+        )
+    try:
+        return index, index.reconstruct_n(0, index.ntotal)
+    except RuntimeError as exc:
+        raise ValueError(f"Could not reconstruct voice features. {advice}") from exc
+
+
+def retrieve_features(features, index, vectors):
+    # Sparse IVF searches can return -1 for unreachable neighbours. Exact
+    # duplicates have zero distance and must not yield an infinite weight.
+    distances, ids = index.search(features, k=min(8, index.ntotal))
+    valid = (ids >= 0) & (ids < len(vectors)) & np.isfinite(distances)
+    weights = np.zeros_like(distances, dtype=np.float64)
+    np.divide(1, np.maximum(distances, 1e-12), out=weights, where=valid)
+    weights **= 2
+    sums = weights.sum(axis=1, keepdims=True)
+    np.divide(weights, sums, out=weights, where=sums > 0)
+    neighbours = vectors[np.where(valid, ids, 0)]
+    result = np.einsum("nk,nkd->nd", weights, neighbours)
+    missing = ~valid.any(axis=1)
+    result[missing] = features[missing]
+    return result.astype(np.float32)
+
+
+def create_converter():
+    """Load inference libraries only inside the local, network-isolated RVC job."""
+    import torch
+    from rvc.configs.config import inference_config
+    from rvc.infer.infer import VoiceConverter
+    from rvc.infer.pipeline import Pipeline
+
+    class StudioPipeline(Pipeline):
+        retrieval = None
+
+        def get_f0(
+            self,
+            x,
+            p_len,
+            f0_method,
+            pitch,
+            f0_autotune,
+            f0_autotune_strength,
+            proposed_pitch,
+            proposed_pitch_threshold,
+        ):
+            # Keep a single tracker resident even if different tracks use the
+            # same target voice with different F0 methods.
+            if f0_method not in self.f0_models:
+                self.f0_models.clear()
+            if f0_method == "pm":
+                raw = praat_pitch(
+                    x, self.sample_rate, p_len, self.window, self.f0_min, self.f0_max
+                )
+            elif not (self.radius or self.spread != 1 or f0_autotune):
+                return super().get_f0(
+                    x,
+                    p_len,
+                    f0_method,
+                    pitch,
+                    False,
+                    0,
+                    proposed_pitch,
+                    proposed_pitch_threshold,
+                )
+            else:
+                _, raw = super().get_f0(x, p_len, f0_method)
+            hz = tune_pitch(
+                raw,
+                self.radius,
+                self.spread,
+                f0_autotune_strength if f0_autotune else 0,
+                proposed_pitch_threshold if proposed_pitch else 0,
+                pitch,
+            )
+            # RVC expects a continuous F0 and its 255-bin mel representation.
+            mel = 1127 * np.log1p(hz / 700)
+            scale = 254 / (self.f0_mel_max - self.f0_mel_min)
+            bins = np.rint(1 + (mel - self.f0_mel_min) * scale)
+            return np.clip(bins, 1, 255).astype(np.int64), hz
+
+        def pipeline(self, *, file_index, index_rate, version, **params):
+            # A model owns its index. Reuse it across all six/twelve-second
+            # blocks instead of reconstructing every example at every boundary.
+            if not params["pitch_guidance"] and (
+                params["pitch"]
+                or params["f0_autotune"]
+                or params["proposed_pitch"]
+                or self.radius
+                or self.spread != 1
+            ):
+                raise ValueError(
+                    "This weight has no F0 guidance. Reset pitch adjustments or choose a pitch-guided weight."
+                )
+            if file_index and index_rate and self.retrieval is None:
+                self.retrieval = load_index(file_index, 768 if version == "v2" else 256)
+            return super().pipeline(
+                file_index="", index_rate=index_rate, version=version, **params
+            )
+
+        def voice_conversion(
+            self,
+            model,
+            net_g,
+            sid,
+            audio0,
+            pitch,
+            pitchf,
+            index,
+            big_npy,
+            index_rate,
+            version,
+            protect,
+        ):
+            if index_rate and self.retrieval is not None:
+                index, big_npy = self.retrieval
+            return super().voice_conversion(
+                model,
+                net_g,
+                sid,
+                audio0,
+                pitch,
+                pitchf,
+                index,
+                big_npy,
+                index_rate,
+                version,
+                protect,
+            )
+
+        def _retrieve_speaker_embeddings(self, feats, index, big_npy, index_rate):
+            found = retrieve_features(feats[0].cpu().numpy(), index, big_npy)
+            return torch.lerp(
+                feats, torch.from_numpy(found).unsqueeze(0).to(feats), index_rate
+            )
+
+    class ResidentConverter(VoiceConverter):
+        def cleanup_model(self):
+            # Keep the active model for adjacent blocks. Release once at job end.
+            pass
+
+        def get_vc(self, weight_root, sid, inference_engine, onnx_precision="auto"):
+            super().get_vc(weight_root, sid, inference_engine, onnx_precision)
+            count = self.cpt["weight"]["emb_g.weight"].shape[0]
+            if not isinstance(self.vc, StudioPipeline):
+                self.vc = StudioPipeline(self.tgt_sr, self.config)
+                guidance = "F0 guided" if self.use_f0 else "no F0 guidance"
+                speakers = "1 speaker" if count == 1 else f"{count} speakers"
+                status(
+                    f"RVC {self.version} · {self.tgt_sr} Hz · {guidance} · {speakers}"
+                )
+            self.vc.radius = self.radius
+            self.vc.spread = self.spread
+            if not 0 <= sid < count:
+                raise ValueError(f"This weight contains speaker IDs 0–{count - 1}.")
+
+        def convert_audio(self, *args, filter_radius=0, pitch_range=1.0, **kwargs):
+            self.radius = filter_radius
+            self.spread = pitch_range
+            return super().convert_audio(*args, **kwargs)
+
+        def close(self):
+            super().cleanup_model()
+
+    configuration = inference_config()
+    if os.environ.get("VM_RVC_DEVICE") == "cpu":
+        torch.set_num_threads(min(3, os.cpu_count() or 2))
+        configuration.device = "cpu"
+        configuration.gpu_name = None
+        (
+            configuration.x_pad,
+            configuration.x_query,
+            configuration.x_center,
+            configuration.x_max,
+        ) = configuration.device_config()
+    return ResidentConverter(config=configuration)
+
+
 def convert_part(reader, start, end, model, settings, engine, tmp):
     import soxr
 
@@ -388,7 +626,7 @@ def render(args):
     route = (
         [4, APPLIO_REV, hashes, [(m, p["pitch"]) for m, p in mapping]]
         if legacy
-        else [5, APPLIO_REV, hashes, mapping]
+        else [6, APPLIO_REV, hashes, mapping]
     )
     root = project / ("render-" + key(route))
     root.mkdir(exist_ok=True)
@@ -404,10 +642,14 @@ def render(args):
                 continue
             status(
                 f"Track {i}/{len(rows)} · "
-                + ("RVC" if identifier else "Original voice")
+                + (
+                    "RVC"
+                    if identifier and params["blend"] * params["character"]
+                    else "Original voice"
+                )
             )
 
-            def original():
+            def original(src=src, h=h):
                 return decode(src, project / ".voice-map" / (h + "-40k.wav"), RATE)
 
             wet_amount = params["blend"] * params["character"]
@@ -421,7 +663,7 @@ def render(args):
             identity = (
                 [3, APPLIO_REV, h, identifier, params["pitch"]]
                 if settings == standard
-                else [4, APPLIO_REV, h, identifier, settings]
+                else [5, APPLIO_REV, h, identifier, settings]
             )
             local = project / ".voice-map" / ("vc-" + key(identity))
             local.mkdir(parents=True, exist_ok=True)
@@ -429,51 +671,13 @@ def render(args):
             if not baked.exists():
                 if engine is None:
                     prepare()
-                    from rvc.infer.infer import VoiceConverter
-
-                    class ResidentConverter(VoiceConverter):
-                        # Upstream releases the model after every file. This job keeps it for adjacent blocks.
-                        def cleanup_model(self):
-                            pass
-
-                    from rvc.configs.config import inference_config
-
-                    configuration = inference_config()
-                    if os.environ.get("VM_RVC_DEVICE") == "cpu":
-                        import torch
-
-                        torch.set_num_threads(min(3, os.cpu_count() or 2))
-                        configuration.device = "cpu"
-                        configuration.gpu_name = None
-                        (
-                            configuration.x_pad,
-                            configuration.x_query,
-                            configuration.x_center,
-                            configuration.x_max,
-                        ) = configuration.device_config()
-                    engine = ResidentConverter(config=configuration)
-                if params["speakerId"]:
-                    import torch
-
-                    checkpoint = torch.load(
-                        MODELS / identifier / "voice.pth",
-                        map_location="cpu",
-                        weights_only=True,
-                    )
-                    available = checkpoint["weight"]["emb_g.weight"].shape[0]
-                    del checkpoint
-                    if params["speakerId"] >= available:
-                        raise ValueError(
-                            f"This weight contains speaker IDs 0–{available - 1}."
-                        )
+                    engine = create_converter()
                 write_track(src, MODELS / identifier, settings, engine, local, baked)
             dry = original() if wet_amount < 1 else baked
             save_voice(dry, baked, wet_amount, params["gainDb"], dest)
     finally:
         if engine is not None:
-            from rvc.infer.infer import VoiceConverter
-
-            VoiceConverter.cleanup_model(engine)
+            engine.close()
     out = root / "mix.wav"
     if not out.exists():
         with tempfile.TemporaryDirectory(dir=root) as tmp:

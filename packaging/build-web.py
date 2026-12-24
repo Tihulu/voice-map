@@ -23,7 +23,8 @@ vendor.mkdir(exist_ok=True)
 
 
 def archive(name, version, integrity):
-    path = CACHE / f"{name}-{version}.tgz"
+    filename = name.rsplit("/", 1)[-1]
+    path = CACHE / f"{filename}-{version}.tgz"
 
     def valid(p):
         return (
@@ -40,7 +41,7 @@ def archive(name, version, integrity):
                     "-fsSL",
                     "--retry",
                     "3",
-                    f"https://registry.npmjs.org/{name}/-/{name}-{version}.tgz",
+                    f"https://registry.npmjs.org/{name}/-/{filename}-{version}.tgz",
                     "-o",
                     str(tmp),
                 ],
@@ -122,4 +123,52 @@ if not notice.exists() or hashlib.sha256(notice.read_bytes()).hexdigest() != exp
             raise ValueError("ONNX Runtime notices checksum failed")
         tmp.replace(notice)
 shutil.copyfile(notice, vendor / "ORT-NOTICES.txt")
+
+
+# Build the icon subset once. The browser never has to request external scripts or fonts.
+with archive(
+    "@fontsource-variable/inter",
+    "5.2.6",
+    "jks/bficUPQ9nn7GvXvHtlQIPudW7Wx8CrlZoY8bhxgeobNxlQan8DclUJuYF2loYRrGpfrhCIZZspXYysiVGg==",
+) as fonts:
+    (vendor / "inter.woff2").write_bytes(
+        fonts.extractfile("package/files/inter-latin-wght-normal.woff2").read()
+    )
+    (vendor / "inter-license.txt").write_bytes(
+        fonts.extractfile("package/LICENSE").read()
+    )
+with archive(
+    "lucide",
+    "0.544.0",
+    "U5ORwr5z9Sx7bNTDFaW55RbjVdQEnAcT3vws9uz3vRT1G4XXJUDAhRZdxhFoIyHEvjmTkzzlEhjSLYM5n4mb5w==",
+) as icons:
+    glyphs = (
+        "audio-lines activity file-audio-2 folder-open save download sliders-horizontal audio-waveform "
+        "mic mic-vocal layers users-round wind piano library square-pen music-2 cpu circle-question-mark "
+        "arrow-up-from-line upload plus play pause skip-back square repeat scissor-line-dashed "
+        "undo-2 redo-2 x check chevron-down chevron-right settings-2 settings headphones monitor "
+        "radio mixer-horizontal layout-panel-left panel-right panel-left file-plus-2 volume-2 "
+        "arrow-right wand-sparkles sparkles cable hard-drive gauge laptop sliders-vertical "
+        "rotate-ccw zoom-in zoom-out workflow signal settings-2 track-next circle-play"
+    ).split()
+    files = set(icons.getnames())
+    parts = []
+    for name in sorted(set(glyphs)):
+        icon_path = f"package/dist/esm/icons/{name}.js"
+        if icon_path not in files:
+            continue
+        src = icons.extractfile(icon_path).read().decode()
+        if " = [" not in src:
+            continue
+        commands = src.split(" = ", 1)[1].split(";", 1)[0].strip()
+        parts.append(f'"{name}":{commands}')
+    (vendor / "icons.js").write_text("export default {" + ",\n".join(parts) + "};\n")
+    (vendor / "lucide-license.txt").write_bytes(
+        icons.extractfile("package/LICENSE").read()
+    )
+subprocess.run(
+    [sys.executable, str(ROOT / "packaging/build-narration.py"), str(vendor)],
+    check=True,
+)
+
 print("Built web studio at", OUT)

@@ -1,3 +1,6 @@
+import { repair } from "./repair.js";
+import { transcribe } from "./notes.js";
+import { separateSpeakers } from "./speakers.js";
 import { readFrames, atRate, WaveWriter, clamp } from "./media.js";
 import { weights } from "./models.js";
 const progress = (message, fraction) =>
@@ -133,11 +136,11 @@ async function split(track, ort, gpu) {
     for (const n of nets) await n.release();
   }
 }
-async function changeVoice(track, ref, amount) {
+async function changeVoice(track, ref, amount, gpu) {
   const sr = 22050,
     total = Math.max(1, Math.round((track.meta.frames * sr) / track.meta.rate));
   const writer = new WaveWriter(sr, 1),
-    ort = await runtime(false),
+    ort = await runtime(gpu),
     dsp = await wasmDsp();
   let encoder, converter;
   function spectrum(wave, column) {
@@ -196,7 +199,7 @@ async function changeVoice(track, ref, amount) {
     return emb.map((v) => v / used);
   }
   try {
-    encoder = await network("ref", ort, false);
+    encoder = await network("ref", ort, gpu);
     progress("Listening to source and target voices");
     const source = await embed(track),
       target = await embed(ref);
@@ -208,7 +211,7 @@ async function changeVoice(track, ref, amount) {
         target.map((v, i) => source[i] * (1 - amount) + v * amount),
         [1, 256, 1],
       );
-    converter = await network("voice", ort, false);
+    converter = await network("voice", ort, gpu);
     // Fixed context on both sides of each section retains timing. Adjacent renders crossfade.
     const step = 256 * 320,
       edge = 256 * 18,
@@ -254,7 +257,10 @@ async function changeVoice(track, ref, amount) {
       }
       previous = out.slice(n);
       writer.write([out.subarray(0, n)]);
-      progress("WASM · mapping voice character", (pos + n) / total);
+      progress(
+        (gpu ? "WebGPU / WASM" : "WASM") + " · mapping voice character",
+        (pos + n) / total,
+      );
     }
     src_se.dispose();
     tgt_se.dispose();
@@ -320,29 +326,45 @@ async function transpose(track, semis, formants) {
 self.onmessage = async ({ data }) => {
   try {
     let tracks;
-    if (data.op === "split") {
+    if (data.op === "voice" && data.character === 0)
+      tracks = [{ name: "Mapped voice", blob: data.track.blob }];
+    else if (data.op === "split" || data.op === "voice") {
       let gpu = false;
       try {
         gpu =
           data.device !== "wasm" && !!(await navigator.gpu?.requestAdapter());
       } catch {}
-      try {
-        tracks = await split(data.track, await runtime(gpu), gpu);
-      } catch (e) {
-        if (!gpu) throw e;
-        progress("Switching to the WASM CPU backend");
-        tracks = await split(data.track, await runtime(false), false);
-      }
-    } else if (data.op === "voice")
-      tracks =
-        data.character === 0
-          ? [{ name: "Mapped voice", blob: data.track.blob }]
-          : await changeVoice(
+      const render = async (useGpu) =>
+        data.op === "split"
+          ? split(data.track, await runtime(useGpu), useGpu)
+          : changeVoice(
               data.track,
               data.reference,
               clamp(data.character, 0, 1),
+              useGpu,
             );
-    else if (data.op === "pitch")
+      try {
+        tracks = await render(gpu);
+      } catch (error) {
+        if (!gpu) throw error;
+        progress("Switching to the WASM CPU backend");
+        tracks = await render(false);
+      }
+    } else if (data.op === "repair")
+      tracks = await repair(data.track, data.settings, progress, wasmDsp);
+    else if (data.op === "midi")
+      tracks = await transcribe(data.track, data.settings, progress);
+    else if (data.op === "speakers")
+      tracks = await separateSpeakers(
+        data.track,
+        data.count,
+        progress,
+        weights,
+      );
+    else if (data.op === "narrate") {
+      const { narrate } = await import("./narration.js");
+      tracks = await narrate(data.settings, progress, await runtime(false));
+    } else if (data.op === "pitch")
       tracks = await transpose(data.track, data.pitch, data.formants);
     else throw Error("Unknown processor.");
     postMessage({ type: "done", tracks });

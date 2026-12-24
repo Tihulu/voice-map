@@ -9,24 +9,43 @@ Voice Map is a local multitrack audio studio for Debian, Ubuntu and Pop!_OS on x
 Run this line on Debian, Ubuntu, Pop!_OS or Apple Silicon macOS.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.4.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.5.0/install.sh | sh
 ```
 
-[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.4.0) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.4.0/voice-map_0.4.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.4.0/Voice-Map-0.4.0-arm64.dmg)
+[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.5.0) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.5.0/voice-map_0.5.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.5.0/Voice-Map-0.5.0-arm64.dmg)
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
 
+## One studio, two ways to open it
+
+Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same interface, mixer and project format. Use a current browser with WebAssembly. WebGPU is optional.
+
+| Task | Browser alone | Electron or a paired browser |
+| --- | --- | --- |
+| Record a microphone, drag or split clips, loop, undo, mix, export WAV, open and save .vmap projects | Yes | Yes |
+| Separate a conversation | 2–8 speaker turns in aligned 16 kHz WAVs | Also long sessions, manual speaker references and optional overlap separation |
+| Separate vocals, drums, bass and other instruments | Four stems | Also dedicated vocal isolation and remixing |
+| Change a voice | Reference audio, source/target blend and short A/B preview | Also installed RVC weights, retrieval indexes, model search and local training |
+| Repair, transcribe and narrate | Spectral denoising, high-pass, compression, single-melody MIDI and CSV, five English, German and Turkish narrators | Also neural denoising, Basic Pitch and dialogue with multiple roles |
+| Advanced production | Requires a local engine | Available in the local production window or tab |
+
+**Connect the browser to the desktop engine.** On the same computer, open **Engine settings → Create pairing code** in Electron. In the web studio open **Engine settings**, paste the code and select **Connect local engine**. Allow local network access and pop-ups for the studio if prompted. Codes work once within two minutes. Keep Electron running. Access is limited to this session for up to eight hours. Reloading the browser drops the in-memory key. Disconnect from Electron to revoke access. Only pair your own browser on the official site. Close any open production tabs when finished.
+
+**Edit a session.** Use the red record button for a take, or drop files into Arrangement. Drag a clip to align it, click the ruler to seek and choose **Split at playhead** to create two independent clips. Switch to **Mixer** for live meters, faders, pan, mute and solo. Space toggles playback, Home rewinds, Ctrl/Cmd+Z undoes and Ctrl/Cmd+Shift+Z redoes. Save a portable project before closing the session.
+
 ## Arrange, separate and map a performance
 
-1. **Import audio** accepts one or several files. The arrangement shows their real waveforms. Play or seek on the timeline, then use **Channel** for the clip start, gain, stereo pan or pitch. **M** mutes a track and **S** solos it. The transposer preserves duration and offers vocal formant preservation, with steps of one cent.
-2. Select a mixed recording and choose **Stems → Separate into four tracks**. Spleeter estimates vocals, drums, bass and other instruments. The four results start together. The original is muted for comparison. Guitars, keyboards and instruments outside the three named stems remain together in **Other**.
+1. **Import audio** accepts one or several files. The arrangement shows their real waveforms. Play or seek on the timeline, then use the **Inspector** for the clip start, gain, stereo pan or pitch. **M** mutes a track and **S** solos it. The transposer preserves duration and offers vocal formant preservation, with steps of one cent.
+2. Select a mixed recording and choose **Stem splitter → Separate into four tracks**. Spleeter estimates vocals, drums, bass and other instruments. The four results start together. The original is muted for comparison. Guitars, keyboards and instruments outside the three named stems remain together in **Other**.
 3. Select the vocal, open **Voice map** and choose a reference recording or a second track. **Voice character** blends source and reference speaker embeddings in OpenVoice. At the source endpoint the rendered channel retains the original recording. The target endpoint uses the reference timbre while words, note timing and phrasing come from the performance. A clean, isolated voice makes a better reference than a full mix.
-4. In Electron, choose **Installed weight · RVC** for a local inference checkpoint. Open **Model library** to import a matching weight and index or search the catalog, or **Train a voice** to learn a weight from examples. **Render RVC track** places the result at the source position. **Production tools → Conversation** separates a long group recording into speaker tracks before mapping. Return to the arrangement and click **Load speaker tracks** to bring all separated speakers and their individual weight assignments into the mixer at time zero.
-5. **Export channel WAV** saves the selected render. **Export mix** writes a stereo 44.1 kHz, 24-bit WAV with mute, solo, positions, gain and pan applied. **Save project** stores original audio, processed clips and controls in a portable `.vmap` that reopens on either platform. The project also embeds selected voice-reference audio for repeatable renders. Installed RVC weights are referenced by their library ID.
+4. In Electron or a paired browser, choose **Installed weight · RVC** for a local inference checkpoint. Open **Model library** to import a matching weight and index or search the catalog, or **Train a voice** to learn a weight from examples. **Render RVC track** places the result at the source position. **All workflows → Conversation** separates a long group recording into speaker tracks before mapping. Return to the arrangement and choose **Speakers → Load speaker tracks** to bring all separated speakers and their individual weight assignments into the mixer at time zero.
+5. **Export channel WAV** saves the selected render. **Export mix** writes a stereo 44.1 kHz, 24-bit WAV with mute, solo, positions, gain and pan applied. **Save** stores original audio, processed clips and controls in a portable `.vmap` that reopens on either platform. The project also embeds selected voice-reference audio for repeatable renders. Installed RVC weights are referenced by their library ID.
 
-The web edition downloads about 79 MB for a first stem split and 34 MB for first reference mapping. It verifies the pinned model files and caches them when browser storage is available. The processor requests WebGPU for supported separation operators and falls back to WASM. OpenVoice and pitch shifting run in WASM. PCM WAV inputs are read in blocks. Other supported formats use the browser's audio decoder. The native production workspace supplies diarization, RVC training and inference, script voices and the longer production workflows. Chrome, Edge and Safari need a modern WebAssembly-capable browser.
+On first use, allow about 79 MB for stem separation, 34 MB for reference mapping and 36 MB for speaker routing. Narrator files download individually. The studio verifies pinned models and caches them when storage is available. Open **Engine settings** to clear the browser model cache or force WASM. Compatible voice and stem operators can use WebGPU, with a WASM fallback. A detected adapter does not guarantee every operator runs on it.
 
-## Choose a workflow
+PCM WAVs are read in blocks. Compressed formats may require a full decode. For hours of material, prefer PCM WAV and **All workflows → Conversation**. Browser memory, file size and storage limits vary. **Speakers** groups turns in order of first appearance. During simultaneous speech it can put both voices on one track. Listen to the result before training or converting any voice.
+
+## Advanced local workflows
 
 | Workspace | Input and controls | Local exports |
 | --- | --- | --- |
@@ -49,15 +68,17 @@ Speaker-turn routing can include both voices during overlap. The optional **PixI
 
 ### Tune and compare a voice
 
-Open **Voice changer**, choose a file and an installed RVC weight, then open **Voice controls**. In **Conversation**, the same controls apply separately to every routed speaker. They are also available for a narrator, a dialogue role or an isolated singer. **Speech preset** and **Singing preset** set starting values. **Save model preset** stores your current choices for that weight on this computer. Select **Use model preset** on another track to recall them.
+In the mixer, use **Voice map → Installed weight · RVC** and **Preview 6 s**. The excerpt starts near the playhead. Rebuild it with **Update preview** after changing the settings. For longer comparisons, open **Voice changer**, choose a file and an installed RVC weight, then open **Voice controls**. In **Conversation**, the same controls apply separately to every routed speaker. They are also available for a narrator, a dialogue role or an isolated singer. **Speech preset** and **Singing preset** set starting values. **Save model preset** stores your current choices for that weight on this computer. Select **Use model preset** on another track to recall them.
 
 | Control | What you hear |
 | --- | --- |
 | Voice character (source to weight) | Moves the output from the source recording toward the selected RVC weight. It scales both the converted share and the requested index influence. Timing, articulation and melodic shape originate in the source. |
-| Pitch tracker, speaker ID and register | Choose RMVPE, FCPE or CREPE, select an embedded speaker in a multispeaker weight and optionally match a target register of 65–440 Hz. A register of 0 keeps the source pitch register. |
+| Pitch tracker, speaker ID and register | Choose RMVPE, FCPE, Praat (PM) or CREPE, select an embedded speaker in a multispeaker weight and optionally match a target register of 65–440 Hz. A register of 0 keeps the source pitch register. |
 | Formant timbre and quefrency | Adjust the strength and frequency scale of the vocal envelope independently, from 0.5× to 2×. Both controls at 1× bypass formant processing. |
 | Converted voice (0–100%) | Mix the original and the converted performance. At 0% you hear the original. |
-| Pitch shift (−24 to +24 semitones) | Transpose in whole semitones. |
+| Pitch shift and fine tuning | Transpose by up to 24 semitones and fine-tune by −100 to +100 cents. |
+| Pitch expression (0–2×) | Scale pitch movement around the voiced median. 1× retains the contour. |
+| Median filter radius (0–7 frames) | Smooth short pitch jumps in 10 ms frames. Zero disables smoothing. |
 | Index influence (0–100%) | Increase retrieval from the target voice’s companion `.index`. Available for indexed weights. |
 | Consonant protection (0–100%) | Preserve more unvoiced detail, including breaths, *s* and *t* sounds, when using an active index. |
 | Original dynamics (0–100%) | Follow more of the source performance’s loudness envelope. |
@@ -107,4 +128,4 @@ Use Rust 1.91.1 or later. Run `rustup target add wasm32-unknown-unknown` and `py
 
 The release workflow launches the packaged Electron app, verifies its Rust IPC and browser WASM, exercises the installed native app, local microphone capture in Chromium, source separation, partial speaker recovery, RVC training and conversion, then runs the published one-line installer on Debian and Apple Silicon. Production tests exercise two-language cast narration, noise reduction, pitch-to-MIDI, real source-conditioned audio edits and sample-exact A/B and continuation exports. Deterministic fixtures verify music request fields and replay. Manually dispatched builds also exercise the sung-lyrics generation path. Physical RTX 5080/M4 throughput and third-party voice-model quality vary with the hardware and material.
 
-[Applio/RVC](https://github.com/IAHispano/Applio) · [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) · [PixIT](https://huggingface.co/pyannote/speech-separation-ami-1.0) · [Piper voices](https://huggingface.co/rhasspy/piper-voices) · [Basic Pitch](https://github.com/spotify/basic-pitch) · [ACE-Step 1.5 native engine](https://github.com/ServeurpersoCom/acestep.cpp) · [Quantized music weights](https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF)
+[RVC WebUI control reference](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) · [Applio/RVC](https://github.com/IAHispano/Applio) · [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) · [PixIT](https://huggingface.co/pyannote/speech-separation-ami-1.0) · [Piper voices](https://huggingface.co/rhasspy/piper-voices) · [Basic Pitch](https://github.com/spotify/basic-pitch) · [ACE-Step 1.5 native engine](https://github.com/ServeurpersoCom/acestep.cpp) · [Quantized music weights](https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF)

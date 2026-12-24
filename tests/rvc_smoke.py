@@ -4,11 +4,11 @@ import array
 import json
 import math
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import wave
+from pathlib import Path
 
 binary = str(Path(sys.argv[1]).resolve())
 engine = Path(sys.argv[2]).resolve()
@@ -79,20 +79,24 @@ with tempfile.TemporaryDirectory() as home:
     )
     assert Path(model["weight"]).is_file()
     ident = model["models"][0]["id"]
-    tuned = dict(
-        path=str(short),
-        model=ident,
-        pitch=2,
-        indexRate=0.55,
-        protection=0.65,
-        dynamics=0.8,
-        correction=0.15,
-    )
+    tuned = {
+        "path": str(short),
+        "model": ident,
+        "pitch": 2,
+        "pitchCents": 15,
+        "filterRadius": 2,
+        "pitchRange": 0.9,
+        "indexRate": 0.55,
+        "protection": 0.65,
+        "dynamics": 0.8,
+        "correction": 0.15,
+    }
     export = job(
         "map",
         channels=[
             tuned,
             {"path": str(short), "model": "", "pitch": 0},
+            dict(tuned, method="pm", pitchCents=-15, pitchRange=1.15, character=0.8),
         ],
     )
     with wave.open(str(short)) as f:
@@ -105,14 +109,17 @@ with tempfile.TemporaryDirectory() as home:
             if i == 0:
                 assert audio != original
     half = job("map", channels=[dict(tuned, blend=0.5)])["tracks"][0]
-    bypass = job("map", channels=[dict(tuned, blend=0)])["tracks"][0]
+    bypass, source_only = job(
+        "map", channels=[dict(tuned, blend=0), dict(tuned, character=0)]
+    )["tracks"]
 
     def samples(p):
         with wave.open(str(p)) as f:
             return array.array("h", f.readframes(f.getnframes()))
 
     dry, wet, mixed = samples(short), samples(export["tracks"][0]), samples(half)
-    assert samples(bypass) == dry
+    assert samples(bypass) == samples(source_only) == dry
+    assert samples(export["tracks"][2]) != wet
     assert len(dry) == len(wet) == len(mixed)
     assert max(abs((a + b) / 2 - c) for a, b, c in zip(dry, wet, mixed)) <= 1
     print("RVC_TRAIN_TUNING_AND_BLEND_PASSED")

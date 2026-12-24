@@ -2,7 +2,7 @@ name: Publish WebAssembly studio
 on:
   push:
     branches: [main]
-    paths: ['web/**', 'packaging/build-web.py', 'packaging/OPEN-SOURCE-NOTICES.txt', '.github/workflows/pages.yml', 'tests/web_studio.py']
+    paths: ['web/**', 'packaging/build-web.py', 'packaging/build-narration.py', 'packaging/OPEN-SOURCE-NOTICES.txt', '.github/workflows/pages.yml', 'tests/web_studio.py']
   workflow_dispatch:
 permissions:
   contents: write
