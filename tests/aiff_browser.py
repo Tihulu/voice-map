@@ -158,6 +158,7 @@ def verify(ws, path):
         "exact samples at both ends",
         round(time.monotonic() - start, 2),
         "s",
+        flush=True,
     )
 
 
@@ -209,12 +210,19 @@ with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
     try:
         with connect(target(browser, port, url), proxy=None) as ws:
             verify(ws, path)
+            # Let Opera shut its helpers down in order. Killing the renderer
+            # and GPU along with the browser triggers profile crash recovery.
+            if os.environ.get("VM_ELECTRON") != "1":
+                ws.send(json.dumps({"id": 0, "method": "Browser.close"}))
+                with suppress(subprocess.TimeoutExpired):
+                    browser.wait(timeout=5)
     finally:
-        # A dirty project can otherwise leave the DMG mounted behind a dialog.
-        with suppress(ProcessLookupError):
-            os.killpg(browser.pid, signal.SIGTERM)
-        try:
-            browser.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            os.killpg(browser.pid, signal.SIGKILL)
-            browser.wait(timeout=5)
+        # A desktop window with unsaved edits may still be awaiting a prompt.
+        if browser.poll() is None:
+            browser.terminate()
+            try:
+                browser.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                with suppress(ProcessLookupError):
+                    os.killpg(browser.pid, signal.SIGKILL)
+                browser.wait(timeout=5)
