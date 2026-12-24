@@ -179,6 +179,7 @@ async function openProduction(view) {
       minHeight: 480,
       title: "Voice Map · Production Studio",
       webPreferences: {
+        preload: path.join(__dirname, "production-preload.cjs"),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -207,6 +208,21 @@ async function openProduction(view) {
   production.show();
   production.focus();
 }
+// Transfer a private channel directly between these two renderers. PCM and
+// model bytes never pass through the main process or the pairing server.
+ipcMain.on("production:stems", event => {
+  const [port] = event.ports;
+  if (!port) return;
+  if (!production || production.isDestroyed() || event.sender !== production.webContents ||
+      event.senderFrame !== production.webContents.mainFrame || !backend ||
+      !event.senderFrame.url.startsWith(backend.origin + "/") ||
+      !mixer || mixer.isDestroyed() || !mixer.webContents.getURL().startsWith(studio)) {
+    port.postMessage({error:"Open the main Voice Map mixer and try again."});
+    port.close();
+    return;
+  }
+  mixer.webContents.postMessage("studio:stems", null, [port]);
+});
 const handlers = new Map();
 let progressMessage = "";
 function register(name, fn, desktopOnly = false) {

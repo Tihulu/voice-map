@@ -532,6 +532,9 @@ function launch(action, extra = {}, completion = null) {
     completion,
     name: completion?.name || jobName(action, extra),
     request: structuredClone({ action, project, ...extra }),
+    // Keep the destination local to this renderer. A recovered job has
+    // no trusted arrangement and must leave its files for manual import.
+    musicSession: extra.goal === "music" && !completion ? musicDesk?.sessionId() : undefined,
     channels: JSON.stringify(channels),
   };
   waiting.push(item);
@@ -662,7 +665,8 @@ async function complete(j, item) {
   if (j.action === "recipe") {
     if (r.goal === "preview") showVoicePreview(r);
     else {
-      productionDone(r);
+      // Placing takes runs on the editor queue. Free the native slot now.
+      productionDone(r, item);
       if (r.goal === "vocals" && item.request.mode === "learn") await refresh();
     }
   } else if (j.action === "split" || j.action === "pixit") {
@@ -767,14 +771,16 @@ async function advance() {
   try {
     clearTimeout(saveTimer);
     await save();
+    if (item.completion?.signal?.aborted) { current = null; return; }
     const response = await api("job", item.request);
     item.id = response.id;
+    if (item.completion?.signal?.aborted) $("stop").click();
     item.shownId = response.id;
     $("jobStatus").textContent = "Running · " + item.name;
   } catch (e) {
     current = null;
     // A competing native user can acquire the slot after our status check.
-    if (e.message.startsWith("Another job is running")) waiting.unshift(item);
+    if (e.message.startsWith("Another job is running") && !item.completion?.signal?.aborted) waiting.unshift(item);
     else {
       remember(item, {}, e.message);
       note(e.message, true);

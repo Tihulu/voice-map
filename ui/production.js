@@ -349,8 +349,10 @@ function showMusicTools(open) {
   $("musicDrawer").hidden = !open;
   musicDesk.toolsButton.setAttribute("aria-expanded",String(open));
   musicDesk.toolsButton.setAttribute("aria-pressed",String(open));
-  if (open) $("musicDrawer").scrollTop = 0;
-  else for (const player of $("prodOutput").querySelectorAll("audio")) player.pause();
+  if (open) {
+    refreshTakeButtons();
+    $("musicDrawer").scrollTop = 0;
+  } else for (const player of $("prodOutput").querySelectorAll("audio")) player.pause();
 }
 function mountMusic() {
   if (musicDesk) return Promise.resolve(musicDesk);
@@ -367,6 +369,8 @@ function mountMusic() {
     $("production").append(host,drawer);
     musicDesk = createArranger(host,{
       save:saveMusic,
+      separate:window.voiceMapStemPort ? desktopStems : nativeStems,
+      fullStems:!!window.voiceMapStemPort,
       fill:requestRegionEdit,
       beforeFill:()=>showMusicTools(false),
       tools:()=>showMusicTools(drawer.hidden),
@@ -404,12 +408,58 @@ async function showLatestMusic() {
   showMusicTools(true);
   $("musicDrawer").scrollTop = $("prodOutput").offsetTop - 60;
 }
-async function arrangeOutput(path) {
-  const response = await fetch(audioURL(path));
+async function readOutput(path, signal) {
+  const response = await fetch(audioURL(path),{signal});
   if (!response.ok) throw Error("Could not read the exported take. Check the project drive.");
-  const file = new File([await response.blob()],filename(path),{type:"audio/wav"});
+  return new File([await response.blob()],filename(path),{type:"audio/wav"});
+}
+async function arrangeOutput(path, take) {
+  if (take) {
+    enterGoal("music");
+    const desk = await mountMusic();
+    if (desk.hasTake(path)) return;
+    return placeTakes([take], project, desk.sessionId());
+  }
+  const file = await readOutput(path);
   enterGoal("music");
   await (await mountMusic()).addFiles([file]);
+}
+// A layer also exports the complete mix, and an extension also exports
+// the continuation. Only one of each pair belongs on the timeline.
+function musicTake(take, recipe) {
+  const mode = recipe?.mode;
+  const layer = mode === "layer";
+  const path = layer ? take.files[0] : take.audio;
+  const title = layer ? (recipe.instrument || "Instrument").replaceAll("_", " ")
+    : ({extend:"Extended song",restyle:"Restyled",rework:"Revised"})[mode] || "Song";
+  const name = title[0].toUpperCase()+title.slice(1)+" · Take "+take.number;
+  const gain = layer ? recipe.gain ?? -3 : 0;
+  return {path,name,gain,load:signal=>readOutput(path,signal)};
+}
+function refreshTakeButtons() {
+  for (const button of $("prodOutput").querySelectorAll("[data-take-path]"))
+    button.textContent = musicDesk?.hasTake(button.dataset.takePath)
+      ? "View arrangement" : "Add to arrangement";
+}
+async function placeTakes(takes, folder, session) {
+  const valid = () => project === folder && musicDesk?.sessionId() === session;
+  if (!valid()) {
+    note("The arrangement changed. Open Activity for the exported music files.");
+    return;
+  }
+  note("Music ready. Adding tracks to the arrangement…");
+  try {
+    const count = await musicDesk.addTakes(takes,valid);
+    note(!count ? "Music already in the arrangement."
+      : count === 1 ? "Added a music track. Use Undo to remove it."
+      : "Added "+count+" music tracks. Alternative takes start muted.");
+    if (goal === "music" && page === "production" && !$("musicDrawer").hidden)
+      $("msg").append(" ",btn("View arrangement",()=>enterGoal("music"),"compact"));
+  } catch (error) {
+    note("Music exported. "+error.message+" Open Activity for the files.",true);
+  } finally {
+    refreshTakeButtons();
+  }
 }
 function enterGoal(name) {
   if (!studioWorkflows[name]) return;
@@ -693,7 +743,8 @@ function drawProduction() {
           ["4", "4 takes"],
         ]),
       );
-      fields.push(group(...primary));
+      fields.push(group(...primary),
+        el("p","Each take adds a track to this arrangement. Alternative takes start muted."));
       const stepId = mode === "compose" ? "stepsTurbo" : "stepsBase";
       const adv = [
         field("Meter", "meter", "select", "4", [
@@ -804,15 +855,18 @@ function currentRecipe() {
   if (args.takes !== undefined) args.takes = Number(args.takes);
   return args;
 }
-function outputRows(files, labels = {}) {
+function outputRows(files, labels = {}, take) {
   const box = el("div");
   for (const path of files) {
     const row = el("div", null, "assetLine");
     row.append(el("strong", labels[path] || filename(path)));
     if (/\.wav$/i.test(path)) {
+      const primary = take?.path === path ? take : null;
+      const add = btn("Add to arrangement",()=>arrangeOutput(path,primary),"compact");
+      if (primary) add.dataset.takePath = path;
       row.append(
         audio(path),
-        btn("Add to arrangement",()=>arrangeOutput(path),"compact"),
+        add,
         btn(
           "Use in conversation",
           () => {
@@ -885,11 +939,12 @@ function drawProductionOutputs() {
           btn("Extend this take", () => use("extend"), "compact"),
           btn("Restyle this take", () => use("restyle"), "compact"),
         );
-        section.append(head, outputRows(take.files), actions);
+        section.append(head, outputRows(take.files,{},musicTake(take,r.recipe)), actions);
         card.append(section);
       }
     } else card.append(outputRows(r.files, r.labels));
     b.append(card);
+    refreshTakeButtons();
   }
 }
 function drawRecent() {
@@ -917,12 +972,20 @@ function drawRecent() {
     b.append(card);
   }
 }
-function productionDone(result) {
+function productionDone(result, item) {
+  if (result.goal === "music" && item?.request.project && item.request.project !== project) {
+    note("Music exported to the previous project folder. Open Activity to show the files.");
+    return;
+  }
   productionResults[result.goal] = { ...result, savedAt: Date.now() };
   drawRecent();
   if (goal === result.goal && page === "production") {
     drawProductionOutputs();
     if (goal === "music" && musicDesk) musicDesk.toolsButton.title = "Production tools · New take ready";
+  }
+  if (result.goal === "music" && result.takes?.length && item?.musicSession != null) {
+    return placeTakes(result.takes.map(take=>musicTake(take,result.recipe)),
+      item.request.project,item.musicSession);
   }
   note(studioWorkflows[result.goal][0] + (result.goal === "music"
     ? " export complete. Open Production tools → Latest takes to add a track."

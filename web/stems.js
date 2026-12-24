@@ -4,9 +4,11 @@ export const stemNames = ["Vocals", "Drums", "Bass", "Other"];
 
 export function stemPlan(settings = {}) {
   const { mode = "auto", selected = stemNames, combine = false } = settings;
-  if (mode === "voice") return [{ name: "Vocals", parts: ["Vocals"] }];
-  if (mode === "instrumental")
-    return [{ name: "Instrumental", parts: stemNames.slice(1) }];
+  const vocals = { name: "Vocals", parts: ["Vocals"] };
+  const backing = { name: "Instrumental", parts: stemNames.slice(1) };
+  if (mode === "pair") return [vocals, backing];
+  if (mode === "voice") return [vocals];
+  if (mode === "instrumental") return [backing];
   if (mode !== "custom" && mode !== "auto")
     throw Error("Choose a separation mode.");
   const parts = mode === "auto"

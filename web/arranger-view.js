@@ -1,6 +1,7 @@
 import { clamp } from "./media.js";
 
 const paths = {
+  stems: "M3 9v6m4-9v12m5-15v18m5-15v12m4-9v6",
   up: "M5 10 12 3l7 7M12 3v18",
   down: "M5 14l7 7 7-7M12 3v18",
   rename: "m4 15 11-11 5 5L9 20l-6 1zM12 7l5 5M14 21h7",
@@ -133,7 +134,7 @@ export function createTrackMenu(root, enabled, perform) {
   let current;
   const actions = [
     ["rename","Rename track"], ["up","Move up"], ["down","Move down"],
-    ["duplicate","Duplicate track"], ["export","Export track WAV"], ["remove","Remove track"],
+    ["duplicate","Duplicate track"], ["stems","Separate stems"], ["export","Export track WAV"], ["remove","Remove track"],
   ].map(([key,label]) => {
     const b = document.createElement("button");
     b.type = "button";
@@ -197,8 +198,13 @@ export function createTrackMenu(root, enabled, perform) {
       e.preventDefault();
       open(track,anchor,e.key === "ArrowUp");
     };
+    const name = strip.querySelector(".daw-name");
+    name.readOnly = true;
+    name.title = track.name+" · Track actions";
+    name.onclick = () => { if (name.readOnly) open(track,anchor); };
+    name.onblur = () => { name.readOnly = true; };
     strip.oncontextmenu = e => {
-      if (e.target.closest("input")) return;
+      if (e.target.closest("input:not([readonly])")) return;
       e.preventDefault();
       open(track,anchor);
     };

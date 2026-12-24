@@ -1531,7 +1531,10 @@ const jobs = new JobQueue(receipt => {
 const tray = jobTray(jobs, $);
 let lastCount = 0;
 const jobFor = signal => jobs.get(signal);
-const updateJob = (signal, msg, n) => jobs.progress(signal, msg, n);
+const updateJob = (signal, msg, n) => {
+  jobs.progress(signal, msg, n);
+  jobFor(signal)?.report?.(msg,n);
+};
 const reserved = t => jobs.pending.some(j => j.targets.includes(t));
 const midiResults = new WeakMap();
 window.studioBusy = () => jobs.busy;
@@ -1590,7 +1593,7 @@ function work(label, fn, options = {}) {
     " · " + label.replace(/…$/, "");
   const job = {
     label, title, targets, selection:selected, tab, revision:journal.last,
-    rangeAtClick:transport.range, range:transport.range ? {...transport.range} : null,
+    rangeAtClick:transport.range, range:transport.range && !options.wholeTrack ? {...transport.range} : null,
     cursor:transport.position, device,
     inputs:targets.map(t=>({t,blob:t.blob,start:t.start})),
     settings:structuredClone(options.settings),
@@ -1816,20 +1819,24 @@ const channelMenu = $("channelMenu");
 let activeMenu;
 function channelHeading(t, rack) {
   const row = node("div", null, "stripHead");
-  const name = button(t.name, () => choose(t), "laneSelect");
+  const name = node("button", t.name, "laneSelect");
   if (rack === $("lanes")) name.classList.add("laneTitle");
-  name.title = t.name;
+  name.title = t.name + " · Select and show track actions";
   const more = node("button", null, "channelMore");
-  more.type = "button";
   more.title = "Track actions · " + t.name;
   more.setAttribute("aria-label", more.title);
-  more.setAttribute("aria-haspopup", "menu");
-  more.setAttribute("aria-controls", channelMenu.id);
-  more.setAttribute("aria-expanded", "false");
-  more.onclick = () => {
-    if (activeMenu?.trigger === more) closeChannelMenu(true);
-    else showChannelMenu(t, more, rack);
-  };
+  for (const trigger of [name, more]) {
+    trigger.type = "button";
+    trigger.setAttribute("aria-haspopup", "menu");
+    trigger.setAttribute("aria-controls", channelMenu.id);
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.onclick = () => {
+      if (jobs.exclusive || !tracks.includes(t)) return;
+      if (trigger === name) choose(t);
+      if (activeMenu?.trigger === trigger) closeChannelMenu(true);
+      else showChannelMenu(t, trigger, rack);
+    };
+  }
   row.oncontextmenu = e => {
     e.preventDefault();
     showChannelMenu(t, more, rack);
@@ -1980,6 +1987,13 @@ channelMenu.onclick = e => {
   const i = tracks.indexOf(t), action = item.dataset.channelAction;
   if (i < 0 || jobs.exclusive) return;
   if (action === "rename") return renameChannel(t, rack);
+  if (action === "stems") {
+    selected = t.id;
+    setStemMode(t, "pair", transport.range);
+    openTool("stems");
+    $("panel").querySelector('[data-stem-mode="pair"]').focus({preventScroll:true});
+    return;
+  }
   if (action === "export") return exportAlignedChannel(t);
   if (action === "remove") {
     if (removeTrack(t)) {
@@ -2229,6 +2243,7 @@ async function insertSeparation(t, results, signal, voices = false) {
   await addResults(t, results, signal, {
     start,
     muted,
+    preserveMute: !voices,
     paired: voices && results.length === 2,
     batch: voices && results.length>2 ? crypto.randomUUID() : undefined,
   });
@@ -2237,7 +2252,7 @@ async function addResults(
   source,
   results,
   signal,
-  { start = source.start, muted, paired = false, batch } = {},
+  { start = source.start, muted, paired = false, batch, preserveMute = false } = {},
 ) {
   const pair = paired
     ? crypto.randomUUID()
@@ -2278,7 +2293,10 @@ async function addResults(
   const sourceIndex = tracks.indexOf(source);
   if (sourceIndex<0) throw Error("The source clip was removed.");
   if (tracks.length+added.length>256) throw Error("A session supports up to 256 tracks.");
-  for (const track of added) Object.assign(track,{gain:source.gain,pan:source.pan,solo:source.solo});
+  for (const track of added) {
+    Object.assign(track,{gain:source.gain,pan:source.pan,solo:source.solo});
+    if (preserveMute) track.mute = source.mute;
+  }
   if (muted) tracks[sourceIndex] = {...source,blob:muted.blob,meta:muted.meta,peaks:muted.peaks,
     original:muted.original,originalMeta:muted.originalMeta,pitch:muted.pitch};
   else {
@@ -2725,6 +2743,57 @@ function openTool(name) {
 }
 for (const b of document.querySelectorAll("[data-tab],[data-start]"))
   b.onclick = () => openTool(b.dataset.tab || b.dataset.start);
+// Production jobs use the same two audio slots, model folder, pause and
+// cancellation as the main editor, without targeting any mixer tracks.
+async function separateChannel(source, settings, report, signal) {
+  signal.throwIfAborted();
+  if (jobs.exclusive || jobs.pending.length >= 32) throw Error("The mixer is busy. Try again shortly.");
+  let result, failure;
+  const label = "Separating stems…";
+  const finished = jobs.submit({
+    title:"Music production · Separate stems",label,device,report,
+    targets:[],inputs:[],resources:["production:stems"],
+  },async token=>{
+    try {
+      result = await processAudio({op:"split",track:source,settings},token);
+      return "Stems ready in Music production.";
+    } catch (e) { failure = e; throw e; }
+  });
+  const entry = jobs.pending.find(j=>j.finished === finished);
+  const cancel = ()=>jobs.cancel(entry);
+  signal.addEventListener("abort",cancel,{once:true});
+  try { await finished; }
+  finally { signal.removeEventListener("abort",cancel); }
+  signal.throwIfAborted();
+  if (!result) throw failure || new DOMException("Separation cancelled.", "AbortError");
+  return result;
+}
+if (window.voiceMapDesktop) window.addEventListener("message",e=>{
+  if (e.source !== window || e.data !== "vm:stem-request" || e.ports.length !== 1) return;
+  const [port] = e.ports;
+  const control = new AbortController();
+  const cancel = ()=>control.abort();
+  port.onmessageerror = cancel;
+  port.addEventListener("close",cancel);
+  port.onmessage = async ({data})=>{
+    if (data?.cancel) { cancel(); port.close(); return; }
+    port.onmessage = cancel;
+    try {
+      const {blob,settings} = data;
+      if (!(blob instanceof Blob) || !["pair","custom","voice","instrumental"].includes(settings?.mode))
+        throw Error("Invalid channel separation request.");
+      const meta = await inspectWave(blob);
+      if (!meta) throw Error("Could not read the selected channel.");
+      const send = (message,fraction)=>port.postMessage({message,fraction});
+      const outputs = await separateChannel({blob,meta},settings,send,control.signal);
+      port.postMessage({outputs});
+    } catch (err) {
+      port.postMessage({error:err.message});
+    } finally { port.close(); }
+  };
+  port.postMessage({ready:true});
+});
+
 let musicDesk, musicDialog;
 async function musicProduction() {
   if (desktop) return openProduction("music");
@@ -2746,7 +2815,7 @@ async function musicProduction() {
       musicDialog.close();
     };
     musicDesk = createArranger(host,{
-      copy:()=>tracks, close,
+      copy:()=>tracks, close, separate:separateChannel,
       save:(blob,name)=>download(blob,name,new AbortController().signal),
     });
     musicDialog.addEventListener("cancel",e=>{ e.preventDefault(); close(); });

@@ -21,6 +21,42 @@ const child=spawn(process.env.BROWSER,["--user-data-dir="+profile,"--remote-debu
    "--remote-debugging-port=9361","--disable-gpu","--mute-audio",...(process.platform==="linux"?["--no-sandbox"]:[])],
   {env:{...process.env,VM_DATA:path.join(dir,"data")},stdio:["ignore","inherit","pipe"],detached:true});
 const sleep=n=>new Promise(r=>setTimeout(r,n));
+async function checkChannelSplit(studio,desk,parts){
+ const rows=desk.locator(".daw-track");
+ assert.equal(await rows.count(),1);
+ const original=await rows.first().locator(".daw-name").inputValue();
+ await rows.first().locator("[data-track-menu]").click();
+ await desk.locator('[data-track-action="stems"]').click();
+ const picker=studio.locator(".daw-stems");
+ if(parts.length===4) await picker.locator('[data-stem-preset="all"]').click();
+ await picker.locator("[data-stem-run]").click();
+ try {
+   await studio.waitForFunction(count=>document.querySelectorAll(".vm-daw .daw-track").length===count ||
+     document.querySelector(".vm-daw .daw-status.error"),parts.length+1,{timeout:180000});
+   const state=await rows.evaluateAll(items=>items.map(row=>{
+     const clip=row.querySelector(".daw-clip");
+     return {name:row.querySelector(".daw-name").value,
+       mute:row.querySelector("[data-mute]").getAttribute("aria-pressed"),
+       start:clip.style.left,width:parseFloat(clip.style.width)};
+   }));
+   assert.equal(state.length,parts.length+1);
+   assert.equal(state[0].name,original);
+   assert.equal(state[0].mute,"true");
+   for(const [i,name] of parts.entries()){
+     const stem=state[i+1];
+     assert(stem.name.endsWith(name),stem.name);
+     assert.equal(stem.mute,"false");
+     assert.equal(stem.start,state[0].start);
+     assert(Math.abs(stem.width-state[0].width)<.001,"Stem duration changed");
+   }
+   await desk.locator("[data-undo]").click();
+   assert.equal(await rows.count(),1);
+   assert.equal(await rows.locator("[data-mute]").getAttribute("aria-pressed"),"false");
+ } catch(error) {
+   console.error("Stem split failed",await desk.locator(".daw-status").textContent());
+   throw error;
+ }
+}
 async function run(){
  const addr=await new Promise((ok,no)=>{
    let line="";
@@ -245,6 +281,15 @@ async function run(){
  await desk.locator("[data-save]").click();
  await studio.waitForFunction(()=>document.querySelector(".daw-status").textContent.startsWith("Saved "));
  console.log("PASS · Secondary Production window, audio import, anchored pinch during playback, retained session and local project save");
+ clearTimeout(deadline);
+ const parts=["Vocals","Drums","Bass","Other"];
+ await checkChannelSplit(studio,desk,parts);
+ const {models:weights}=await import("../web/models.js");
+ for(const part of parts){
+   const digest=weights[part][1], model=path.join(models,digest+".bin");
+   assert.equal(crypto.createHash("sha256").update(fs.readFileSync(model)).digest("hex"),digest);
+ }
+ console.log("PASS · Four aligned Production stems, muted source, undo and verified external weights");
  // Re-open this clean, saved test session repeatedly. Every script, style
  // and module must finish loading even after previous idle sockets.
  for(let trial=0;trial<8;trial++){
@@ -252,7 +297,21 @@ async function run(){
     await desk.locator("[data-fill]").waitFor({state:"visible",timeout:10000});
  }
  console.log("PASS · Eight consecutive secondary editor starts after offline work");
- clearTimeout(deadline);
+ await desk.locator("[data-files]").setInputFiles("/tmp/spoken.wav");
+ await region.waitFor({state:"visible"});
+ // Keep localhost available to the Production window. The mixer hosts
+ // the separation worker and must read all weights from the portable SSD.
+ const offlineMixer=await context.newCDPSession(page);
+ await offlineMixer.send("Network.enable");
+ try {
+   await offlineMixer.send("Network.emulateNetworkConditions",{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
+   assert.equal(await page.evaluate(()=>navigator.onLine),false);
+   await checkChannelSplit(studio,desk,["Vocals","Instrumental"]);
+ } finally {
+   await offlineMixer.send("Network.emulateNetworkConditions",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+   await offlineMixer.detach();
+ }
+ console.log("PASS · Default vocal/instrumental split and undo after Production reload with the mixer offline");
  await page.bringToFront();
  if (await page.locator("#jobDrawer").isVisible()) await page.locator("#jobToggle").click();
  await page.locator('[data-tab="channel"]').click();
