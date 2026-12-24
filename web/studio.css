@@ -489,6 +489,7 @@ main {
 #laneContent {
   position: relative;
   width: calc(var(--side) + (100% - var(--side)) * var(--timeline-zoom, 1));
+  overflow: clip;
   min-width: 100%;
   min-height: 290px;
   background-image: linear-gradient(
