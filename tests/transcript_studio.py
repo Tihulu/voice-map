@@ -66,7 +66,23 @@ ok(get("clock").textContent.startsWith("0:04.6"),"Hex caption position "+get("cl
 get('undo').click();await sleep(40);ok(d.querySelectorAll(".scriptWord").length===ww.length,"Undo transcript");
 tool("studioVoice");click("Preview 6 s");await idle();
 ok(d.querySelectorAll(".audition button").length===3,"speech comparison");
+// Use real browser directory handles and workers. Only the picker is stubbed.
+const root=await w.navigator.storage.getDirectory();
+const portable=await root.getDirectoryHandle("Portable",{create:true});
+w.showDirectoryPicker=async()=>portable;
+get("engine").click();
+const setting=label=>[...get("storageFolders").querySelectorAll('button')].find(x=>x.textContent===label);
+const waitSetting=async label=>{
+  await until(()=>setting(label)||get("storageMessage").textContent,label);
+  ok(setting(label),label+" "+get("storageMessage").textContent);
+};
+await waitSetting("Choose folder");
+get("storageFolders").querySelectorAll('section')[1].querySelector('button').click();
+await waitSetting("Copy cached models");get("settingsDialog").close();
 click("Enhance voice");await idle();
+const modelDir=await portable.getDirectoryHandle("Voice Map Models");
+const file=await modelDir.getFileHandle("e77603ac0c23dac3227dd2d7135b3a585cbee2679048aecfa886657d3ae1b534.bin");
+ok((await file.getFile()).size>500000,"stored GTCRN");
 ok(d.querySelectorAll(".lane").length===2 && d.querySelector(".lane").classList.contains("muted"),"speech original");
 tool("channel");click("Export channel WAV");await idle();
 const {inspectWave,readFrames}=await import("./media.js");
@@ -75,10 +91,18 @@ ok(a.frames===b.frames && a.rate===b.rate && b.channels===a.channels,"speech dur
 const [before]=await readFrames(wav,a,0,a.frames), [after]=await readFrames(enhanced,b,0,b.frames);
 ok(after.every(x=>Number.isFinite(x)&&Math.abs(x)<.997)&&after.some(x=>Math.abs(x)>.01)&&after.some((x,i)=>Math.abs(x-before[i])>.01),"speech output");
 get("undo").click();await idle();ok(d.querySelectorAll(".lane").length===1,"speech undo");
+get("engine").click();await waitSetting("Choose folder");setting("Choose folder").click();
+await waitSetting("Use downloads");get("settingsDialog").close();
+for(let i=0;i<2;i++){get("saveProject").click();await idle();}
+const files=[];
+for await(const [name,entry] of portable.entries()) if(name.endsWith(".vmap")) files.push(await entry.getFile());
+ok(files.length===2 && files[0].size===files[1].size && !saved.length,"external project naming");
+ok((await unpackProject(files[0])).tracks.length===1,"read portable project");
+tool("studioVoice");click("Preview 6 s");await idle();
 tool("repair");click("Remove background music");await idle();
 ok(d.querySelectorAll(".lane").length===2,"one extra voice-only track");
 ok(!events.length,events.join(';'));
-await fetch('./qa-result',{method:'POST',body:'PASS · Studio Voice speech preview, enhanced WAV format, level and undo, automatic count UI, multi-select, full word recognition, seek, highlight, search, SRT, project reopen, Hex import, undo, voice-only render'});
+await fetch('./qa-result',{method:'POST',body:'PASS · real browser model folder, duplicate project names and reopen, Studio Voice speech preview, enhanced WAV format, level and undo, automatic count UI, multi-select, full word recognition, seek, highlight, search, SRT, project reopen, Hex import, undo, voice-only render'});
 }catch(e){await fetch('./qa-result',{method:'POST',body:'FAIL '+e.message+' '+e.stack})}
 </script>"""
 class Handler(SimpleHTTPRequestHandler):

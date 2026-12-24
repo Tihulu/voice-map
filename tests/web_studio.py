@@ -90,7 +90,7 @@ try {
   ok(lanes()===5&&d.querySelectorAll('.batchNames button').length===4,'four voice review');
   ok(requested.map(r=>r.join()).join('|')==='overlap,2|overlap,3|overlap,4|overlap,4','overlap worker count');
   w.Worker=Worker;
-  tool('studioVoice');adjust("Noise reduction","input","0");press("Enhance all 4 voices");
+  tool('studioVoice');ok(control("Noise reduction").value==="0","speaker studio settings");press("Enhance all 4 voices");
   await sleep(50);await interact();ok(lanes()===5,'whole group enhancement');
   get('undo').click();await sleep(30);ok(lanes()===5,'undo enhancement');
   get('undo').click();await sleep(20);ok(lanes()===1,'undo all four voices');tool('speakers');

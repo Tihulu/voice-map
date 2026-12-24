@@ -953,7 +953,8 @@ function studioVoicePanel(p, t) {
     message:"Enhancing speech…",
   });
   const group = tracks.filter(other=>
-    (t.batch && t.batch===other.batch) || (t.pair && t.pair===other.pair));
+    (other === t || !other.mute) &&
+    ((t.batch && t.batch===other.batch) || (t.pair && t.pair===other.pair)));
   if (group.length>1) {
     p.append(button("Enhance all "+group.length+" voices",()=>
       work("Enhancing speaker tracks…",async signal=>{
@@ -1554,7 +1555,7 @@ async function processAudio(data, signal) {
         paused = true;
         pause.disabled = false;
         pause.textContent = "Resume";
-        status("Separation paused. Keep this session open.", r.fraction);
+        status("Processing paused. Keep this session open.", r.fraction);
       } else if (r.type === "progress") status(r.message, r.fraction);
       else if (r.type === "done") {
         close();
