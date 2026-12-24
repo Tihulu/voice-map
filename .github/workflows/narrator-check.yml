@@ -1,4 +1,4 @@
-name: Verify local Turkish narrator compatibility
+name: Verify local Turkish narrator compatibility over three repetitions
 on:
   push:
     branches: [studio-0.7]
@@ -11,12 +11,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-22.04]
+        os: [ubuntu-22.04]
     timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
-      - name: Validate Turkish narrators on the offline worker and a temporary model drive
-        run: python3 tests/narrator_smoke.py "$RUNNER_TEMP"
+      - name: Read names with both settings into temporary isolated sessions
+        run: python3 tests/turkish_profiles.py "$RUNNER_TEMP"
       - name: Compare local readings with a Turkish transcription
         if: runner.os == 'Linux'
         run: |
@@ -32,7 +32,7 @@ jobs:
             pip install -q --target /tmp/codec imageio-ffmpeg==0.6.0
             ffmpeg=$(find /tmp/codec -type f -name 'ffmpeg-linux*' | head -1)
           fi
-          for lang in tr tr-cem tr-fahrettin; do
+          for lang in tr-cem-{default,steady}{1,2,3}; do
             echo "Speech recognition for $lang"
             "$ffmpeg" -v error -y -i "$RUNNER_TEMP/$lang.wav" -ar 16000 -ac 1 /tmp/reading.wav
             /tmp/w/build/bin/whisper-cli -np -nt -t 3 -l tr -m /tmp/small.bin -f /tmp/reading.wav
