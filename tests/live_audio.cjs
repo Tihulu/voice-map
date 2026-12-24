@@ -20,7 +20,7 @@ async function run(){
   });
   page.on("pageerror",e=>console.log("Page error",e.message));
   page.setDefaultTimeout(75000);
-  await page.goto(site+"?v=0.7.0");
+  await page.goto(site+"?v=0.7.1");
   await page.waitForFunction(()=>window.studioReady);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
   const localFile=path.resolve(process.argv[2]);
@@ -28,6 +28,10 @@ async function run(){
   await page.locator("#audioFiles").setInputFiles(localFile);
   await page.waitForFunction(()=>document.querySelectorAll(".lane").length===1 && !document.querySelector("#panel").inert);
   const length=await page.locator("#end").innerText();
+  await page.locator('[data-tab="speakers"]').click();
+  assert(await page.getByLabel("Scan for missed overlap").isChecked());
+  assert.equal(await page.locator("#panel select").first().inputValue(),"0");
+  console.log("Default speaker detection and the second pass are enabled");
   console.log("Imported mono AIFF",fs.statSync(localFile).size,"bytes",length,(Date.now()-start)/1000,"s");
   assert.equal(length,"200:56.1");
   await page.locator('[data-tab="transcript"]').click();

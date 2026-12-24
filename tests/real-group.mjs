@@ -105,4 +105,7 @@ const composite=await track(timed.finish());
 const outputs=await separateGroup(composite,{count:0,device:'wasm'},()=>{},weights);
 const used=await read(outputs,composite.meta.frames);
 console.log("Blind count on alternating and overlapping speech",used.length);
-console.log("Active lanes during the final 3 s",used.filter(x=>{const t=x.subarray(-48000);return dot(t,t)>0.1}).length);
+const active=used.filter(x=>{const t=x.subarray(-48000);return dot(t,t)>0.1}).length;
+console.log("Active lanes during the final 3 s",active);
+assert.equal(used.length,4,"Reference speakers were merged");
+assert.equal(active,4,"Missed dense overlap after solo turns");

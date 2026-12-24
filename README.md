@@ -9,25 +9,25 @@ The Electron desktop app includes a Rust engine for long recordings, production 
 Run this line on Debian, Ubuntu, Pop!_OS or Apple Silicon macOS.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.7.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.7.1/install.sh | sh
 ```
 
 **Update on Apple Silicon and remove older copies.** Save your work and quit Voice Map with Command-Q. Run this command in Terminal.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.7.0/install.sh | sh -s -- --remove-old
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.7.1/install.sh | sh -s -- --remove-old
 ```
 
 The installer verifies the download and app signature, updates `~/Applications/Voice Map.app` and opens it. It then moves older Voice Map copies from `/Applications` and `~/Applications` to the Trash. It checks the bundle ID and version, skips links, preserves newer builds and leaves your projects, models and preferences in place. If macOS prevents moving a shared copy, the installer prints its path.
 
-[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.7.0) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.7.0/voice-map_0.7.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.7.0/Voice-Map-0.7.0-arm64.dmg)
+[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.7.1) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.7.1/voice-map_0.7.1_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.7.1/Voice-Map-0.7.1-arm64.dmg)
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
 
 ## Group conversations and background music
 
-1. Open **Speakers → Group conversation**. Leave **Number of speakers** on **Auto detect** for one to eight people. If short replies, similar voices or noise lead to an incorrect estimate, select a count. The count guides the model and does not guarantee that many audible channels.
-2. Select a difficult passage to audition it. Group mode finds turns and uses a two-source neural separator recursively on overlap, then matches identities with voice embeddings and neighboring windows. It can output up to four voices at once. Three- and four-way separation is **experimental**. Leakage and swaps are common. In a fully overlapping test mix, some separated voices matched the isolated references less closely than the original mix did. Review each track before editing, publishing or training.
+1. Open **Speakers → Group conversation**. Leave **Number of speakers** on **Auto detect** for one to eight people. If short replies, similar voices or noise lead to an incorrect estimate, select a count. The count guides the model and does not guarantee that many audible channels. For constant overlapping speech with no solo examples, choose the actual number manually. Auto needs distinct voices to learn a profile for each person. With too few clear examples it may estimate only two people.
+2. Keep **Scan for missed overlap** enabled to test active windows for simultaneous speech even if the first pass marked them as one person. This adds processing time on long recordings. Disable it for a faster pass or use **Speaker turns** if people rarely interrupt each other. Select a difficult passage to audition it. Group mode finds turns and uses a two-source neural separator recursively on overlap, then matches identities with voice embeddings and neighboring windows. It can output up to four voices at once. Three- and four-way separation is **experimental**. Leakage and swaps are common. In a fully overlapping test mix, some separated voices matched the isolated references less closely than the original mix did. Review each track before editing, publishing or training.
 3. For two people sharing a mic use **Two voices**. For long interviews without overlap use **Speaker turns**. **Stereo mics** copies isolated left and right microphones. Press Esc to clear a selection before rendering the whole recording.
 4. To keep speech and reduce the backing track in one operation choose **Audio repair → Remove background music**. On a selection only that passage changes. A full-track render adds a voice track and mutes the original. Singing in the background may remain.
 

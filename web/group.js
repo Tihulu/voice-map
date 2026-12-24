@@ -180,7 +180,7 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
   const count=1+Math.ceil(Math.max(0,length-size)/hop);
   const position=i=>count===1 ? 0 : 16*Math.ceil(i*(length-size)/(16*(count-1)));
   let pending=null, elapsed=0;
-  const missing=!profiles.length;
+  const missing=!profiles.length || (requested>profiles.length && !plan.overlaps.length && (!plan.scan || length<=size*2));
   const ceiling=requested || Math.max(simultaneous,profiles.length);
   for (let w=0;w<count;w++) {
     const fraction=0.36+0.64*w/count;
