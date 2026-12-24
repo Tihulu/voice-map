@@ -7,7 +7,6 @@ on:
 permissions:
   contents: write
   pages: write
-  id-token: write
 concurrency:
   group: voice-map-pages
   cancel-in-progress: false
@@ -37,11 +36,7 @@ jobs:
           git -C "$site" add -f -A
           git -C "$site" -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Publish Voice Map Studio from ${GITHUB_SHA:0:8}" || true
           git -C "$site" push origin HEAD:gh-pages
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: target/web
-      - name: Deploy the studio
-        uses: actions/deploy-pages@v4
-    environment:
-      name: github-pages
-      url: https://tihulu.github.io/voice-map/
+      - name: Request the Pages branch build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
