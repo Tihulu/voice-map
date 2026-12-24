@@ -185,6 +185,7 @@ async function run(){
  context.on("request", r=>{const f=localAsset(r);if(f)console.log("GET",f)});
  context.on("requestfinished", r=>{const f=localAsset(r);if(f)console.log("DONE",f)});
  context.on("requestfailed", r=>{const f=localAsset(r);if(f)console.log("FAIL",f,r.failure()?.errorText)});
+ // Exercise the Production shell after the mixer connection has sat idle.
  const studioReady = context.waitForEvent("page", {timeout:30000});
  const logWindows = setInterval(()=>{
     for(const p of context.pages()){
