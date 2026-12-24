@@ -33,6 +33,7 @@ class Lyrics(unittest.TestCase):
             self.assertEqual(data["vocal_language"], "tr")
             self.assertIn("İzmir", data["caption"])
             self.assertIn("Turkish", data["caption"])
+            self.assertTrue(data["caption"].startswith("Türkçe"))
 
     def test_invalid_requests(self):
         for override in [
@@ -110,6 +111,7 @@ class Lyrics(unittest.TestCase):
             lyrics.draft(dict(topic="İzmir", language="tr"))
             self.assertEqual(len(attempts),2)
             self.assertNotEqual(attempts[0]["caption"],attempts[1]["caption"])
+            self.assertTrue(attempts[1]["caption"].endswith("# Languages\ntr"))
             self.assertIn("yağmur",send.call_args.kwargs["lyrics"])
             with self.assertRaisesRegex(ValueError,"Turkish"):
                 lyrics.draft(dict(topic="İzmir", language="tr"))
