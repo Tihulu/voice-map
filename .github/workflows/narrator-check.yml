@@ -1,0 +1,33 @@
+name: Verify local Turkish narrator compatibility
+on:
+  push:
+    branches: [studio-0.7]
+    paths: ['.github/workflows/narrator-check.yml']
+permissions:
+  contents: read
+jobs:
+  voices:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check published ONNX and phoneme data
+        run: |
+          python3 - <<'PY'
+          import hashlib, json,subprocess
+          def get(url):
+              return subprocess.check_output(['curl','-fsSL','--retry','3',url])
+          host='https://huggingface.co/'
+          name='dcx514ai/piper-tr-turkish-tts-high'
+          data=json.loads(get(host+'api/models/'+name))
+          rev=data['sha']
+          print(rev, [f['rfilename'] for f in data['siblings']])
+          base=host+name+'/resolve/'+rev+'/'
+          data=get(base+"last.onnx")
+          print("ONNX",len(data),hashlib.sha256(data).hexdigest())
+          meta=json.loads(get(host+'diffusionstudio/piper-voices/resolve/840e38a7e26d813bd6221b78cfbaefa3585b3f71/tr/tr_TR/fettah/medium/tr_TR-fettah-medium.onnx.json'))
+          config=get(base+'last.onnx.json')
+          print('config',hashlib.sha256(config).hexdigest())
+          model=json.loads(config)
+          for m in [model,meta]:
+              print([m.get(k) for k in ('espeak','audio','inference','num_speakers','phoneme_type')])
+          print('id difference',[(k,v,meta['phoneme_id_map'].get(k)) for k,v in model['phoneme_id_map'].items() if meta['phoneme_id_map'].get(k)!=v][:12])
+          PY
