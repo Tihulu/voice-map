@@ -270,6 +270,7 @@ async function saveMusic(blob, name) {
   return result.path;
 }
 function showMusicTools(open) {
+  if (open) musicDesk.closeFill();
   $("prodForm").hidden = !open;
   $("musicDrawer").hidden = !open;
   musicDesk.toolsButton.setAttribute("aria-expanded",String(open));
@@ -292,6 +293,8 @@ function mountMusic() {
     $("production").append(host,drawer);
     musicDesk = createArranger(host,{
       save:saveMusic,
+      fill:requestRegionEdit,
+      beforeFill:()=>showMusicTools(false),
       tools:()=>showMusicTools(drawer.hidden),
       blockKeys:()=>!$("jobs").hidden || !drawer.hidden,
     });

@@ -518,15 +518,19 @@ function drawQueue() {
     const row = el("div", null, "jobRow");
     row.append(el("span", item.name), btn("Cancel", () => {
       const index = waiting.indexOf(item);
-      if (index >= 0) waiting.splice(index, 1);
+      if (index >= 0) {
+        waiting.splice(index, 1);
+        item.region?.reject(Error("Fill cancelled in Activity."));
+      }
       drawQueue();
     }, "compact"));
     list.append(row);
   }
 }
-function launch(action, extra = {}) {
+function launch(action, extra = {}, region = null) {
   const item = {
-    name: jobName(action, extra),
+    region,
+    name: region ? "AI Fill · " + extra.takes + (extra.takes === 1 ? " take" : " takes") : jobName(action, extra),
     request: structuredClone({ action, project, ...extra }),
     channels: JSON.stringify(channels),
   };
@@ -546,6 +550,10 @@ function applySplit(r) {
   drawResult();
 }
 function remember(item, j, error) {
+  if (item.region) {
+    if (j.phase === "done") item.region.resolve(j.result);
+    else item.region.reject(Error(error || "AI Fill stopped."));
+  }
   const list = $("recentJobs"), row = el("div", null, "jobRow");
   const phase = error ? "Failed" : j.phase === "done" ? "Done" : "Stopped";
   const r = j.result;
@@ -643,6 +651,10 @@ async function complete(j, item) {
   remember(item, j, error);
   if (j.phase !== "done") {
     note(error || "Job stopped.", !!error);
+    return;
+  }
+  if (item.region) {
+    note("Fill ready. Open Music production → AI Fill to compare takes.");
     return;
   }
   const changed = item.request.project !== project ||

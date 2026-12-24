@@ -20,7 +20,14 @@ for _ in range(600):
     if (root / ("finish-" + item["action"])).exists():
         break
     time.sleep(0.05)
-print("VM_RESULT " + json.dumps(dict(tracks=["/out/new.wav"], folder="/out", mix="/out/mix.wav")))
+if item["action"] == "recipe":
+    # Echo the editor's silent context. No model or generated audio is involved.
+    source = item["source"]
+    take = dict(number=1, seed=42, audio=source, files=[source])
+    result = dict(goal="music", takes=[take], files=[source], folder=str(Path(source).parent))
+else:
+    result = dict(tracks=["/out/new.wav"], folder="/out", mix="/out/mix.wav")
+print("VM_RESULT " + json.dumps(result))
 `);
 const app = spawn(process.argv[2], ["--headless"], {
   env: { ...process.env, VM_DATA: dataDir, VM_ENGINE: work },
@@ -215,6 +222,90 @@ async function exerciseArranger(cmd, evaluate, waitFor) {
     }
   }
   console.log("PASS · Production DAW import, mixer, playback, wheel and touch zoom, split history, narrow layout, project and WAV export.");
+
+  // Select an interval inside the right-hand region of the split channel.
+  // The other channel is a full seven seconds and gives a pixel-to-time scale.
+  const second = ".daw-track:first-child .daw-clip:nth-child(2)";
+  const panel = `${q(".daw-fill-panel")}?.getClientRects().length`;
+  const regions = () => evaluate(`Array.from(document.querySelectorAll('.vm-daw .daw-track'),
+    row => Array.from(row.querySelectorAll('.daw-clip'), c => [c.dataset.clip, c.style.left, c.style.width]))`);
+  const before = await regions();
+  const finish = path.join(dataDir, "finish-recipe");
+  for (const stale of [false, true]) {
+    if (await evaluate(panel)) await click("close-fill");
+    await evaluate(`${q(".daw-scroll")}.scrollIntoView({block:'center', behavior:'instant'})`);
+    const region = await rect(second), axis = await rect(".daw-ruler");
+    const pxPerSecond = (await rect(".daw-track:last-child .daw-clip")).width / 7;
+    const firstX = Math.round(region.x + 45), width = Math.round(1.2 * pxPerSecond);
+    await drag(firstX, Math.round(region.y + region.height / 2), 0);
+    await drag(firstX, Math.round(axis.y + 10), width);
+    assert(Math.abs((await rect(".daw-range")).width - width) < 1, "Fill range");
+    await click("fill");
+    await waitFor(panel);
+    await evaluate(`(() => {
+      const field = ${control("prompt")};
+      field.value = "Keep the existing silence.";
+      field.dispatchEvent(new Event('input', {bubbles:true}));
+    })()`);
+    await waitFor(`!${control("create")}.disabled`);
+    await click("create");
+    await waitFor("current?.request.action === 'recipe' && current.id");
+    const request = await evaluate("current.request");
+    assert.equal(request.goal, "music");
+    assert.equal(request.mode, "rework");
+    assert.match(request.prompt, /Keep the existing silence/);
+    assert.equal(Number(request.bpm), 120);
+    assert.equal(parseInt(request.meter, 10), 4);
+    assert(request.source.startsWith(projectDir + path.sep) && request.source.endsWith(".wav"));
+    const context = await inspectWave(new Blob([fs.readFileSync(request.source)]));
+    assert(request.start >= 0 && request.end <= context.frames / context.rate + .01);
+    // This short recording fits entirely in the context, so it starts at zero.
+    assert(Math.abs(request.start - (firstX - axis.x) / pxPerSecond) < .02, "Fill start");
+    assert(Math.abs(request.end - request.start - width / pxPerSecond) < .02, "Fill duration");
+
+    // Keep the worker waiting until the source has moved. Completion must
+    // never silently replace the user's newer edit with an older take.
+    if (stale) {
+      const clip = await rect(second);
+      await drag(Math.round(clip.x + 45), Math.round(clip.y + clip.height / 2), 25);
+      assert(Math.abs((await rect(second)).x - clip.x - 25) < 1, "Moved fill source");
+    }
+    const pending = await regions();
+    fs.writeFileSync(finish, "");
+    await waitFor("!current && !waiting.length");
+    fs.unlinkSync(finish);
+    // Completing a native job is followed by local loading and peak analysis.
+    await waitFor(`!${control("prompt")}.disabled`);
+    if (stale) {
+      await waitFor(`${control("apply")}.disabled && /changed/i.test(${control("fill-status")}.textContent)`);
+      await click("apply");
+      assert.deepEqual(await regions(), pending, "Stale take changed the arrangement");
+    } else {
+      await waitFor(`!${control("apply")}.disabled && !${control("preview")}.disabled`);
+      assert.ok(await evaluate(`${control("apply")}.getBoundingClientRect().bottom <= ${control("apply")}.closest('.daw-fill-panel').getBoundingClientRect().bottom`), "Apply must be visible when the take arrives");
+      await shot("fill");
+      await click("original");
+      await waitFor(`${control("original")}.getAttribute('aria-pressed') === 'true'`);
+      await click("preview");
+      await waitFor(`${control("preview")}.getAttribute('aria-pressed') === 'true'`);
+      assert.equal(await evaluate(`${control("original")}.getAttribute('aria-pressed')`), "false");
+      await click("preview");
+      await waitFor(`${control("preview")}.getAttribute('aria-pressed') === 'false'`);
+      await click("apply");
+      await count(5);
+      const adjusted = await regions();
+      assert.equal(adjusted[0].length, 4, "Expected left edge, fill and right edge after the first clip");
+      assert.deepEqual(adjusted[0][0], before[0][0], "Fill changed a different region");
+      assert.deepEqual(adjusted[1], before[1], "Fill changed a different track");
+      const [, left, size] = adjusted[0][2];
+      assert(Math.abs(parseFloat(left) * axis.width / 100 - (firstX - axis.x)) < 1, "Take start");
+      assert(Math.abs(parseFloat(size) * axis.width / 100 - width) < 1, "Take duration");
+    }
+    await click("undo");
+    await count(3);
+    assert.deepEqual(await regions(), before, "Undo did not restore the original split");
+  }
+  console.log("PASS · Region fill selection, silent context, take preview, replacement, undo and stale take guard.");
 }
 
 async function run() {
@@ -487,7 +578,8 @@ async function run() {
       await delay(50);
     }
     const status = await evaluate(`[document.getElementById('msg').textContent,
-      document.querySelector('.vm-daw .daw-status')?.textContent].filter(Boolean).join(" · ")`);
+      document.querySelector('.vm-daw .daw-status')?.textContent,
+      document.querySelector('.vm-daw [data-fill-status]')?.textContent].filter(Boolean).join(" · ")`);
     throw Error("Timeout " + expr + " · " + status);
   }
   await evaluate(`window.navigateProduction('studio');

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+use tiny_http::{Method, Request, Server, StatusCode};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Res<T> = Result<T, Error>;
@@ -37,15 +37,50 @@ struct App {
     token: String,
     origin: String,
 }
-fn header(name: &str, value: &str) -> Header {
-    Header::from_bytes(name.as_bytes(), value.as_bytes()).unwrap()
+// tiny_http 0.12 assigns one reader to each persistent connection. A burst
+// of sockets can queue behind idle browser keep-alives before a request even
+// reaches incoming_requests(). Its Response API drops the Connection header,
+// so use its writer API to make each loopback response explicitly one-shot.
+// All header values are constants or numbers, never request strings.
+fn send_response(
+    req: Request,
+    code: u16,
+    mime: &'static str,
+    size: u64,
+    body: impl Read,
+    audio: Option<(u64, u64, u64)>,
+) -> std::io::Result<()> {
+    let head_only = req.method() == &Method::Head;
+    let mut out = req.into_writer();
+    let reason = StatusCode(code).default_reason_phrase();
+    write!(
+        out,
+        "HTTP/1.1 {code} {reason}\r\n\
+         Connection: close\r\n\
+         Content-Length: {size}\r\n\
+         Content-Type: {mime}\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Cache-Control: no-store\r\n\
+         Referrer-Policy: no-referrer\r\n\
+         Content-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self'; \
+         img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; \
+         frame-ancestors 'none'; base-uri 'none'\r\n"
+    )?;
+    if let Some((start, end, len)) = audio {
+        write!(out, "Accept-Ranges: bytes\r\n")?;
+        if code == 206 {
+            write!(out, "Content-Range: bytes {start}-{end}/{len}\r\n")?;
+        }
+    }
+    write!(out, "\r\n")?;
+    if !head_only {
+        std::io::copy(&mut body.take(size), &mut out)?;
+    }
+    out.flush()
 }
-fn answer(req: Request, code: u16, mime: &str, bytes: Vec<u8>) {
-    let resp=Response::from_data(bytes).with_status_code(StatusCode(code))
-        .with_header(header("Content-Type",mime)).with_header(header("X-Content-Type-Options","nosniff"))
-        .with_header(header("Cache-Control","no-store")).with_header(header("Referrer-Policy","no-referrer"))
-        .with_header(header("Content-Security-Policy","default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"));
-    let _ = req.respond(resp);
+fn answer(req: Request, code: u16, mime: &'static str, bytes: impl AsRef<[u8]>) {
+    let data = bytes.as_ref();
+    let _ = send_response(req, code, mime, data.len() as u64, data, None);
 }
 fn json_resp(req: Request, value: Value) {
     answer(
@@ -504,21 +539,8 @@ fn serve_audio(req: Request, path: &str) {
     }
     let _ = file.seek(SeekFrom::Start(a));
     let size = b - a + 1;
-    let mut headers = vec![
-        header("Content-Type", mime),
-        header("Accept-Ranges", "bytes"),
-        header("Cache-Control", "no-store"),
-    ];
-    if range.is_some() {
-        headers.push(header("Content-Range", &format!("bytes {a}-{b}/{len}")));
-    }
-    let _ = req.respond(Response::new(
-        StatusCode(if range.is_some() { 206 } else { 200 }),
-        headers,
-        file.take(size),
-        Some(size as usize),
-        None,
-    ));
+    let status = if range.is_some() { 206 } else { 200 };
+    let _ = send_response(req, status, mime, size, file, Some((a, b, len)));
 }
 fn record(req: &mut Request, app: &App, extension: &str) -> Res<Value> {
     if !matches!(extension, "webm" | "m4a" | "ogg" | "wav") {
@@ -624,19 +646,24 @@ fn handle(app: Arc<App>, mut req: Request) {
                 "text/html; charset=utf-8",
                 include_bytes!("../ui/index.html"),
             )),
+            // Shared classic scripts execute in order in the same window.
+            // Keep the entire startup path to one stylesheet and one script.
             "/app.js" => Some((
                 "text/javascript; charset=utf-8",
-                include_bytes!("../ui/app.js"),
+                concat!(
+                    include_str!("../ui/app.js"), "\n;\n",
+                    include_str!("../ui/voice-tools.js"), "\n;\n",
+                    include_str!("../ui/production.js"), "\n;\n",
+                    include_str!("../ui/region-tools.js"),
+                ).as_bytes(),
             )),
-            "/voice-tools.js" => Some((
-                "text/javascript; charset=utf-8",
-                include_bytes!("../ui/voice-tools.js"),
+            "/app.css" => Some((
+                "text/css; charset=utf-8",
+                concat!(
+                    include_str!("../ui/app.css"), "\n",
+                    include_str!("../web/arranger.css"),
+                ).as_bytes(),
             )),
-            "/production.js" => Some((
-                "text/javascript; charset=utf-8",
-                include_bytes!("../ui/production.js"),
-            )),
-            "/app.css" => Some(("text/css; charset=utf-8", include_bytes!("../ui/app.css"))),
             "/arranger.js" => Some((
                 "text/javascript; charset=utf-8",
                 include_bytes!("../web/arranger.js"),
@@ -685,14 +712,18 @@ fn handle(app: Arc<App>, mut req: Request) {
                 "text/javascript; charset=utf-8",
                 include_bytes!("../web/recorder.js"),
             )),
-            "/arranger.css" => Some((
-                "text/css; charset=utf-8",
-                include_bytes!("../web/arranger.css"),
+            "/regions.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/regions.js"),
+            )),
+            "/region-panel.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/region-panel.js"),
             )),
             _ => None,
         };
         if let Some((mime, bytes)) = asset {
-            answer(req, 200, mime, bytes.to_owned());
+            answer(req, 200, mime, bytes);
             return;
         }
         if path == "/audio" {
@@ -916,4 +947,56 @@ fn main() -> Res<()> {
         thread::spawn(move || handle(a, req));
     }
     Ok(())
+}
+
+#[test]
+fn parallel_loopback_requests_release_idle_connections() {
+    use std::net::TcpStream;
+    use std::time::{Duration, Instant};
+
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let addr = server.server_addr().to_ip().unwrap();
+    let timeout = Duration::from_secs(8);
+    let deadline = Instant::now() + timeout;
+    // Open more sockets than the minimum reader pool before sending the
+    // first reply. Behave like a browser and honor the server's close flag.
+    let mut clients = Vec::new();
+    for i in 0..16 {
+        let mut stream = TcpStream::connect_timeout(&addr, timeout).unwrap();
+        stream.set_read_timeout(Some(timeout)).unwrap();
+        stream.set_write_timeout(Some(timeout)).unwrap();
+        let request = if i % 2 == 0 {
+            "GET /app.js"
+        } else {
+            "POST /api/save"
+        };
+        write!(
+            stream,
+            "{request} HTTP/1.1\r\nHost: {addr}\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n"
+        ).unwrap();
+        clients.push(thread::spawn(move || {
+            let mut reader = BufReader::new(stream);
+            let mut header = String::new();
+            while !header.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut header).unwrap(), 0);
+            }
+            assert!(header.starts_with("HTTP/1.1 200 OK\r\n"));
+            assert!(header.contains("\r\nConnection: close\r\n"));
+            assert!(header.contains("\r\nContent-Length: 2\r\n"));
+            assert!(header.contains("script-src 'self'"));
+            let mut body = [0; 2];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(&body, b"ok");
+        }));
+    }
+    for _ in 0..clients.len() {
+        let req = server
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap()
+            .expect("Loopback request stalled behind idle keep-alives");
+        answer(req, 200, "text/plain", b"ok");
+    }
+    for client in clients {
+        client.join().unwrap();
+    }
 }
