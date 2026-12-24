@@ -15,7 +15,7 @@ async function requestRegionEdit(reference, settings, progress, signal) {
       ready: "Fill ready. Open Music production → AI Fill to compare takes.",
     };
     launch("recipe",{
-      goal:"music",mode:"rework",source,
+      goal:"music",mode:"rework",source,...marketMusicArgs("rework"),
       prompt:settings.prompt,bpm:settings.bpm,meter:String(settings.meter),
       key:settings.key,takes:settings.takes,start:settings.start,end:settings.end,
       seed:-1,
@@ -103,3 +103,23 @@ async function nativeStems({blob},settings,progress,signal) {
   }
   return layers;
 }
+
+// Keep production-only native browser sessions independent of Electron.
+function productionTransfers() {
+  if (!window.voiceMapStemPort) return {};
+  return {
+    send:async (file,signal)=>(await import("/transfer.js")).sendTransfer(file,signal),
+  };
+}
+if (window.voiceMapStemPort) window.addEventListener("message",async e=>{
+  if (e.source!==window || e.origin!==location.origin || e.data!=="vm:receive-tracks" || e.ports.length!==1) return;
+  const [port] = e.ports;
+  try {
+    const {receiveTransfer} = await import("/transfer.js");
+    const desk = await mountMusic();
+    receiveTransfer(port,desk.receive);
+  } catch (error) {
+    port.postMessage({error:error.message});
+    port.close();
+  }
+});

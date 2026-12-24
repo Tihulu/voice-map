@@ -11,6 +11,53 @@ from scenes import parse_scene
 from voice_controls import controls
 
 
+def layer_plan(args):
+    """Validate all channel requests before starting the first guide."""
+    from studio_assets import TRACKS, music_selection, music_spec
+
+    names = args.get("instruments")
+    if (
+        not isinstance(names, list)
+        or not 1 <= len(names) <= len(TRACKS)
+        or any(not isinstance(name, str) or name not in TRACKS for name in names)
+        or len(set(names)) != len(names)
+    ):
+        raise ValueError(f"Choose 1–{len(TRACKS)} distinct available instruments.")
+    model = args.get("layerModel")
+    if model is not None and not isinstance(model, str):
+        raise ValueError("Choose an edit model from AI Market.")
+    edit, _ = music_selection("layer", model)
+    return list(names), edit, music_spec(edit)[3]
+
+
+def collect_layers(job, take, recipe, steps):
+    """Run individual edits serially against the unmodified guide for this take."""
+    names = recipe["instruments"]
+    options = {
+        key: recipe[key]
+        for key in ("prompt", "bpm", "key", "meter", "songLanguage")
+        if key in recipe
+    }
+    layers = []
+    for pos, name in enumerate(names, 1):
+        status(f"Take {take['number']} · Layer {pos}/{len(names)} · {name.replace('_', ' ')}")
+        params = dict(
+            options, mode="layer", instrument=name, source=take["audio"],
+            musicModel=recipe["layerModel"], steps=steps, seed=take["seed"], stemOnly=True,
+        )
+        if name in ("vocals", "backing_vocals") and "lyrics" in recipe:
+            params["lyrics"] = recipe["lyrics"]
+        outputs = job("music", **params)["files"]
+        # Older workers may also return a reference mix. Never append that
+        # mix as a channel or use it as the next instrument's guide.
+        path = next((f for f in outputs if Path(f).suffix.lower() == ".wav"
+                     and Path(f).name.lower() != "full-mix.wav"), None)
+        if path is None:
+            raise RuntimeError(f"No channel WAV was returned for {name}.")
+        layers.append(dict(instrument=name, path=path))
+    return layers
+
+
 def run(args):
     project = str(workspace(args))
     source = args.get("source", "")
@@ -25,6 +72,11 @@ def run(args):
         if action == "narrate":
             env["VM_NARRATOR"] = params.get("language", "en")
         if action == "music":
+            from studio_assets import music_selection
+
+            env["VM_MUSIC_MODEL"], env["VM_MUSIC_PLANNER"] = music_selection(
+                params.get("mode", "compose"), params.get("musicModel"), params.get("plannerModel")
+            )
             env["VM_MUSIC_VARIANT"] = (
                 "turbo" if params.get("mode") == "compose" else "base"
             )
@@ -230,6 +282,8 @@ def run(args):
                     "mode",
                     "prompt",
                     "lyrics",
+                    "musicModel",
+                    "plannerModel",
                     "bpm",
                     "key",
                     "meter",
@@ -251,6 +305,10 @@ def run(args):
             }
             settings["mode"] = mode
             recipe = dict(settings, source=source if mode != "compose" else "")
+            layered = mode == "compose" and args.get("outputMode") == "layers"
+            if layered:
+                instruments, edit, steps = layer_plan(args)
+                recipe.update(outputMode="layers", instruments=instruments, layerModel=edit)
             count = int(args.get("takes", 1))
             if not 1 <= count <= 4:
                 raise ValueError("Choose 1–4 takes.")
@@ -268,11 +326,18 @@ def run(args):
                     **dict(settings, seed=current),
                 )
                 primary = rendered[-1] if mode == "layer" else rendered[0]
-                takes.append(
-                    dict(number=i + 1, seed=current, files=rendered, audio=primary)
-                )
+                take = dict(number=i + 1, seed=current, files=rendered, audio=primary)
+                takes.append(take)
                 for f in rendered:
                     labels[f] = f"Take {i + 1} · " + Path(f).name
+                if layered:
+                    take["layers"] = collect_layers(job, take, recipe, steps)
+                    for layer in take["layers"]:
+                        path = layer["path"]
+                        files.append(path)
+                        take["files"].append(path)
+                        name = layer["instrument"].replace("_", " ").capitalize()
+                        labels[path] = f"Take {i + 1} · {name}"
 
     else:
         if args.get("removeMusic"):

@@ -5,49 +5,34 @@ import shutil
 import tarfile
 import tempfile
 from pathlib import Path
+from market_data import ACE_REPO, ACE_REV, GGUF_FILES, NARRATORS
 from common import ASSETS, EXTERNAL, fetch, model_dir, model_file, status
 
 ROOT = ASSETS / "production"
 ACE = model_dir(ROOT / "ace-step")
 SONG_PLANNER = "acestep-5Hz-lm-0.6B-Q8_0"
+TRACKS = (
+    "vocals",
+    "backing_vocals",
+    "drums",
+    "bass",
+    "guitar",
+    "keyboard",
+    "percussion",
+    "strings",
+    "synth",
+    "brass",
+    "woodwinds",
+    "fx",
+)
+SHARED = ("Qwen3-Embedding-0.6B-Q8_0", "vae-BF16")
+DEFAULT_SYNTH = {"compose": "acestep-v15-turbo-Q4_K_M", "edit": "acestep-v15-base-Q4_K_M"}
 SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
 CEM_URL = (
     "https://huggingface.co/dcx514ai/piper-tr-turkish-tts-high/resolve/"
     "3e5aedb158846c9fd8f1f0f11d160b800e90328f/"
 )
-VOICES = {
-    "tr-cem": (
-        "tr_TR-cem-high",
-        "c4090e21a40edddb604eb7bc1083231970a90f24cbee5b0c75c819934c5fd7f4",
-    ),
-    "en-amy": (
-        "en_US-amy-medium",
-        "9a5d1fc497f85e8022b785bff5f8105203b1e33099ee6265203efc70b0cb0264",
-    ),
-    "tr-fahrettin": (
-        "tr_TR-fahrettin-medium",
-        "2ee3c18b5dc0a5faf913f995b027163befa6e7a6ad2f5c6b8a2e99fe1aad8b6d",
-    ),
-    "en": (
-        "en_US-lessac-medium",
-        "9e3febfacf0abf4270172d2958bcec246032b7e88efc2720840cc80c93de334e",
-    ),
-    "de": (
-        "de_DE-thorsten-medium",
-        "50487d9c95fdf2191f31d2588569381063ba1591dcd4c7d4bdd30f12b2191714",
-    ),
-    "tr": (
-        "tr_TR-fettah-medium",
-        "314a9910616fb17be882c77f0bcf76796a1914d4d606f3c984f9094cb9abf1e5",
-    ),
-}
-GGUF = {
-    SONG_PLANNER: "bdaf9e292d4470f31c19cafeaca1b74936a114667e3a85e5d33b65247e9908ec",
-    "Qwen3-Embedding-0.6B-Q8_0": "972f23255e46adfe744a0eb9a0039f3c63988f65753b0968d776e8b27168c321",
-    "vae-BF16": "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8",
-    "acestep-v15-turbo-Q4_K_M": "55b4d8514850f3d0f82536f37e99673aaf48df802b5ae5b153eea32a2e2daa5e",
-    "acestep-v15-base-Q4_K_M": "942ec6a7bc11a40809af5f337063f2af2acc63e4fcd4a92b0cb42dc2bc7c41e8",
-}
+VOICES = {key: (voice, sha) for key, (voice, _, _, sha) in NARRATORS.items()}
 DENOISE = model_file(ROOT / "gtcrn.onnx")
 UVR = model_file(ROOT / "uvr.onnx")
 
@@ -61,7 +46,42 @@ def narrator_folder(voice):
     return folder
 
 
-def prepare(action):
+def music_spec(name):
+    """Derive the permitted use from a trusted filename, never from a UI label."""
+    if not isinstance(name, str) or name not in GGUF_FILES:
+        raise ValueError("Choose a supported ACE-Step model from AI Market.")
+    stem, precision = name.rsplit("-", 1)
+    if name in SHARED:
+        return "shared", stem, precision, None
+    if stem.startswith("acestep-5Hz-lm-"):
+        return "planner", stem.removeprefix("acestep-5Hz-lm-"), precision, None
+    variant = stem.removeprefix("acestep-v15-")
+    return ("edit" if variant == "base" else "compose", variant, precision,
+            50 if variant in ("base", "sft") else 8)
+
+
+def music_selection(mode, synth=None, planner=None):
+    """Resolve the same names for the downloader and the offline renderer."""
+    role = "compose" if mode == "compose" else "edit"
+    synth = synth or DEFAULT_SYNTH[role]
+    planner = planner or SONG_PLANNER
+    if music_spec(synth)[0] != role or music_spec(planner)[0] != "planner":
+        raise ValueError("Choose a music model for this operation and a compatible lyric planner.")
+    return synth, planner
+
+
+def fetch_music(name):
+    music_spec(name)
+    size, sha = GGUF_FILES[name]
+    status("Verifying " + name)
+    filename = name + ".gguf"
+    return fetch(
+        f"https://huggingface.co/{ACE_REPO}/resolve/{ACE_REV}/{filename}",
+        ACE / filename, sha, limit=size, report=True,
+    )
+
+
+def prepare(action, narrator=None):
     model_dir(ROOT, create=True)
     if action == "isolate":
         fetch(
@@ -76,7 +96,8 @@ def prepare(action):
             "e77603ac0c23dac3227dd2d7135b3a585cbee2679048aecfa886657d3ae1b534",
         )
     elif action == "narrate":
-        voice, sha = VOICES[os.environ.get("VM_NARRATOR", "en")]
+        narrator = narrator or os.environ.get("VM_NARRATOR", "en")
+        voice, sha = VOICES[narrator]
         if voice == "tr_TR-cem-high":
             dest = narrator_folder(voice)
             status("Verifying Turkish · Cem")
@@ -91,7 +112,7 @@ def prepare(action):
         archive = fetch(
             SHERPA + "tts-models/" + folder + ".tar.bz2",
             ROOT / (folder + ".tar.bz2"),
-            sha,
+            sha, limit=NARRATORS[narrator][2],
         )
         with (
             tempfile.TemporaryDirectory(dir=ROOT) as temp,
@@ -118,17 +139,11 @@ def prepare(action):
         variant = os.environ.get("VM_MUSIC_VARIANT", "turbo")
         if variant not in ("turbo", "base"):
             raise ValueError("Unknown synthesis model.")
-        for name in (
-            "Qwen3-Embedding-0.6B-Q8_0",
-            "vae-BF16",
-            f"acestep-v15-{variant}-Q4_K_M",
-            *((SONG_PLANNER,) if os.environ.get("VM_MUSIC_LYRICS") == "1" else ()),
-        ):
-            namefile = name + ".gguf"
-            status("Preparing " + name)
-            fetch(
-                "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/"
-                + namefile,
-                ACE / namefile,
-                GGUF[name],
-            )
+        synth, planner = music_selection(
+            "compose" if variant == "turbo" else "edit",
+            os.environ.get("VM_MUSIC_MODEL"), os.environ.get("VM_MUSIC_PLANNER"),
+        )
+        for name in (*SHARED, synth):
+            fetch_music(name)
+        if os.environ.get("VM_MUSIC_LYRICS") == "1":
+            fetch_music(planner)

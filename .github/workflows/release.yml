@@ -89,6 +89,7 @@ jobs:
           node tests/jobs.mjs target/web
           node tests/responsive.mjs target/web
           node tests/arrangement.mjs target/web
+          node tests/web-market.mjs target/web
           node tests/regions.mjs target/web
           node tests/turkish.mjs target/web
       - name: Verify the optional browser connection
@@ -146,7 +147,7 @@ jobs:
             echo "Version $tag is already published; bump the version for a new immutable package."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Music production adds generated takes directly to the arrangement and mutes alternative takes. Choose Separate stems from a track name or its menu to create vocals and backing, or select vocals, drums, bass and other instruments individually. Whole-channel separation retains the source muted for comparison and supports undo. The desktop app shares the mixer’s local model storage and processing queue." *.deb *.dmg SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Find and install compatible local models in AI Market, including ACE-Step SFT, Base and lyric planners. Draft and edit lyrics locally in Production Studio. Choose a stereo mix, a separate performance for each selected instrument or a split of the finished mix. Channel menus copy one or all tracks between the main editor and Production. Transfers and new takes support undo. Music and lyric generation require the local desktop engine." *.deb *.dmg SHA256SUMS
   verify-installers:
     needs: publish
     uses: ./.github/workflows/validate-install.yml

@@ -26,6 +26,7 @@ const views = new Set([
   "training",
   "models",
   "hardware",
+  "market",
   "voice",
   "restore",
   "narrate",
@@ -223,6 +224,25 @@ ipcMain.on("production:stems", event => {
   }
   mixer.webContents.postMessage("studio:stems", null, [port]);
 });
+// Only the two trusted top-level pages can exchange channel snapshots.
+// The port is opaque to this process and never exposed to paired browsers.
+ipcMain.on("studio:transfer",event=>{
+  const [port] = event.ports;
+  if (!port) return;
+  if (event.ports.length!==1 || !backend || !production || production.isDestroyed() ||
+      !mixer || mixer.isDestroyed() || event.senderFrame!==event.sender.mainFrame ||
+      !production.webContents.getURL().startsWith(backend.origin+"/") ||
+      !mixer.webContents.getURL().startsWith(studio) ||
+      ![mixer.webContents,production.webContents].includes(event.sender)) {
+    port.postMessage({error:"Open both editors and try again."});
+    port.close();
+    return;
+  }
+  const target = event.sender===mixer.webContents ? production : mixer;
+  target.webContents.postMessage("studio:receive-tracks",null,[port]);
+  target.show();
+  target.focus();
+});
 const handlers = new Map();
 let progressMessage = "";
 function register(name, fn, desktopOnly = false) {
@@ -309,7 +329,7 @@ for (const name of ["pickStorage", "resetStorage"]) {
   }, true);
 }
 for (const name of [
-  "storageInfo", "readModel", "writeModel",
+  "storageInfo", "modelExists", "readModel", "writeModel",
   "startExport", "appendExport", "finishExport", "cancelExport",
 ]) register(name, storage[name], true);
 // Let the OS throttle idle windows, but keep the job scheduler responsive

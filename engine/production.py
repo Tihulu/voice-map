@@ -13,23 +13,9 @@ import numpy as np
 import soundfile as sf
 from common import publish_folder
 from common import digest, ffmpeg, key, paths, result, status, workspace
-from studio_assets import ACE, DENOISE, SONG_PLANNER, UVR, VOICES, narrator_folder
+from studio_assets import ACE, DENOISE, TRACKS, UVR, VOICES, music_selection, music_spec, narrator_folder
 
 THREADS = min(4, os.cpu_count() or 2)
-TRACKS = (
-    "vocals",
-    "backing_vocals",
-    "drums",
-    "bass",
-    "guitar",
-    "keyboard",
-    "percussion",
-    "strings",
-    "synth",
-    "brass",
-    "woodwinds",
-    "fx",
-)
 
 
 def number(value, lower, upper, label):
@@ -378,10 +364,9 @@ def music(tmp, args, src):
         raise ValueError(
             "Enter a style prompt up to 4,000 characters and lyrics up to 12,000 characters."
         )
-    variant = "turbo" if mode == "compose" else "base"
-    steps = int(
-        number(args.get("steps", 8 if variant == "turbo" else 50), 1, 100, "Steps")
-    )
+    synth, planner_model = music_selection(mode, args.get("musicModel"), args.get("plannerModel"))
+    _, variant, _, default_steps = music_spec(synth)
+    steps = int(number(args.get("steps", default_steps), 1, 100, "Steps"))
     length = number(args.get("duration", 30), 10, 600, "Duration")
     seed = int(number(args.get("seed", -1), -1, 2147483647, "Seed"))
     tempo = int(number(args.get("bpm", 100), 30, 300, "Tempo"))
@@ -401,11 +386,11 @@ def music(tmp, args, src):
         seed=seed,
         inference_steps=steps,
         output_format="wav24",
-        synth_model=f"acestep-v15-{variant}-Q4_K_M.gguf",
+        synth_model=synth + ".gguf",
         guidance_scale=number(args.get("guidance", 1), 1, 12, "Style guidance")
-        if variant == "base"
+        if variant in ("base", "sft")
         else 1.0,
-        shift=3.0 if variant == "turbo" else 1.0,
+        shift=3.0 if variant in ("turbo", "turbo-shift3", "turbo-continuous") else 1.0,
     )
     binary = Path(
         os.environ.get(
@@ -461,7 +446,7 @@ def music(tmp, args, src):
     if mode == "compose" and lyrics and lyrics.casefold() != "[instrumental]":
         planner = binary.with_name("ace-lm")
         plan = tmp / "plan.json"
-        req["lm_model"] = SONG_PLANNER + ".gguf"
+        req["lm_model"] = planner_model + ".gguf"
         req["lm_temperature"] = number(
             args.get("lyricTemperature", 0.85), 0.1, 1.5, "Arrangement variation"
         )
@@ -527,7 +512,7 @@ def music(tmp, args, src):
     if mode == "extend":
         files = join_extension(original, out, tmp, cursor, tail, added)
         reference.unlink()
-    if mode == "layer":
+    if mode == "layer" and args.get("stemOnly") is not True:
         mix = tmp / "full-mix.wav"
         mix_stereo(original, out, mix, args.get("gain", -3))
         files.append(mix)
@@ -570,7 +555,7 @@ def run(action, args):
     other = paths([args["layer"]]) if args.get("layer") else []
     src = sources[0] if sources else None
     inputs = {k: v for k, v in args.items() if k not in ("source", "layer", "project")}
-    if action == "narrate" and args.get("language") in ("tr", "tr-fahrettin", "tr-cem"):
+    if action == "narrate" and str(args.get("language", "")).startswith("tr"):
         inputs["readingRevision"] = 3
     # Random takes are intentionally separate; fixed seeds and deterministic restoration can resume.
     if action == "music" and int(args.get("seed", -1)) < 0:

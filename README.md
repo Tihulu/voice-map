@@ -24,6 +24,14 @@ The installer verifies the download and app signature, updates `~/Applications/V
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
 
+## AI Market
+
+Open **AI Market** in the sidebar. Type a task, language or model to filter the local catalog. **Search Hugging Face** in the main editor and **Search online** in Production send the search term to Hugging Face. Audio, lyrics and project files stay on your computer. Compatible catalog downloads use fixed sources and checksums. Unverified community results are marked **View only**. Review the source and license before choosing a model. RVC results can be inspected separately in the model library.
+
+- In the main editor choose **Install → Use** for transcription, speaker and stem separation, voice mapping, repair and narration. Browser and native model stores use different file formats. Check **Model storage** before downloading.
+- For song generation, editing and writing lyrics, choose **Desktop AI Market** or open **AI Market** inside Production Studio. The desktop catalog also includes multilingual Piper voices, speech repair and separation. **Install** shows the missing download size including shared components. Choose **Use model** once installed. Check or cancel work in **Activity**.
+- Under **New songs**, try **ACE-Step 1.5 · SFT · Q8_0** for a 50-step render. Allow about 3.67 GB if the encoder and decoder are also missing. The default **Turbo · Q4_K_M** uses eight steps. Higher precision and more steps require more resources and do not guarantee a better result. **Editing** selects a Base model for AI Fill and individual instruments. **Lyrics** selects the local language model. Selections persist between sessions. **Restore defaults** switches back to the bundled settings.
+
 ## Music production
 
 Open **Music production** in the sidebar. On desktop it opens the Production Studio window. The unpaired web app has a local audio editor with **Copy editor tracks** to start from a copy of your current mix. In the desktop app you can open a saved mixer project in Production with **Open**.
@@ -34,9 +42,31 @@ Open **Music production** in the sidebar. On desktop it opens the Production Stu
 4. **Save** writes a portable `.vmap` with the full source recordings, including audio outside trimmed regions. Reopen it in Music production to keep editable clips, channel grouping, tempo and meter. The main editor shows one track per clip. If you only want to share what you hear, **Export WAV** writes the full mix as 24-bit stereo at 44.1 kHz, respecting mute, solo, gain and pan.
 5. On desktop, select **Project folder** for project saves and mixes. New files get a suffix if the name is taken. Open **Production tools** to work on additional takes or master a mix. **Add to arrangement** brings an exported WAV into the session without replacing existing tracks. Save before closing the window.
 
+### Copy channels between editors
+
+Open a channel menu with its name or **⋯**. Choose **Copy to Production** or **Copy all to Production**. In the other direction, choose **Copy to editor** or **Copy all to editor**. Copies append to the current session, including muted channels. Start time, channel name, gain, pan, mute and solo travel with each track. **Undo** in the destination removes a batch. For a Production channel with multiple clips, the main editor receives one waveform that includes the gaps. Save a Production project to preserve each editable region.
+
+These commands work between the two desktop windows or between the two editors in the same web tab. In a paired browser they use the in-tab editor for copies. For transfers across devices or into a separate paired tab, use a saved project.
+
+### Write lyrics with AI
+
+In **Music production → Production tools → Generate a new song**, open **Write lyrics with AI** below the lyrics box. Enter a topic, choose a language such as **Türkçe** and select **Generate lyrics**. The first request downloads the selected planner if needed. The default planner is about 710 MB. Writing text runs separately from rendering audio.
+
+Edit the suggestion, then choose **Use lyrics** or **Append**. Applying it sets **Song language** too. Check names and phrasing before rendering. To try another version, use **Generate another draft**. Earlier suggestions remain available through **Activity → Review lyrics** while the session is open.
+
 ### Generated takes
 
 On desktop, **Music production → Production tools → Render music** adds each finished take to the open arrangement at time zero. Only the first take in a batch starts unmuted. Use **M** or **S** to compare alternatives. **Undo** removes the batch in one step and leaves its exported files on disk.
+
+Use **Channels after rendering** to choose what lands in the arrangement.
+
+| Choice | Result |
+| --- | --- |
+| Stereo mix | One WAV track per take |
+| Generate separate instrument tracks | A muted guide plus one new performance per selected part. Choose from lead vocals, backing vocals, drums, bass, guitar, keyboard, percussion, strings, synth, brass, woodwinds and FX. |
+| Split mix | The completed take separated into vocals and backing, or vocals, drums, bass and other instruments in Electron. The reference mix is muted. |
+
+**Generate separate instrument tracks** is available for new songs. Each selected part uses the same guide and a separate Base model pass. Four instruments and two takes require ten passes including the guides. Start with one take and a short duration. Add lyrics for sung words. The new performances can differ from the guide and may contain bleed. Use **Split mix** to keep the original performance. For a finished mix, guitar and keyboards generally share the **Other** stem. The separate instrument files are available under **Latest takes**. Use **Export track WAV** to print an edited channel with its timeline position.
 
 An added instrument gets its own track with the chosen layer gain. Extending a take adds the full extension once. The additional mix or tail is still available in **Latest takes**. **AI Fill** keeps its preview and apply step. If you open a different project while rendering, the previous job cannot add tracks to your new session. Check **Activity** for the files.
 
@@ -244,9 +274,9 @@ Set **Number of takes** to 1–4 to compare alternatives. A fixed starting seed 
 
 **Compute devices** reports the host hardware. **Activity** reports the backend used by each job. Hardware support is model-specific. Core ML does not guarantee every layer uses the Neural Engine. A GeForce RTX GPU uses its CUDA or Vulkan path. The app does not require the user to install a CUDA toolkit. The NVIDIA driver must support the relevant runtime.
 
-The first music render downloads about 2.57 GB of weights. Songs with lyrics add a 710 MB local music language model that arranges a performance from the exact submitted text before audio synthesis. The first source-conditioned edit adds about 1.45 GB for a separate model. RVC has its own runtime and models. Long sessions need additional space for aligned WAVs and resumable blocks. Conversation processing uses 90-second windows, fixed cross-recording speaker references and compressed turn caches. Missing local speaker clusters are reconciled with voice embeddings and flagged for listening. RVC uses 12-second CUDA blocks and six-second CPU or Metal blocks, skips digital silence, retains the loaded model and caches each converted track separately.
+With the default model choices, the first music render downloads about 2.57 GB of weights. Songs with lyrics add a 710 MB local music language model that arranges a performance from the exact submitted text before audio synthesis. The first source-conditioned edit adds about 1.45 GB for a separate model. RVC has its own runtime and models. Long sessions need additional space for aligned WAVs and resumable blocks. Conversation processing uses 90-second windows, fixed cross-recording speaker references and compressed turn caches. Missing local speaker clusters are reconciled with voice embeddings and flagged for listening. RVC uses 12-second CUDA blocks and six-second CPU or Metal blocks, skips digital silence, retains the loaded model and caches each converted track separately.
 
-Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Application Support/Voice Map`. The studio listens on loopback with a per-session token. Model provisioning and catalog search are separate from recording processing. Linux seccomp and macOS sandbox profiles block external IP connections for audio workers and their child processes. Internet is required to fetch new models or search the catalog, and installed engines can run offline. The optional PixIT installation on Mac can need Command Line Tools for a dependency.
+Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Application Support/Voice Map`. The studio listens on loopback with a per-session token. Model provisioning and catalog search are separate from recording processing. Linux seccomp and macOS sandbox profiles block external IP connections for audio workers and their child processes. The installed catalog works offline. Downloading new models or searching public repositories requires internet access. The optional PixIT installation on Mac can need Command Line Tools for a dependency.
 
 ## Build and verification
 

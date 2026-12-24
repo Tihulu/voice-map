@@ -378,7 +378,7 @@ fn start(app: Arc<App>, mut val: Value) -> Res<Value> {
         .to_owned();
     if ![
         "split", "pixit", "collect", "train", "import", "search", "detail", "download", "map",
-        "mix", "recipe",
+        "mix", "recipe", "market", "lyrics",
     ]
     .contains(&action.as_str())
     {
@@ -658,7 +658,9 @@ fn handle(app: Arc<App>, mut req: Request) {
                     include_str!("../ui/app.js"), "\n;\n",
                     include_str!("../ui/voice-tools.js"), "\n;\n",
                     include_str!("../ui/production.js"), "\n;\n",
-                    include_str!("../ui/region-tools.js"),
+                    include_str!("../ui/region-tools.js"), "\n;\n",
+                    include_str!("../ui/market.js"), "\n;\n",
+                    include_str!("../ui/lyrics.js"),
                 ).as_bytes(),
             )),
             "/app.css" => Some((
@@ -675,6 +677,10 @@ fn handle(app: Arc<App>, mut req: Request) {
             "/narrator-tools.js" => Some((
                 "text/javascript; charset=utf-8",
                 include_bytes!("../web/narrator-tools.js"),
+            )),
+            "/transfer.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/transfer.js"),
             )),
             "/arranger.js" => Some((
                 "text/javascript; charset=utf-8",

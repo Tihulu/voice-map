@@ -109,6 +109,17 @@ async function lookup(dir, name) {
   }
 }
 
+// Inspect folder entries without loading each installed model into memory.
+// Inference still verifies the full contents before using a model.
+export async function modelExists(sha) {
+  const name = modelName(sha);
+  const dir = await openFolder("models", await handle("models"));
+  const file = await lookup(dir, name);
+  if (!file) return false;
+  const {size} = await file.getFile();
+  return size > 0 && size <= maxModel;
+}
+
 export async function readModel(sha) {
   const name = modelName(sha);
   const dir = await openFolder("models", await handle("models"));

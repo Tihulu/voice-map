@@ -110,7 +110,11 @@
           <svg class="studioIcon" aria-hidden="true"><use href="#vm-script" /></svg>
           Script narration
         </button>
-        <span class="railLabel">Voices</span>
+        <span class="railLabel">Models</span>
+        <button data-page="market">
+          <svg class="studioIcon" aria-hidden="true"><use href="#vm-chip" /></svg>
+          AI Market
+        </button>
         <button data-page="models">
           <svg class="studioIcon" aria-hidden="true"><use href="#vm-library" /></svg>
           Model library
@@ -329,6 +333,19 @@
             </div>
           </form>
           <div id="prodOutput"></div>
+        </section>
+        <section id="market" class="page" hidden>
+          <div class="pagehead">
+            <div><h1>AI Market</h1><p>Choose models for this computer. Your audio stays on the device.</p></div>
+            <button type="button" class="quiet" id="marketRefresh">Refresh</button>
+          </div>
+          <form id="marketSearch" role="search">
+            <input id="marketQuery" type="search" aria-label="Filter AI models" maxlength="120" placeholder="Find a model, language or task" />
+            <button type="submit" class="primary">Search online</button>
+          </form>
+          <div id="marketCategories" role="group" aria-label="Filter models"></div>
+          <div id="marketInfo" role="status"></div>
+          <div id="marketList"></div>
         </section>
         <section id="models" class="page" hidden>
           <div class="pagehead">
