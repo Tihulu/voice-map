@@ -3,15 +3,13 @@ import { jobTray } from "./job-tray.js";
 import { stemPanel, removeMusic, setStemMode } from "./stem-panel.js";
 import { transcriptPanel, closeTranscript, followTranscript } from "./transcript.js";
 import { cutTranscript } from "./words.js";
-import { sliceAiff } from "./aiff.js";
 import { bounds, fits, patch } from "./edits.js";
 import { createTimeline } from "./timeline.js";
 import { scales, tunePresets } from "./tune.js";
 import {
   importAudio,
-  WaveWriter,
+  clipPart,
   waveChunks,
-  readFrames,
   inspectWave,
   peakEnvelope,
   duration,
@@ -393,22 +391,6 @@ function movableClip(clip, body, t) {
   };
   clip.addEventListener("pointerup", finish);
   clip.addEventListener("pointercancel", finish);
-}
-async function clipPart(t, first, last, signal, keepFormat = false) {
-  signal.throwIfAborted();
-  if (keepFormat && t.meta.container) {
-    const blob = sliceAiff(t, first, last);
-    return { blob, meta: await inspectWave(blob) };
-  }
-  const writer = new WaveWriter(t.meta.rate, t.meta.channels);
-  for (let i = first; i < last; i += 65536) {
-    signal.throwIfAborted();
-    writer.write(
-      await readFrames(t.blob, t.meta, i, Math.min(last - i, 65536)),
-    );
-  }
-  const blob = writer.finish();
-  return { blob, meta: await inspectWave(blob) };
 }
 function splitClip(t) {
   return work("Splitting track…", async (signal) => {

@@ -31,7 +31,7 @@ export class JobQueue {
     this.changed();
   }
   pump() {
-    const used = new Set(), slots = {};
+    const used = new Set(), slots = {}, ready = [];
     for (const job of this.pending) {
       if (job.state === "queued") continue;
       slots[job.lane] = (slots[job.lane] || 0) + 1;
@@ -47,8 +47,11 @@ export class JobQueue {
       slots[job.lane] = (slots[job.lane] || 0) + 1;
       job.state = "running";
       job.message = job.label;
-      this.execute(job);
+      ready.push(job);
     }
+    // Reserve the entire batch before invoking any callback. A synchronous
+    // source check can fail, remove a job and re-enter pump() immediately.
+    for (const job of ready) this.execute(job);
     this.changed();
   }
   async execute(job) {
