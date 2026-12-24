@@ -1,3 +1,4 @@
+import { swapEncoding } from "./aiff.js";
 import {
   atRate,
   clamp,
@@ -32,7 +33,7 @@ export function fits(a, b, range) {
   );
 }
 
-// Keep unedited WAV data byte-for-byte, including float recordings and metadata.
+// Keep unedited WAV and AIFF data byte-for-byte, including float recordings and metadata.
 function encode(channels, m) {
   const bytes = new ArrayBuffer(channels[0].length * m.align),
     v = new DataView(bytes);
@@ -41,7 +42,8 @@ function encode(channels, m) {
     for (let c = 0; c < m.channels; c++, p += m.bits / 8) {
       const sample = channels[c][i];
       if (m.type === 3) {
-        v.setFloat32(p, sample, true);
+        if (m.bits === 64) v.setFloat64(p, sample, true);
+        else v.setFloat32(p, sample, true);
         continue;
       }
       const val = clamp(Math.round(sample * scale), -scale, scale - 1);
@@ -52,6 +54,7 @@ function encode(channels, m) {
         v.setInt8(p + 2, val >> 16);
       } else v.setInt32(p, val, true);
     }
+  swapEncoding(new Uint8Array(bytes), m);
   return new Blob([bytes]);
 }
 export async function patch(t, range, action, signal, replacement, amount = 0) {
@@ -119,7 +122,7 @@ export async function patch(t, range, action, signal, replacement, amount = 0) {
     pieces.push(encode(planes, m));
   }
   pieces.push(t.blob.slice(m.offset + last * m.align));
-  return new Blob(pieces, { type: "audio/wav" });
+  return new Blob(pieces, { type: m.container ? "audio/aiff" : "audio/wav" });
 }
 
 // Already isolated mics require no classification. Preserve every frame of both

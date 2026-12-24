@@ -1,9 +1,11 @@
+import { sliceAiff } from "./aiff.js";
 import { bounds, fits, patch } from "./edits.js";
 import { createTimeline } from "./timeline.js";
 import { scales, tunePresets } from "./tune.js";
 import {
   importAudio,
   WaveWriter,
+  waveChunks,
   readFrames,
   inspectWave,
   peakEnvelope,
@@ -375,7 +377,12 @@ function movableClip(clip, body, t) {
   clip.addEventListener("pointerup", finish);
   clip.addEventListener("pointercancel", finish);
 }
-async function clipPart(t, first, last, signal) {
+async function clipPart(t, first, last, signal, keepFormat = false) {
+  signal.throwIfAborted();
+  if (keepFormat && t.meta.container) {
+    const blob = sliceAiff(t, first, last);
+    return { blob, meta: await inspectWave(blob) };
+  }
   const writer = new WaveWriter(t.meta.rate, t.meta.channels);
   for (let i = first; i < last; i += 65536) {
     signal.throwIfAborted();
@@ -397,7 +404,7 @@ function splitClip(t) {
       [0, cut],
       [cut, t.meta.frames],
     ]) {
-      const part = await clipPart(t, first, last, signal);
+      const part = await clipPart(t, first, last, signal, true);
       const row = await makeTrack(
         part.blob,
         part.meta,
@@ -489,7 +496,7 @@ function currentRange(t) {
 async function effectInput(t, signal) {
   if (!transport.range) return media(t);
   const { first, last } = currentRange(t);
-  return clipPart(t, first, last, signal);
+  return clipPart(t, first, last, signal, true);
 }
 async function freshVersion(t, blob, range, signal) {
   const meta = await inspectWave(blob);
@@ -532,7 +539,7 @@ function editSelection(action, target) {
       return "Selection exported.";
     }
     if (action === "trim") {
-      const clip = await clipPart(t, first, last, signal);
+      const clip = await clipPart(t, first, last, signal, true);
       const trimmed = await freshVersion(t, clip.blob, null, signal);
       trimmed.start = start;
       trimmed.pair = undefined;
@@ -1418,6 +1425,13 @@ async function processAudio(data, signal) {
   });
 }
 const media = (t) => ({ blob: t.blob, meta: t.meta });
+function waveformProgress(name) {
+  return (fraction) =>
+    status(
+      "Reading " + name + " · " + Math.floor(fraction * 100) + "%",
+      fraction,
+    );
+}
 async function makeTrack(blob, meta, name, index, signal) {
   return {
     id: crypto.randomUUID(),
@@ -1427,7 +1441,14 @@ async function makeTrack(blob, meta, name, index, signal) {
     originalMeta: meta,
     blob,
     meta,
-    peaks: await peakEnvelope(blob, meta, signal),
+    peaks: await peakEnvelope(
+      blob,
+      meta,
+      signal,
+      null,
+      null,
+      meta.frames >= meta.rate * 60 ? waveformProgress(name) : null,
+    ),
     start: 0,
     gain: 0,
     pan: 0,
@@ -1450,7 +1471,7 @@ async function importFiles(files) {
     for (const f of files) {
       signal.throwIfAborted();
       status("Reading " + f.name);
-      const { blob, meta } = await importAudio(f, transport.context());
+      const { blob, meta } = await importAudio(f, () => transport.context());
       incoming.push(
         await makeTrack(
           blob,
@@ -1488,7 +1509,14 @@ async function openSession(file) {
     const p = await unpackProject(file);
     for (const t of p.tracks) {
       signal.throwIfAborted();
-      t.peaks = await peakEnvelope(t.blob, t.meta, signal);
+      t.peaks = await peakEnvelope(
+        t.blob,
+        t.meta,
+        signal,
+        null,
+        null,
+        waveformProgress(t.name),
+      );
     }
     signal.throwIfAborted();
     references.clear();
@@ -1760,7 +1788,7 @@ function channel(p, t) {
   p.append(
     group(
       button("Split at playhead", () => splitClip(t)),
-      button("Export channel WAV", () => download(t.blob, t.name + ".wav")),
+      button("Export channel WAV", () => exportChannel(t)),
       button(
         "Remove track",
         () => {
@@ -2173,19 +2201,11 @@ function nativeVoice(p, t) {
         model: model.id,
         settings: { ...rvcDefaults, ...t.rvc, character: t.character },
       });
-      const chunk = 4 * 1024 * 1024;
-      for (let pos = 0; pos < source.blob.size; pos += chunk) {
+      for await (const bytes of waveChunks(source, signal, (n) =>
+        status("Preparing channel…", n),
+      )) {
         signal.throwIfAborted();
-        await desktop.appendMap(
-          id,
-          new Uint8Array(
-            await source.blob.slice(pos, pos + chunk).arrayBuffer(),
-          ),
-        );
-        status(
-          "Preparing channel…",
-          Math.min(1, (pos + chunk) / source.blob.size),
-        );
+        await desktop.appendMap(id, bytes);
       }
       signal.throwIfAborted();
       const size = await desktop.renderMap(id),
@@ -2261,7 +2281,8 @@ function inspector() {
             .replace(/0+$/, "")
             .replace(/\.$/, "") +
           " kHz · " +
-          (t.meta.channels === 1 ? "Mono" : "Stereo"),
+          (t.meta.channels === 1 ? "Mono" : "Stereo") +
+          (t.meta.container ? " · " + t.meta.container : ""),
       ),
     );
   }
@@ -2357,7 +2378,7 @@ $("referenceFile").onchange = async (e) => {
   e.target.value = "";
   if (!f || !t) return;
   await work("Reading target recording…", async (signal) => {
-    const x = await importAudio(f, transport.context());
+    const x = await importAudio(f, () => transport.context());
     signal.throwIfAborted();
     references.set(t.id, { ...x, name: f.name, file: true });
     mark();
@@ -2367,9 +2388,49 @@ $("referenceFile").onchange = async (e) => {
 };
 $("title").oninput = () => mark($("title"));
 $("ruler").onclick = (e) => seek(e, $("ruler"));
+function exportChannel(t) {
+  const name = t.name + ".wav";
+  if (!t.meta.container) return download(t.blob, name);
+  return work("Writing WAV…", async (signal) => {
+    const pieces = [];
+    let stream;
+    try {
+      if (
+        t.blob.size >= 128 * 1024 * 1024 &&
+        window.showSaveFilePicker &&
+        !window.voiceMapDesktop
+      ) {
+        const file = await window.showSaveFilePicker({
+          suggestedName: filename(t.name) + ".wav",
+          types: [
+            { description: "PCM WAV", accept: { "audio/wav": [".wav"] } },
+          ],
+        });
+        if (t.blob.name === file.name && t.blob instanceof File) {
+          throw Error("Choose a different file for this WAV export.");
+        }
+        stream = await file.createWritable();
+      }
+      for await (const bytes of waveChunks(t, signal, (n) =>
+        status("Writing WAV…", n),
+      )) {
+        signal.throwIfAborted();
+        if (stream) await stream.write(bytes);
+        else pieces.push(new Blob([bytes]));
+      }
+      signal.throwIfAborted();
+      if (stream) await stream.close();
+      else download(new Blob(pieces, { type: "audio/wav" }), name);
+      return "Channel exported as WAV.";
+    } catch (error) {
+      if (stream) await stream.abort().catch(() => {});
+      throw error;
+    }
+  });
+}
 $("exportTrack").onclick = () => {
   const t = track();
-  if (t && !task) download(t.blob, t.name + ".wav");
+  if (t && !task) exportChannel(t);
 };
 $("add").onclick = $("choose").onclick = () => $("audioFiles").click();
 $("openProject").onclick = () => $("projectFile").click();

@@ -1,5 +1,5 @@
 // Only static studio assets enter this cache. User recordings live in the open session.
-const key = "voice-map-shell-0.6.0";
+const key = "voice-map-shell-0.6.1";
 const shell = [
   "./",
   "./index.html",
@@ -8,6 +8,7 @@ const shell = [
   "./studio.js",
   "./process.js",
   "./media.js",
+  "./aiff.js",
   "./project.js",
   "./transport.js",
   "./models.js",

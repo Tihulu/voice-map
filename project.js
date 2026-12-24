@@ -80,6 +80,9 @@ export async function unpackProject(file) {
   });
   if (offset !== file.size) throw Error("Invalid project size.");
   const meta = await Promise.all(blobs.map(inspectWave));
+  for (let i = 0; i < meta.length; i++)
+    if (meta[i]?.container)
+      blobs[i] = blobs[i].slice(0, blobs[i].size, "audio/aiff");
   if (meta.some((x) => !x))
     throw Error("Project contains an unsupported audio track.");
   const checked = (v, min, max) => {
