@@ -36,25 +36,23 @@ def receive(stream):
 
 def serve(path):
     import faiss
+    from rvc_engine import retrieve_features
 
     faiss.omp_set_num_threads(1)
     index = faiss.read_index(path)
     total = index.ntotal
-    if total < 1:
+    if total < 1 or not index.is_trained:
         raise ValueError("The retrieval index is empty.")
     vectors = index.reconstruct_n(0, total)
-    send(sys.stdout.buffer, np.array([total], dtype=np.int64))
+    send(sys.stdout.buffer, np.array([total, index.d], dtype=np.int64))
     while True:
         x = receive(sys.stdin.buffer)
         if x is None:
             return
-        distances, ids = index.search(
-            np.ascontiguousarray(x, dtype=np.float32), min(8, total)
-        )
-        weights = np.where(ids >= 0, np.square(1.0 / np.maximum(distances, 1e-6)), 0.0)
-        weights /= np.maximum(weights.sum(axis=1, keepdims=True), 1e-12)
-        answer = (vectors[np.maximum(ids, 0)] * weights[:, :, None]).sum(axis=1)
-        send(sys.stdout.buffer, answer.astype(np.float32))
+        if x.ndim != 2 or x.shape[1] != index.d:
+            raise ValueError("The voice weight and index have different dimensions.")
+        features = np.ascontiguousarray(x, dtype=np.float32)
+        send(sys.stdout.buffer, retrieve_features(features, index, vectors))
 
 
 class RemoteIndex:
@@ -71,7 +69,8 @@ class RemoteIndex:
             raise RuntimeError(
                 "The local voice-index reader could not open this index."
             )
-        self.ntotal = int(ready[0])
+        self.ntotal, self.d = map(int, ready)
+        self.is_trained = True
 
     def retrieve(self, features):
         send(self.proc.stdin, features)

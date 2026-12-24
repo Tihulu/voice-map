@@ -288,7 +288,12 @@ def praat_pitch(audio, rate, count, step, floor, ceiling):
 
 
 def load_index(file, dimension):
-    import faiss
+    # FAISS and PyTorch ship different OpenMP runtimes on macOS. Even the
+    # cached path must do all index operations in the separate FAISS process.
+    if sys.platform == "darwin":
+        import vm_faiss_proxy as faiss
+    else:
+        import faiss
 
     advice = "Choose the matching populated .index or set index influence to zero."
     try:
@@ -301,6 +306,8 @@ def load_index(file, dimension):
         raise ValueError(
             f"This weight uses {dimension} features but the index contains {index.d}. {advice}"
         )
+    if hasattr(index, "retrieve"):
+        return index, index
     try:
         return index, index.reconstruct_n(0, index.ntotal)
     except RuntimeError as exc:
@@ -308,6 +315,8 @@ def load_index(file, dimension):
 
 
 def retrieve_features(features, index, vectors):
+    if hasattr(index, "retrieve"):
+        return index.retrieve(features)
     # Sparse IVF searches can return -1 for unreachable neighbours. Exact
     # duplicates have zero distance and must not yield an infinite weight.
     distances, ids = index.search(features, k=min(8, index.ntotal))
