@@ -48,7 +48,7 @@ function check(ok) {
 }
 function tempo(bpm, meter) {
   check(Number.isFinite(bpm) && bpm >= 30 && bpm <= 300 &&
-    Number.isInteger(meter) && meter >= 1 && meter <= 16);
+    [2,3,4,6].includes(meter));
 }
 function channel({ name, gain, pan, mute, solo, color }) {
   check(Number.isFinite(gain) && gain >= -60 && gain <= 12 &&

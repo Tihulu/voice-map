@@ -142,6 +142,24 @@ async function exerciseArranger(cmd, evaluate, waitFor) {
   assert(Math.abs((await rect(".daw-clip")).x - wave.x) <= 1, "Pinch moved the clip");
   assert.equal(await evaluate(`${control("clock")}.textContent`), clock, "Pinch moved the playhead");
 
+  const drag = async (x,y,by) => {
+    const event = {x,y,button:"left",clickCount:1};
+    await cmd("Input.dispatchMouseEvent",{...event,type:"mousePressed",buttons:1});
+    await cmd("Input.dispatchMouseEvent",{...event,type:"mouseMoved",buttons:1,x:x+by});
+    await cmd("Input.dispatchMouseEvent",{...event,type:"mouseReleased",buttons:0,x:x+by});
+  };
+  await drag(x,y,32);
+  assert(Math.abs((await rect(".daw-clip")).x - wave.x - 32)<1,"Clip drag");
+  await click("undo");
+  await drag(Math.floor(wave.right)-3,y,-45);
+  assert(Math.abs((await rect(".daw-clip")).width - wave.width + 45)<1,"Right trim");
+  await click("undo");
+  await drag(Math.ceil(wave.left)+3,y,50);
+  assert(Math.abs((await rect(".daw-clip")).width - wave.width + 50)<1,"Left trim");
+  await click("undo");
+  await drag(x,Math.round(ruler.y + 10),90);
+  assert(Math.abs((await rect(".daw-range")).width-90)<1,"Loop range");
+  await click("clear");
   const point = {x, y:Math.round(ruler.y + ruler.height / 2), button:"left", clickCount:1};
   await cmd("Input.dispatchMouseEvent", {...point, type:"mousePressed", buttons:1});
   await cmd("Input.dispatchMouseEvent", {...point, type:"mouseReleased", buttons:0});

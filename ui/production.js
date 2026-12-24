@@ -275,6 +275,7 @@ function showMusicTools(open) {
   musicDesk.toolsButton.setAttribute("aria-expanded",String(open));
   musicDesk.toolsButton.setAttribute("aria-pressed",String(open));
   if (open) $("musicDrawer").scrollTop = 0;
+  else for (const player of $("prodOutput").querySelectorAll("audio")) player.pause();
 }
 function mountMusic() {
   if (musicDesk) return Promise.resolve(musicDesk);
@@ -284,6 +285,9 @@ function mountMusic() {
     drawer.id = "musicDrawer";
     const head = el("div",null,"daw-drawer-title");
     head.append(el("h2","Production tools"),btn("Close",()=>showMusicTools(false),"compact"));
+    const takes = btn("Latest takes",showLatestMusic,"compact");
+    takes.id = "musicTakes";
+    head.insertBefore(takes,head.lastChild);
     drawer.append(head);
     $("production").append(host,drawer);
     musicDesk = createArranger(host,{
@@ -309,12 +313,19 @@ function layoutMusic(active) {
   if (active) {
     drawer.append($("prodForm"),$("prodOutput"));
     showMusicTools(false);
+    $("musicTakes").hidden = !productionResults.music?.files?.length;
     musicDesk.refresh();
   } else {
     drawer.hidden = true;
     $("prodForm").hidden = false;
     $("production").append($("prodForm"),$("prodOutput"));
   }
+}
+async function showLatestMusic() {
+  await mountMusic();
+  if (page !== "production" || goal !== "music") return;
+  showMusicTools(true);
+  $("musicDrawer").scrollTop = $("prodOutput").offsetTop - 60;
 }
 async function arrangeOutput(path) {
   const response = await fetch(audioURL(path));
@@ -747,6 +758,7 @@ function drawProductionOutputs() {
   const b = $("prodOutput");
   b.replaceChildren();
   const r = productionResults[goal];
+  if ($("musicTakes")) $("musicTakes").hidden = !r?.files?.length;
   if (r?.files?.length) {
     const card = el("article");
     card.append(el("h2", r.takes?.length ? "Music takes" : "Exports"));
@@ -806,7 +818,10 @@ function drawRecent() {
         studioWorkflows[recent[0]][0] +
           " · " +
           filename(recent[1].files.at(-1)),
-        () => enterGoal(recent[0]),
+        async () => {
+          enterGoal(recent[0]);
+          if (recent[0] === "music") await showLatestMusic();
+        },
         "quiet",
       ),
     );
@@ -820,7 +835,9 @@ function productionDone(result) {
     drawProductionOutputs();
     if (goal === "music" && musicDesk) musicDesk.toolsButton.title = "Production tools · New take ready";
   }
-  note(studioWorkflows[result.goal][0] + " export complete. Open Activity to show the files.");
+  note(studioWorkflows[result.goal][0] + (result.goal === "music"
+    ? " export complete. Open Production tools → Latest takes to add a track."
+    : " export complete. Open Activity to show the files."));
 }
 async function showCompute() {
   const data = await api("compute");

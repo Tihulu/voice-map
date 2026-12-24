@@ -206,6 +206,7 @@ export function createArranger(root, options) {
     const r = transport.range;
     get("focus").disabled = !r;
     get("clear").hidden = !r;
+    if (r) get("clear").title = stamp(r.from)+" – "+stamp(r.to);
     range.hidden = !r;
     if (r) {
       range.style.left = `calc(var(--strip) + (100% - var(--strip)) * ${r.from/extent})`;
@@ -291,6 +292,13 @@ export function createArranger(root, options) {
     if (!d || e.pointerId!==d.id) return;
     drag = null;
     if (d.item) select(d.item.clip.id);
+    else if (!d.moved) {
+      // A seek on the ruler should still allow Split anywhere in the
+      // current channel, including a different region after the first cut.
+      const track = clips.get(selected)?.track;
+      const at = track?.clips.find(c => d.time>=c.start && d.time<c.start+span(c));
+      if (at) select(at.id);
+    }
     if (d.moved && d.item) {
       mark(d.prev);
       render();
@@ -447,6 +455,11 @@ export function createArranger(root, options) {
   });
   if (options.tools) get("tools").onclick = options.tools;
   if (options.close) get("close").onclick = options.close;
+  // Keep the ruler drag and the first finger of a pinch transactional even
+  // if the renderer loses capture before the pointer-up event arrives.
+  scroll.addEventListener("lostpointercapture",e => {
+    if (drag?.id === e.pointerId) cancelDrag();
+  });
   root.ondragover = e => { e.preventDefault(); root.classList.add("dropping"); };
   root.ondragleave = e => { if (!root.contains(e.relatedTarget)) root.classList.remove("dropping"); };
   root.ondrop = e => {
@@ -460,9 +473,10 @@ export function createArranger(root, options) {
     const key = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
     const action = mod ? ({z:e.shiftKey?"redo":"undo", s:"save",d:"duplicate"})[key]
       : ({s:"split",l:"loop"," ":"play",home:"home",delete:"delete",backspace:"delete",escape:"clear"})[key];
-    if (!action || (key===" " && e.target.matches("button") && e.target.matches(":focus-visible")) ||
+    if (!action || (key===" " && e.target.matches("button:focus-visible")) ||
         (action==="clear" && !transport.range)) return;
     e.preventDefault();
+    if (key==="escape") e.stopPropagation();
     get(action).click();
   });
   render();
