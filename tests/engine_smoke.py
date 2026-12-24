@@ -17,7 +17,14 @@ with tempfile.TemporaryDirectory() as tmp:
     project = Path(tmp) / "project"
     src = Path(tmp) / "four.wav"
     env = {**os.environ, "VM_DATA": str(data), "VM_EXE": binary}
-    subprocess.run(["curl", "-fsSL", "--retry", "2", url, "-o", str(src)], check=True)
+    # Both endpoints serve the same upstream recording. A transient failure
+    # on the public release redirect must not silently skip the speaker test.
+    curl = ["curl", "-fsSL", "--retry", "2", "--max-time", "90", "-o", str(src)]
+    if subprocess.run([*curl, url]).returncode:
+        asset = "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/assets/198099367"
+        subprocess.run([*curl, "-H", "Accept: application/octet-stream", asset], check=True)
+    with wave.open(str(src)) as fixture:
+        assert fixture.getnchannels() == 1 and fixture.getnframes() > 0
 
     # Verify a real, listening local TCP endpoint is denied inside the audio worker.
     import socket

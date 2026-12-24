@@ -1,4 +1,4 @@
-import { inspectAiff, swapEncoding } from "./aiff.js";
+import { inspectAiff, sliceAiff, swapEncoding } from "./aiff.js";
 // Keep the main thread available to the transport and controls. In workers,
 // Node, and for short edits, keep the direct path to avoid startup overhead.
 const MediaWorker = typeof document === "undefined" ? null : globalThis.Worker;
@@ -244,6 +244,28 @@ export class WaveWriter {
     this.pieces = [];
     return file;
   }
+}
+export async function clipPart(t, first, last, signal, keepFormat = false) {
+  signal.throwIfAborted();
+  if (keepFormat && t.meta.container) {
+    const blob = sliceAiff(t, first, last);
+    return { blob, meta: await inspectWave(blob) };
+  }
+  // Only pass the immutable audio and format. Project, transcript and undo
+  // state must stay on the main thread, even for long selections.
+  const task = backgroundMedia(last - first, {
+    op: "clip", track: { blob: t.blob, meta: t.meta }, first, last,
+  }, signal);
+  if (task) return task;
+  const writer = new WaveWriter(t.meta.rate, t.meta.channels);
+  for (let i = first; i < last; i += 65536) {
+    signal.throwIfAborted();
+    writer.write(
+      await readFrames(t.blob, t.meta, i, Math.min(last - i, 65536)),
+    );
+  }
+  const blob = writer.finish();
+  return { blob, meta: await inspectWave(blob) };
 }
 export async function importAudio(file, ctx, signal) {
   signal?.throwIfAborted();

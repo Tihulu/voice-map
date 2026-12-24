@@ -102,8 +102,18 @@ export async function checkMultitasking({
     ok(!get("play").disabled && !get("play").closest("[inert]"), "Play locked");
     get("play").click();
     await until(() => get("play").getAttribute("aria-label") === "Pause", "play during processing");
-    get("play").click();
     tool("channel");
+    const ruler = get("ruler"), box = ruler.getBoundingClientRect();
+    ruler.dispatchEvent(new w.MouseEvent("click", {clientX: box.left + box.width / 2}));
+    await until(() => get("play").getAttribute("aria-label") === "Pause" &&
+      get("clock").textContent.startsWith("0:01."), "seek while rendering");
+    ok(!get("add").disabled && get("openProject").disabled, "Import and project replacement guards");
+    fileInput("audioFiles", new w.File([wave(dry)], "Extra.wav", {type:"audio/wav"}));
+    await until(() => d.querySelectorAll(".lane").length === 5, "import while rendering");
+    ok(state(0, "running") && state(1, "running") && state(2, "queued"), "Import interrupted jobs");
+    ok(get("play").getAttribute("aria-label") === "Pause", "Import stopped playback");
+    get("play").click();
+    await choose(3);
     setTime("inTime", 1.5);
     setTime("outTime", 1.8);
     if (get("jobDrawer").hidden) get("jobToggle").click();
@@ -116,7 +126,7 @@ export async function checkMultitasking({
     const [input] = await readFrames(blob, meta, 0, meta.frames);
     ok(input.every((x, i) => x === dry[i] * scale[2]), "Queue used the wrong track");
     workers[2].finish(dry);
-    await until(() => d.querySelectorAll(".lane").length === 5, "third job committed");
+    await until(() => d.querySelectorAll(".lane").length === 6, "third job committed");
     ok(w.studioBusy() && lane(3).classList.contains("selected"), "Job stole selection");
     workers[0].finish(new Float32Array(rate));
     await interact();
@@ -126,12 +136,12 @@ export async function checkMultitasking({
     ok(w.hasStudioChanges(), "Later renders marked as saved by an earlier snapshot");
     const out = await save();
     await interact();
-    ok(out.map(t => t.name).join("|") === "Amber|Blue|Cyan|Cyan · Studio|Desk", "Misplaced or cancelled result");
+    ok(out.map(t => t.name).join("|") === "Amber|Blue|Cyan|Cyan · Studio|Desk|Extra", "Misplaced or cancelled result");
     ok(out[4].gain === -7 && out[2].mute && !out[1].mute, "Edits or mute state lost");
     const [a] = await readFrames(out[0].blob, out[0].meta, 0, dry.length);
     ok(a.every((x, i) => i >= .25*rate && i < 1.25*rate || x === dry[i]), "Edited outside captured range");
     ok(a.slice(.3*rate, 1.2*rate).every(x => x === 0), "Original selection was not patched");
-    for (const [index, factor] of [[1, -.5], [2, .5], [3, 1], [4, -1]]) {
+    for (const [index, factor] of [[1, -.5], [2, .5], [3, 1], [4, -1], [5, 1]]) {
       const t = out[index], [samples] = await readFrames(t.blob, t.meta, 0, dry.length);
       ok(samples.every((x, i) => x === dry[i]*factor), "Wrong output on " + t.name);
     }

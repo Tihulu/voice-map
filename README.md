@@ -26,7 +26,9 @@ Linux installs a **Voice Map** application entry and the `voice-map` command. Th
 
 ## Work while audio is processing
 
-In 0.7.4 the mixer can run two independent audio jobs at once. For example, start **Speakers** on one recording, select another track and start **Studio Voice**. You can still listen, seek, adjust the mix, record or import audio. Long waveform scans and mix exports run in background workers.
+The mixer can run two independent audio jobs at once. For example, start **Speakers** on one recording, select another track and start **Studio Voice**. You can still listen, seek, adjust the mix, record or import audio. Long waveform scans, selection processing and mix exports run in background workers.
+
+In 0.7.5 a queued edit that encounters changed audio releases its slot safely. Other jobs keep running within the two-job limit, and only one mixer job can use the RVC engine at a time.
 
 - Open **Jobs** above the timeline to see progress and recent results. Use **Cancel** for an individual job. Supported processes also have **Pause** and **Resume**. A paused job keeps its processing slot.
 - Jobs remember the track, selected passage and settings you chose. Edits to the same track wait in order. If a previous operation changed the source audio, submit the next edit again on the new version. Finish or cancel the affected jobs before moving or deleting their track.

@@ -75,3 +75,50 @@ assert.equal(receipts.length, 7);
 assert.deepEqual(receipts.filter(x => x.cancelled).map(x => x.title), ["D", "C"]);
 assert.deepEqual(receipts.filter(x => x.failed).map(x => x.message), ["Read failed"]);
 console.log("PASS · independent audio and file slots, paired work ordering, progress isolation, cancellation and failure recovery");
+
+// A stale selection can fail synchronously in verifySources(), before the
+// job returns a promise. Dispatch must still respect shared engines and slots.
+const edit = submit("Edit A", ["a"]);
+const stale = queue.submit({ title:"Swap A+B", lane:"file", resources:["a", "b"] }, () => {
+  throw Error("Source changed");
+});
+const first = submit("RVC B", ["b", "rvc"]);
+const second = submit("RVC C", ["c", "rvc"]);
+const other = submit("Studio D", ["d"]);
+assert.deepEqual(starts.slice(-2), ["Edit A", "Studio D"]);
+edit.resolve();
+await Promise.all([edit.done, stale]);
+assert.equal(receipts.at(-1).message, "Source changed");
+assert.equal(first.job.state, "running");
+assert.equal(other.job.state, "running");
+assert.equal(second.job.state, "queued", "Synchronous failure overbooked RVC and the audio pool");
+other.resolve();
+await other.done;
+assert.equal(second.job.state, "queued", "Sharing RVC requires waiting even with a free audio slot");
+first.resolve();
+await first.done;
+assert.equal(second.job.state, "running");
+second.resolve();
+await second.done;
+assert.equal(queue.busy, false);
+console.log("PASS · synchronous validation errors preserve the audio limit and exclusive engine access");
+
+// A failed cross-track job also must not allow a second edit of B while
+// a waiting voice conversion is acquiring B from a different lane.
+const trim = submit("Trim A", ["a"], "file");
+const invalid = queue.submit({ title:"RVC A", resources:["a", "rvc"] }, () => {
+  throw Error("Source changed");
+});
+const convert = submit("Convert B", ["b", "rvc"]);
+const enhance = submit("Enhance B", ["b"]);
+trim.resolve();
+await Promise.all([trim.done, invalid]);
+assert.equal(convert.job.state, "running");
+assert.equal(enhance.job.state, "queued", "Two jobs started on the same track");
+convert.resolve();
+await convert.done;
+assert.equal(enhance.job.state, "running");
+enhance.resolve();
+await enhance.done;
+assert.equal(queue.busy, false);
+console.log("PASS · stale inputs cannot bypass per-track ordering");
