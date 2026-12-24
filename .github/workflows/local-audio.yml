@@ -25,15 +25,7 @@ jobs:
           python3 packaging/build-web.py
           python3 -m venv "$RUNNER_TEMP/qa"
           "$RUNNER_TEMP/qa/bin/python" -m pip install -q websockets==15.0.1
-      - name: Check published speech model files and runtime
+      - name: Transcribe a public speech fixture locally
         run: |
-          cd "$RUNNER_TEMP"
-          url=https://huggingface.co/onnx-community/whisper-tiny/resolve/ff4177021cc41f7db950912b73ea4fdf7d01d8e7
-          mkdir -p onnx
-          for name in tokenizer_config.json tokenizer.json config.json preprocessor_config.json generation_config.json onnx/decoder_model_merged_quantized.onnx onnx/encoder_model_quantized.onnx; do
-            curl -fsSL --retry 2 "$url/$name" -o "$name"
-            sha256sum "$name"
-          done
-          grep -A2 'alignment_heads' generation_config.json || :
-          head -c 360 "$GITHUB_WORKSPACE/target/web/vendor/transformers.mjs"
-          strings onnx/decoder_model_merged_quantized.onnx |grep -i cross_attention |tail -3
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.7.6/samples/jfk.wav -o /tmp/spoken.wav
+          python3 tests/word_recognition.py target/web /tmp/spoken.wav
