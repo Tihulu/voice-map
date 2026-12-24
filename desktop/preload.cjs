@@ -8,6 +8,10 @@ contextBridge.exposeInMainWorld("voiceMapDesktop", {
   connection: () => invoke("connection"),
   disconnect: () => invoke("disconnect"),
   listVoices: () => invoke("voices"),
+  hexStatus: () => invoke("hex-status"),
+  hexTranscribe: (bytes, language = "auto") =>
+    invoke("hex-transcribe", bytes, language),
+  cancelHex: () => invoke("hex-cancel"),
   openProduction: (view) => invoke("production", view),
   beginMap: (options) => invoke("begin", options),
   appendMap: (id, bytes) => invoke("append", id, bytes),

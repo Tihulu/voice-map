@@ -225,8 +225,18 @@ const fields = [
   "filterRadius",
   "pitchRange",
 ];
+// The session owner is never accepted from an IPC payload.
+const hex = require("./hex.cjs").createHexHelper();
+const studioOwner = Symbol("Electron transcription");
+register("hex-status", () => hex.status());
+register("hex-transcribe", (bytes, language) =>
+  hex.transcribe(studioOwner, bytes, language),
+);
+register("hex-cancel", () => hex.cancel(studioOwner));
+
 const speakerImports = new Map();
 const pairing = require("./bridge.cjs").bridge({
+  hex,
   handlers,
   views,
   backend: getBackend,
@@ -240,7 +250,10 @@ register("disconnect", () => {
   if (active) throw Error("Finish your render before disconnecting.");
   pairing.stop();
 });
-app.on("will-quit", () => pairing.stop());
+app.on("will-quit", () => {
+  pairing.stop();
+  void hex.close();
+});
 async function speakerRows() {
   const [sessionInfo, job] = await Promise.all([api("session"), api("status")]);
   const saved = Array.isArray(sessionInfo.saved?.channels)
@@ -503,6 +516,7 @@ function createMixer() {
     if (quitting || discardChanges()) event.preventDefault();
   });
   mixer.on("closed", () => {
+    void hex.cancel(studioOwner);
     mixer = null;
   });
   mixer
@@ -511,7 +525,7 @@ function createMixer() {
       if (!smoke) return;
       try {
         const ok = await mixer.webContents.executeJavaScript(
-          "(async()=>{if(!window.studioReady||!document.querySelector('#timeline')||!window.voiceMapDesktop)return false;const {instance}=await WebAssembly.instantiateStreaming(fetch('./vendor/studio-dsp.wasm'));if(typeof instance.exports.spectrum!=='function')return false;return Array.isArray(await window.voiceMapDesktop.listVoices())})()",
+          "(async()=>{if(!window.studioReady||!document.querySelector('#timeline')||!window.voiceMapDesktop||typeof (await window.voiceMapDesktop.hexStatus()).available!=='boolean')return false;const {instance}=await WebAssembly.instantiateStreaming(fetch('./vendor/studio-dsp.wasm'));if(typeof instance.exports.spectrum!=='function')return false;return Array.isArray(await window.voiceMapDesktop.listVoices())})()",
         );
         if (!ok) throw Error("Studio failed to initialize.");
         console.log("Electron mixer, local WASM and native IPC passed.");
@@ -557,7 +571,7 @@ if (!smoke && !app.requestSingleInstanceLock()) {
   });
   app.on("window-all-closed", () => app.quit());
   app.on("before-quit", (e) => {
-    if (quitting || (!child && !active)) return;
+    if (quitting || (!child && !active && !hex.busy())) return;
     e.preventDefault();
     (async () => {
       if (
@@ -570,7 +584,11 @@ if (!smoke && !app.requestSingleInstanceLock()) {
       )
         return;
       const job = backend ? await api("status").catch(() => null) : null;
-      if ((job && ["running", "stopping"].includes(job.phase)) || active) {
+      if (
+        (job && ["running", "stopping"].includes(job.phase)) ||
+        active ||
+        hex.busy()
+      ) {
         const { response } = await dialog.showMessageBox({
           type: "question",
           buttons: ["Keep working", "Stop and quit"],
@@ -593,6 +611,7 @@ if (!smoke && !app.requestSingleInstanceLock()) {
         )
           await wait(150);
       }
+      await hex.close();
       if (child && backend) await api("quit", {}).catch(() => {});
       if (active) await release(active).catch(() => {});
       quitting = true;
