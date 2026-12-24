@@ -22,7 +22,15 @@ The installer verifies the download and app signature, updates `~/Applications/V
 
 [Download the latest Apple Silicon DMG, Debian amd64 package or SHA256SUMS](https://github.com/Tihulu/voice-map/releases/latest)
 
-Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
+Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Save to** selects where audio and exports are written, including external drives.
+
+## AI Market
+
+Open **AI Market** in the sidebar. Type a task, language or model to filter the local catalog. **Search Hugging Face** in the main editor and **Search online** in Production send the search term to Hugging Face. Audio, lyrics and project files stay on your computer. Compatible catalog downloads use fixed sources and checksums. Unverified community results are marked **View only**. Review the source and license before choosing a model. RVC results can be inspected separately in the model library.
+
+- In the main editor choose **Install → Use** for transcription, speaker and stem separation, voice mapping, repair and narration. Browser and native model stores use different file formats. Check **Model storage** before downloading.
+- For song generation, editing and writing lyrics, choose **Desktop AI Market** or open **AI Market** inside Production Studio. The desktop catalog also includes multilingual Piper voices, speech repair and separation. **Install** shows the missing download size including shared components. Choose **Use model** once installed. Check or cancel work in **Activity**.
+- Under **New songs**, try **ACE-Step 1.5 · SFT · Q8_0** for a 50-step render. Allow about 3.67 GB if the encoder and decoder are also missing. The default **Turbo · Q4_K_M** uses eight steps. Higher precision and more steps require more resources and do not guarantee a better result. **Editing** selects a Base model for AI Fill and individual instruments. **Lyrics** selects the local language model. Selections persist between sessions. **Restore defaults** switches back to the bundled settings.
 
 ## Music production
 
@@ -32,13 +40,71 @@ Open **Music production** in the sidebar. On desktop it opens the Production Stu
 2. Click the ruler to seek. Drag across the ruler and enable **Loop** to audition a passage. Press **Space** to play or pause and **Home** to return to the start.
 3. Drag a clip to move it, or drag an edge to trim it. **Split** cuts the selected clip at the playhead. **Duplicate** adds a copy at the end of that channel. Set **BPM** and **Meter** for the grid and choose **Snap** to align edits. Grid settings leave playback speed and pitch unchanged.
 4. **Save** writes a portable `.vmap` with the full source recordings, including audio outside trimmed regions. Reopen it in Music production to keep editable clips, channel grouping, tempo and meter. The main editor shows one track per clip. If you only want to share what you hear, **Export WAV** writes the full mix as 24-bit stereo at 44.1 kHz, respecting mute, solo, gain and pan.
-5. On desktop, select **Project folder** for project saves and mixes. New files get a suffix if the name is taken. Open **Production tools** to work on additional takes or master a mix. **Add to arrangement** brings an exported WAV into the session without replacing existing tracks. Save before closing the window.
+5. On desktop, select **Save to** for project saves and mixes. New files get a suffix if the name is taken. Open **Production tools** to work on additional takes or master a mix. **Add to arrangement** brings an exported WAV into the session without replacing existing tracks. Save before closing the window.
+
+### Replace the vocal in a song
+
+1. Import a mix. Click its name or **⋯ → Replace vocal**. From Music production, choose **Replace vocal in editor** to copy just that channel and open the same panel.
+2. Select an isolated reference recording, another session track, or an installed RVC voice. Use a voice you have permission to use. For an existing isolated singer, select **Isolated voice** to skip separation.
+3. Set **Voice character** and **Vocal level**. Move the playhead to a sung passage and choose **Preview 6 s**. Compare the original with the new mix, mapped vocal and isolated source.
+4. Choose **Replace vocal & mix** for the whole song. The new vocal and backing play as separate, editable channels at the original position. The original mix and isolated source vocal stay muted. A muted source also produces muted channels. One **Undo** removes the batch.
+5. The **Vocal mix** panel lets you adjust either channel, **Copy both to Production**, or **Export vocal + backing**. Pair export includes only the two channels with their current gain and pan, ignoring mute and solo. Use **Export mix** for the entire audible arrangement. Save a `.vmap` to keep editing later.
+
+The isolation model can leave instrument bleed or include backing singers in the lead. Preview the result before rendering. In desktop **Vocal studio**, completed isolation and singer replacement jobs also offer **Edit vocal + backing** and **Copy both to editor**.
+
+### Copy channels between editors
+
+Open a channel menu with its name or **⋯**. Choose **Copy to Production** or **Copy all to Production**. In the other direction, choose **Copy to editor** or **Copy all to editor**. Copies append to the current session, including muted channels. Start time, channel name, gain, pan, mute and solo travel with each track. **Undo** in the destination removes a batch. For a Production channel with multiple clips, the main editor receives one waveform that includes the gaps. Save a Production project to preserve each editable region.
+
+These commands work between the two desktop windows or between the two editors in the same web tab. In a paired browser they use the in-tab editor for copies. For transfers across devices or into a separate paired tab, use a saved project.
+
+### Write lyrics with AI
+
+In **Music production → Production tools → Generate a new song**, open **Write lyrics with AI** below the lyrics box. Enter a topic, choose a language such as **Türkçe** and select **Generate lyrics**. The first request downloads the selected planner if needed. The default planner is about 710 MB. Writing text runs separately from rendering audio.
+
+Edit the suggestion, then choose **Use lyrics** or **Append**. Applying it sets **Song language** too. Check names and phrasing before rendering. To try another version, use **Generate another draft**. Earlier suggestions remain available through **Activity → Review lyrics** while the session is open.
+
+**Swap drafts** compares the current and previous versions and retains edits to both. **Save lyrics (.txt)** saves the displayed draft as UTF-8 text in the **Save to** folder. A number is added when a file with the same name already exists. This leaves your song lyrics unchanged.
+
+A Turkish request prompts the local planner in Turkish. If the result shows little evidence of Turkish, the writer retries once and then reports a mismatch if needed. You can try another topic or a larger planner in **AI Market → Lyrics**. Review the language and wording of every draft.
+
+### Generated takes
+
+On desktop, **Music production → Production tools → Render music** adds each finished take to the open arrangement at time zero. Only the first take in a batch starts unmuted. Use **M** or **S** to compare alternatives. **Undo** removes the batch in one step and leaves its exported files on disk.
+
+Use **Channels after rendering** to choose what lands in the arrangement.
+
+| Choice | Result |
+| --- | --- |
+| Stereo mix | One WAV track per take |
+| Generate separate instrument tracks | A muted guide plus one new performance per selected part. Choose from lead vocals, backing vocals, drums, bass, guitar, keyboard, percussion, strings, synth, brass, woodwinds and FX. |
+| Split mix | The completed take separated into vocals and backing, or vocals, drums, bass and other instruments in Electron. The reference mix is muted. |
+
+**Generate separate instrument tracks** is available for new songs. Each selected part uses the same guide and a separate Base model pass. Four instruments and two takes require ten passes including the guides. Start with one take and a short duration. Add lyrics for sung words. The new performances can differ from the guide and may contain bleed. Use **Split mix** to keep the original performance. For a finished mix, guitar and keyboards generally share the **Other** stem. The separate instrument files are available under **Latest takes**. Use **Export track WAV** to print an edited channel with its timeline position.
+
+An added instrument gets its own track with the chosen layer gain. Extending a take adds the full extension once. The additional mix or tail is still available in **Latest takes**. **AI Fill** keeps its preview and apply step. If you open a different project while rendering, the previous job cannot add tracks to your new session. Check **Activity** for the files.
+
+### Separate a channel
+
+Click a track name or **⋯** and choose **Separate stems** in the main editor, Mixer or Music production.
+
+- **Vocals + instrumental** gives two tracks aligned with the source. In Music production click either part to leave just the other one selected.
+- Choose **Four stems** in Music production or **Custom** in the main editor. Select any combination of **Vocals**, **Drums**, **Bass** and **Other**. Other includes the remaining instruments together. Then click **Create tracks** with the displayed track count.
+- For an entire track the original is muted for comparison. Stems retain its timing, volume, pan, mute and solo settings. **Undo** restores the original channel and removes the new tracks. In the main editor you can also limit processing to a selected range.
+
+Separation uses the chosen channel, including trims and gaps between clips. Other tracks stay out of the input. Editing that channel’s audio before separation finishes invalidates the result. The first run downloads about 79 MB of models. The desktop app uses the main mixer’s model folder and job queue. Keep that window open during separation. In the standalone native server without Electron, the local UVR tool provides vocal and instrumental isolation. The four groups are available in the packaged app and Web Studio.
+
+### Channel controls
+
+Click a track name or **⋯**, or right-click its header in the main editor, Mixer or Production Studio. **Move up** and **Move down** change the order without changing the audio timing. **Duplicate track** copies the channel and all its clips. You can rename, mix and edit the copy separately. **Remove track** takes the channel out of the session and leaves the original audio file on disk. Use **Undo** to bring it back.
+
+Choose **Export aligned WAV** in the main editor or **Export track WAV** in Production Studio. Both write a 24-bit stereo WAV from zero to the end of the project, including gaps and the track’s volume and pan. Other channels, including soloed channels, are excluded. You can export a muted take without unmuting it. Import channel WAVs at time zero in your DAW. For the original recording without mixer settings or silence padding, use the main editor’s channel **WAV** button.
 
 ### Fill a region
 
 Select a channel, then drag across the ruler. You can also press **R** to draw directly on the track, or hold **Shift** and drag. For a whole clip, click it without dragging. Press **F** to open the region panel. **Snap** follows the time signature and tempo of the arrangement.
 
-- **AI Fill** in the desktop Production Studio uses the existing local edit engine. Describe the change, check the key and request one to four takes. It uses the chosen track before the mix controls, with nearby context. A gap needs nearby audio on that channel. Select up to ten minutes. The first use downloads model weights. Allow space in **Project folder** for the reference WAV and rendered takes. Use **Activity** to follow or cancel the job.
+- **AI Fill** in the desktop Production Studio uses the existing local edit engine. Describe the change, check the key and request one to four takes. It uses the chosen track before the mix controls, with nearby context. A gap needs nearby audio on that channel. Select up to ten minutes. The first use downloads model weights. Allow space in **Save to** for the reference WAV and rendered takes. Use **Activity** to follow or cancel the job.
 - **Loop clip** repeats any clip in your session to fill the selection, trimming the last repetition to fit. **Import take** places a file at the start of the region. A shorter file leaves the rest of the selection empty. Both options also work in the standalone web editor. For AI editing, transfer a saved project to the desktop app or connect the local engine before opening Music production.
 - Compare **Original** with **Preview** in the mix. **Apply to region** replaces only the selected interval on the target channel. **Undo** restores the previous clips. If you move or trim the source while a take is rendering, the old result cannot overwrite the edit. Choose **Use current selection** to start a new fill.
 
@@ -71,9 +137,10 @@ This is local processing for recordings. It uses GTCRN noise reduction and adapt
 
 In the mixer, open **Engine settings → Storage**. You can set either folder independently, including on an external SSD or USB drive.
 
-- **Projects and exports → Choose folder** sends future project saves and mixer exports there. Open existing projects with **Open**. Duplicate names get a suffix. The separate Production workspace retains its own **Project folder** setting.
+- **Projects and exports → Choose folder** selects the destination for new saves, exports and desktop Production jobs. You can also click **Save to** at the top of Production Studio and choose a folder on your external SSD. Production writes new takes, separate parts, intermediate audio and finished mixes there. The desktop RVC bridge uses a temporary folder on the same drive.
+- Jobs already queued retain their destination. Keep the drive connected. A missing or replaced folder stops the job. Reconnect the original disk or choose a new destination. Changing folders leaves previous projects and exports in place. The studio keeps its settings, session metadata and application runtimes on the computer. Existing custom Production paths remain in effect until a shared destination is selected.
 - **Models → Choose folder** creates or reuses **Voice Map Models** inside the selected folder. On another machine choose the same parent folder. Studio weights are checked before use. Missing weights are copied from the verified internal cache if available, or downloaded on demand. **Copy cached models** copies the mixer's verified cache without deleting it. Keep the drive connected until operations finish.
-- In the desktop app the folder also holds imported and trained RVC voices and supported production model assets. Existing internal voice libraries and production caches stay in place. Switch back with **Use internal storage** to access them. Close Production and disconnect paired sessions before changing model folders. Installed runtimes, helper-specific files and Hex Helper's own models stay in their original locations.
+- In the desktop app the model folder also holds imported and trained RVC voices and supported production model assets. Existing internal voice libraries and production caches stay in place. Switch back with **Use internal storage** to access them. Close Production and disconnect paired sessions before changing model folders. Installed runtimes, helper-specific files and Hex Helper's own models stay in their original locations.
 - Browser folder selection requires a directory picker and permission to read and write files. Unsupported browsers keep downloads and browser storage. A paired browser uses its own folder permissions. If access lapses, reconnect the disk and grant access in Storage. The app reports an unavailable folder instead of silently saving elsewhere.
 
 ## Group conversations and background music
@@ -116,7 +183,7 @@ Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same in
 | Correct pitch | Six scales, three presets, formant control and response settings | Same |
 | Change a voice | Reference audio, source/target blend and short A/B preview | Also installed RVC weights, retrieval indexes, model search and local training |
 | Transcribe speech | Local Whisper, timed words, Hex JSON import, SRT, WebVTT | Also compatible installed Hex Helper runtimes |
-| Repair, extract notes and narrate | Neural speech cleanup, spectral denoising, high-pass, compression, single-melody MIDI and CSV, five English, German and Turkish narrators | Also Basic Pitch and dialogue with multiple roles |
+| Repair, extract notes and narrate | Neural speech cleanup, spectral denoising, high-pass, compression, single-melody MIDI and CSV, six English, German and Turkish narrators | Also Basic Pitch and dialogue with multiple roles |
 | Music production | Multitrack arrangement, recording, mixing, project files and WAV export | Also local production tools in a separate window or tab |
 
 **Connect the browser to the desktop engine.** On the same computer, open **Engine settings → Create pairing code** in Electron. In the web studio open **Engine settings**, paste the code and select **Connect local engine**. Allow local network access and pop-ups for the studio if prompted. Codes work once within two minutes. Keep Electron running. Access is limited to this session for up to eight hours. Reloading the browser drops the in-memory key. Disconnect from Electron to revoke access. Only pair your own browser on the official site. Close any open production tabs when finished.
@@ -144,7 +211,7 @@ AIFF supports mono and stereo signed PCM at 8, 16, 24 or 32 bits. AIFF-C include
 | Conversation | One audio/video file, 2–8 speakers, optional solo reference times, independent RVC weight, voice controls and short A/B preview for each track | Aligned original speaker WAVs, converted 40 kHz WAVs, final mix |
 | Voice changer | Recording, target weight, model presets and sample comparison | Full converted WAV and time-aligned A/B excerpts |
 | Audio repair | Optional background music removal with UVR MDX-Net, speech noise reduction with GTCRN, or full-bandwidth spectral cleanup for singing | Clean speech or polished vocals, plus separated stems when selected |
-| Script narration | Single narrator or up to eight speaking roles, five English/German/Turkish narrators, individual pacing and RVC mapping | Narrated WAV, or a full dialogue mix, one aligned stem per role, SRT and CSV cues |
+| Script narration | Single narrator or up to eight speaking roles, six English/German/Turkish narrators, individual pacing and RVC mapping | Narrated WAV, or a full dialogue mix, one aligned stem per role, SRT and CSV cues |
 | Vocal studio | A recording of a song. Export vocals/backing, replace the singer, or learn a voice from isolated singing | Vocal and accompaniment, cleaned vocal, converted lead and stereo remix, or an RVC weight |
 | Music production | Style prompt, original lyrics or instrumental mode, language, tempo, key, meter, seed, duration and up to four takes. Extend audio from a chosen point, add an instrument using source context, change a time range, restyle a recording, or master a mix | Stereo 48 kHz takes, full extension and separate continuation, separate new instrument and full mix, revised audio, or a two-pass loudness master |
 | Audio to MIDI | Pitched performance or isolated vocal, onset threshold, minimum note duration and General MIDI program | Standard MIDI and a CSV note list with onset, offset, pitch and amplitude |
@@ -179,6 +246,16 @@ In the mixer, use **Voice map → Installed weight · RVC** and **Preview 6 s**.
 
 Use **Render A/B preview** for a 1–15 second excerpt. A start of **−1** finds the first audible passage on a sparse track. Switch between **A · Original** and **B · Converted** at the same playback position. Changes to blend or gain reuse the converted audio. When satisfied, render the full recording or all conversation tracks.
 
+### Turkish narration
+
+Choose **Turkish · Cem**, **Turkish · Fahrettin** or **Turkish · Fettah** in Narration or Script narration. Select a name with its surrounding words and click **Preview narrator**. With no selection, the preview uses the opening sentence. Previews are limited to 240 characters. You can listen in the main editor without adding a track. In Production Studio, the preview saves a short WAV before output voice conversion. Compare **Original narration** with **Mapped narration** after rendering.
+
+Try **Steady reading** for difficult names. It sets speed to 0.95×, voice variation to 0.5 and rhythm variation to 0.25. **Standard reading** restores those three controls to 1×, 0.667 and 0.8. The result depends on the voice and surrounding words. Both presets keep your script, dictionary and pauses.
+
+Use the Turkish letters in the script. Turkish reading handles dotted and dotless I, common suffixes, times, percentages, numbers and abbreviations. For names or abbreviations, add one entry per line in **Turkish pronunciation**, such as `DAW = dav` or `Cagil = Çağıl`. A full form such as `Ahmet'i = ahmedi` takes precedence over a bare name. Straight and curly apostrophes match. Each Turkish speaker can have up to 100 entries within 4,000 characters. The original script stays in the editor and subtitles.
+
+The first use downloads the selected voice. [Cem](https://huggingface.co/dcx514ai/piper-tr-turkish-tts-high/tree/3e5aedb158846c9fd8f1f0f11d160b800e90328f) uses a separate 24 kHz Piper model and a dedicated local desktop runtime. Model downloads use the configured model storage. Speech processing runs locally.
+
 ### Direct a dialogue
 
 In **Script narration**, select **Multi-speaker dialogue**. Give each cast member a unique name, a narrator and an optional output weight. Under **Delivery and output voice**, set reading speed, pauses, timbre variation and rhythm variation independently. Enter one turn per line, for example `Alex: Are we ready?` followed on the next line by `Sam: Let's begin.` Render to export `dialogue.wav`, one aligned `cast_XX.wav` per speaking role, `dialogue.srt` and `cue-sheet.csv`. Import the WAVs at time zero. The cue sheet identifies which speaker owns each numbered track.
@@ -206,19 +283,19 @@ Set **Number of takes** to 1–4 to compare alternatives. A fixed starting seed 
 | Operation | Device selection |
 | --- | --- |
 | RVC training and conversion | NVIDIA CUDA 12.8 build on a compatible Linux driver, including RTX 50-series. Metal/MPS on Apple Silicon. CPU is available. If a Mac conversion stalls inside a native kernel, the supervisor retries on CPU and reuses finished blocks. |
-| ACE-Step 1.5 song generation and editing | Bundled native GGML synthesizer uses Metal on Apple Silicon or Vulkan on compatible Linux GPUs, including NVIDIA. It can use CPU without an available GPU. Quantized 2B-parameter diffusion models are downloaded on demand. |
+| ACE-Step 1.5 song generation and editing | The Mac app checks Metal support before loading model weights. On unsupported or virtual GPUs missing the required features, AI Fill starts on CPU. Check **Compute devices** for the selected route. This check is independent of RVC. Linux uses Vulkan on compatible GPUs, including NVIDIA, with a CPU fallback. Quantized 2B-parameter diffusion models are downloaded on demand. |
 | MIDI transcription | The Basic Pitch Core ML model requests all compute units on Apple Silicon. Apple's scheduler chooses supported CPU, GPU and Neural Engine operators. On Linux an accessible OpenVINO NPU is compiled and tested first, followed by ONNX CUDA or CPU. A failed provider probe falls back. |
 | Speaker turns, UVR vocal isolation, GTCRN, Piper and mastering | Local CPU inference, streaming FFmpeg and Rust DSP. PixIT uses CUDA when available and CPU on Mac. |
 
 **Compute devices** reports the host hardware. **Activity** reports the backend used by each job. Hardware support is model-specific. Core ML does not guarantee every layer uses the Neural Engine. A GeForce RTX GPU uses its CUDA or Vulkan path. The app does not require the user to install a CUDA toolkit. The NVIDIA driver must support the relevant runtime.
 
-The first music render downloads about 2.57 GB of weights. Songs with lyrics add a 710 MB local music language model that arranges a performance from the exact submitted text before audio synthesis. The first source-conditioned edit adds about 1.45 GB for a separate model. RVC has its own runtime and models. Long sessions need additional space for aligned WAVs and resumable blocks. Conversation processing uses 90-second windows, fixed cross-recording speaker references and compressed turn caches. Missing local speaker clusters are reconciled with voice embeddings and flagged for listening. RVC uses 12-second CUDA blocks and six-second CPU or Metal blocks, skips digital silence, retains the loaded model and caches each converted track separately.
+With the default model choices, the first music render downloads about 2.57 GB of weights. Songs with lyrics add a 710 MB local music language model that arranges a performance from the exact submitted text before audio synthesis. The first source-conditioned edit adds about 1.45 GB for a separate model. RVC has its own runtime and models. Long sessions need additional space for aligned WAVs and resumable blocks. Conversation processing uses 90-second windows, fixed cross-recording speaker references and compressed turn caches. Missing local speaker clusters are reconciled with voice embeddings and flagged for listening. RVC uses 12-second CUDA blocks and six-second CPU or Metal blocks, skips digital silence, retains the loaded model and caches each converted track separately.
 
-Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Application Support/Voice Map`. The studio listens on loopback with a per-session token. Model provisioning and catalog search are separate from recording processing. Linux seccomp and macOS sandbox profiles block external IP connections for audio workers and their child processes. Internet is required to fetch new models or search the catalog, and installed engines can run offline. The optional PixIT installation on Mac can need Command Line Tools for a dependency.
+Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Application Support/Voice Map`. The studio listens on loopback with a per-session token. Model provisioning and catalog search are separate from recording processing. Linux seccomp and macOS sandbox profiles block external IP connections for audio workers and their child processes. The installed catalog works offline. Downloading new models or searching public repositories requires internet access. The optional PixIT installation on Mac can need Command Line Tools for a dependency.
 
 ## Build and verification
 
-Use Rust 1.91.1 or later. Run `rustup target add wasm32-unknown-unknown` and `python3 packaging/build-web.py` to produce the distributable site in `target/web`. Serve that directory with `python3 -m http.server -d target/web 8000`. Run `cargo run --release -- --headless` for the native production server. Build the native music helper with `packaging/build-music.sh metal`, `vulkan` or `cpu`; source runs can set `VM_MUSIC_BIN` to the resulting `target/native-music/ace-synth`. `packaging/build-linux.sh` creates a `.deb`, and `packaging/build-mac.sh` creates and verifies a native DMG. The helper is built from pinned ACE-Step C++ and GGML revisions; licenses are included in both packages.
+Use Rust 1.91.1 or later. Run `rustup target add wasm32-unknown-unknown` and `python3 packaging/build-web.py` to produce the distributable site in `target/web`. Serve that directory with `python3 -m http.server -d target/web 8000`. Run `cargo run --release -- --headless` for the native production server. Build the native music helper with `packaging/build-music.sh metal`, `vulkan` or `cpu`; for a Mac source build also run `bash packaging/build-metal-check.sh`. Source runs can set `VM_MUSIC_BIN` to the resulting `target/native-music/ace-synth`. `packaging/build-linux.sh` creates a `.deb`, and `packaging/build-mac.sh` creates and verifies a native DMG. The helper is built from pinned ACE-Step C++ and GGML revisions; licenses are included in both packages.
 
 The release workflow launches the packaged Electron app, verifies its Rust IPC and browser WASM, exercises the installed native app, local microphone capture in Chromium, source separation, partial speaker recovery, RVC training and conversion, then runs the published one-line installer on Debian and Apple Silicon. Production tests exercise two-language cast narration, noise reduction, pitch-to-MIDI, real source-conditioned audio edits and sample-exact A/B and continuation exports. Deterministic fixtures verify music request fields and replay. Manually dispatched builds also exercise the sung-lyrics generation path. Physical RTX 5080/M4 throughput and third-party voice-model quality vary with the hardware and material.
 

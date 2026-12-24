@@ -736,6 +736,13 @@ async function run() {
   await evaluate('document.querySelector("#generateLyrics").click()');
   await waitFor('document.querySelector("#lyricPreview")?.value==="Taslak"');
   assert.equal(await evaluate("currentRecipe().lyrics"),"Keep this");
+  await setField("lyricPreview","Şarkı sözü taslağı");
+  await evaluate('document.querySelector("#saveLyricText").click()');
+  await waitFor('document.querySelector("#lyricWriter [role=status]").textContent.includes("Lyrics.txt")');
+  const wordsFile = path.join(await evaluate("project"),"Lyrics.txt");
+  assert.equal(fs.readFileSync(wordsFile,"utf8"),"Şarkı sözü taslağı");
+  assert.equal(await evaluate("currentRecipe().lyrics"),"Keep this");
+  console.log("PASS · UTF-8 lyric export to the Production folder leaves current lyrics unchanged.");
   await setField("lyricPreview","Edited");
   await evaluate('document.querySelector("#appendLyrics").click()');
   assert.deepEqual(await evaluate('[currentRecipe().lyrics,currentRecipe().songLanguage,"lyricTopic" in currentRecipe()]'),

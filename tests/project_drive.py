@@ -51,12 +51,27 @@ def check_native(binary, base):
                 "X-Project-File":"Project.vmap"})
         assert Path(save()["path"]).parent == drive
         assert Path(save()["path"]).name == "Project (2).vmap"
+        def write_text(body="İzmir — söz taslağı".encode(), name="Lyrics.txt"):
+            return post("arrangement", body, **{
+                "X-Project":urllib.parse.quote(str(drive)), "X-Project-Id":identity,
+                "X-Project-File":name})
+        assert Path(write_text()["path"]).read_text(encoding="utf-8") == "İzmir — söz taslağı"
+        assert Path(write_text()["path"]).name == "Lyrics (2).txt"
+        for data, name in [(b" ", "Lyrics.txt"), (b"x", "extra.txt"), (b"\xff", "Lyrics.txt"),
+                           (b"a"*12001, "Lyrics.txt"), (b"A\x00", "Lyrics.txt")]:
+            try:
+                write_text(data, name)
+            except urllib.error.HTTPError as error:
+                assert error.code == 400
+            else:
+                raise AssertionError("Invalid text file was accepted")
+        assert len(list(drive.glob("*.txt"))) == 2
         disconnected = drive.rename(base / "offline")
         for missing in (True,False):
             if not missing:
                 drive.mkdir()
                 (drive/".voice-map-folder-id").write_text(str(uuid.uuid4()))
-            for request in (save, lambda: post("project",target),
+            for request in (save, write_text, lambda: post("project",target),
                             lambda: post("job",dict(action="recipe",goal="vocals",**target))):
                 try:
                     request()

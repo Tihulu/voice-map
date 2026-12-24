@@ -685,18 +685,33 @@ fn save_arrangement(req: &mut Request, app: &App) -> Res<Value> {
     let (stem, ext) = name.rsplit_once('.').ok_or("Missing file extension.")?;
     if stem.is_empty() || name.len() > 235 || name.starts_with('.')
         || name.contains(['/', '\\']) || name.chars().any(char::is_control)
-        || !matches!(ext, "wav" | "vmap")
+        || (!matches!(ext, "wav" | "vmap") && name != "Lyrics.txt")
     {
         return Err("Invalid project filename.".into());
     }
     let length = req.body_length().ok_or("Missing file size.")? as u64;
-    let magic: &[u8] = if ext == "wav" { b"RIFF" } else { b"VMSTUDIO1\n" };
-    let mut head = vec![0; magic.len()];
     let mut reader = req.as_reader();
-    reader.read_exact(&mut head)?;
-    if head != magic || length <= magic.len() as u64 {
-        return Err("Incomplete audio or project file.".into());
-    }
+    let head = if ext == "txt" {
+        // Read a bounded UTF-8 draft in full before creating its destination.
+        if !(1..=48000).contains(&length) {
+            return Err("Check the lyric draft length.".into());
+        }
+        let mut contents = vec![0; length as usize];
+        reader.read_exact(&mut contents)?;
+        let text = std::str::from_utf8(&contents)?;
+        if text.trim().is_empty() || text.contains('\0') || text.chars().count() > 12000 {
+            return Err("Enter a lyric draft of 1–12,000 characters.".into());
+        }
+        contents
+    } else {
+        let magic: &[u8] = if ext == "wav" { b"RIFF" } else { b"VMSTUDIO1\n" };
+        let mut head = vec![0; magic.len()];
+        reader.read_exact(&mut head)?;
+        if head != magic || length <= magic.len() as u64 {
+            return Err("Incomplete audio or project file.".into());
+        }
+        head
+    };
     for i in 1..=9999 {
         let path = dir.join(if i == 1 { name.clone() } else { format!("{stem} ({i}).{ext}") });
         let mut file = match OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path) {

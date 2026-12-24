@@ -129,7 +129,25 @@ function lyricWriter(draft) {
   },"compact quiet");
   previous.id="swapLyrics";
   previous.title="Switch between this draft and the previous one, keeping edits to both.";
-  actions.append(use,append,previous);
+  const saveText=btn("Save lyrics (.txt)",async()=>{
+    if (writingLyrics.has(draft) || saveText.disabled) return;
+    if (!preview.value.trim()) {
+      message.textContent="Enter a draft before saving.";
+      return;
+    }
+    saveText.disabled=true;
+    try {
+      const file=await saveMusic(new Blob([preview.value],{type:"text/plain;charset=utf-8"}),"Lyrics.txt");
+      message.textContent="Saved · "+file;
+    } catch (e) {
+      message.textContent=e.message;
+    } finally {
+      saveText.disabled=writingLyrics.has(draft);
+    }
+  },"compact quiet");
+  saveText.id="saveLyricText";
+  saveText.title="Save this draft to the current Production folder. Existing files are kept.";
+  actions.append(use,append,previous,saveText);
   panel.append(actions);
   function refresh() {
     const busy=writingLyrics.has(draft);
@@ -138,7 +156,7 @@ function lyricWriter(draft) {
     preview.parentElement.hidden=actions.hidden=!preview.value && previous.hidden;
     preview.readOnly=busy;
     write.disabled=topic.disabled=lang.disabled=variation.disabled=plannerButton.disabled=
-      use.disabled=append.disabled=previous.disabled=busy;
+      use.disabled=append.disabled=previous.disabled=saveText.disabled=busy;
     write.textContent=busy ? "Writing…" : preview.value ? "Generate another draft" : "Generate lyrics";
     message.textContent=busy ? "You can keep editing. Check Activity for progress." :
       draft.lyricError || (preview.value ? "Requested language · "+(draft.suggestionLanguage||lang.value).toUpperCase()+" · Your current lyrics stay unchanged until you apply this draft." : "");
