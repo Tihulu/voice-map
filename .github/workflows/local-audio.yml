@@ -31,6 +31,7 @@ jobs:
           python3 tests/model_home.py target/debug/voice-map
           node tests/arrangement.mjs target/web
           node tests/regions.mjs target/web
+          node tests/turkish.mjs target/web
           node tests/jobs.mjs target/web
           node tests/responsive.mjs target/web
           node tests/storage.cjs

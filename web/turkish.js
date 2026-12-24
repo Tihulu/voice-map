@@ -8,7 +8,7 @@ const builtins = {
   "örn.": "örneğin", "vb.": "ve benzeri", "vs.": "vesaire",
   "t.c.": "türkiye cumhuriyeti", "tl": "türk lirası",
 };
-const numbers = /(?<![\p{L}\p{N}_%/])(?<![0-9][.,:])([+-]?)(%[ \t]*)?([0-9]{1,2}:[0-9]{2}|[0-9]{1,12}(?:,[0-9]{1,12})?)(%?)(?![\p{L}\p{N}_%/]|[.,:][0-9])/gu;
+const numbers = /(?<![\p{L}\p{N}_%/])(?<![0-9][.,:+-])([+-]?)(%[ \t]*)?([0-9]{1,2}:[0-9]{2}|[0-9]{1,12}(?:,[0-9]{1,12})?)(%?)(?![\p{L}\p{N}_%/]|[.,:+-][0-9])/gu;
 const suffixes = /(?<=[a-zçğıöşüâîû])['’ʼ](?=(?:[yns]?[aeıiuü]|n?[ıiuü]n|n?[dt][ae](?:n|ki|y[ıi][mz])?|y?l[ae]|l[ıiuü]|[ıiuü]nc[ıiuü]|[dt][ıiuü]r)(?![\p{L}\p{N}_]))/gu;
 const lower = s => s.normalize("NFC").replaceAll("I","ı").replaceAll("İ","i").toLowerCase().replaceAll("i\u0307","i");
 const word = c => c && /[\p{L}\p{N}_]/u.test(c);

@@ -95,6 +95,10 @@ async function exerciseArranger(cmd, evaluate, waitFor) {
   await count(2);
   await waitFor("document.querySelectorAll('.vm-daw .daw-clip canvas').length === 2");
   await shot("tracks");
+  await click("track-menu");
+  await waitFor("document.querySelector('.daw-track-menu:not([hidden])')");
+  await shot("channels");
+  await click("track-menu");
   await layout();
   for (const key of ["mute", "solo", "loop", "play"]) {
     const state = `${control(key)}.getAttribute('aria-pressed')`;
@@ -475,6 +479,12 @@ async function run() {
     evaluate(
       `(() => {const e=document.getElementById(${JSON.stringify(id)}); e.value=${JSON.stringify(value)}; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change'));})()`,
     );
+  await setField("p_language", "tr-cem");
+  await setField("p_pronunciations", "DAW = dav");
+  assert.equal(await evaluate("currentRecipe().pronunciations"),"DAW = dav");
+  assert(await evaluate("document.querySelector('.narratorCheck button') !== null"));
+  await setField("p_language", "en");
+  assert.equal(await evaluate("document.querySelector('#p_pronunciations')"),null);
   await setField("p_mode", "dialogue");
   assert.equal(
     await evaluate("document.querySelectorAll('.castMember').length"),

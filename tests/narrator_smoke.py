@@ -8,7 +8,7 @@ import tempfile
 
 engine = Path(__file__).resolve().parents[1] / "engine"
 with tempfile.TemporaryDirectory() as work:
-    root = Path(work)
+    root = Path(work).resolve()
     models = root / "External disk"
     models.mkdir()
     example = "Merhaba, bugün İstanbul'da hava çok güzel. Ege, ışığı açar mısın? Saat 15:30. Türkiye'de çiçekler açıyor."
