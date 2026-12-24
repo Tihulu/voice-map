@@ -122,6 +122,15 @@ export async function checkMultitasking({
     ok(get("clock").textContent === clock && +get("inTime").value === .25 && +get("outTime").value === 1.25,
       "Pinch changed the playhead or selection");
     ok(state(0, "running") && lane(0).classList.contains("selected"), "Pinch interrupted the job");
+    // At the right boundary both the selection handle and playhead
+    // may extend past the last audio sample. Fit must always start at zero.
+    setTime("outTime", 2);
+    setTime("inTime", 1.98);
+    await preset(128);
+    await preset(1);
+    ok(get("timeline").scrollLeft === 0 && rect().left === fit.left, "Fit offset at session end");
+    setTime("inTime", .25);
+    setTime("outTime", 1.25);
     tool("studioVoice");
   }
   const workers = [], Worker = w.Worker;

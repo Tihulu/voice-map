@@ -50,7 +50,10 @@ export function bindTimelineZoom({ timeline, transport, duration, queue, cancelD
     pending = null;
     display(scale);
     const width = ruler.getBoundingClientRect().width;
-    timeline.scrollLeft = at * width - x;
+    // A selection handle or playhead can overhang the final sample.
+    // Clamp to the audio width, not the overflow of those decorations.
+    const limit = Math.max(0, width - viewport().width);
+    timeline.scrollLeft = scale === 1 ? 0 : clamp(at * width - x, 0, limit);
     if (wheel) wheel.scroll = timeline.scrollLeft;
   }
   function center(scale, time) {
