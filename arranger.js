@@ -1,3 +1,4 @@
+import { regionPanel } from "./region-panel.js";
 import { importAudio, peakEnvelope, mixdown, endTime, clamp } from "./media.js";
 import { Transport } from "./transport.js";
 import { recorder } from "./recorder.js";
@@ -13,7 +14,7 @@ const element = (cls, parent, tag = "div") => {
 };
 const pressed = (b, v) => b.setAttribute("aria-pressed", String(!!v));
 const titleFor = file => file.name.replace(/\.[^.]+$/, "") || file.name;
-const hint = "Drag clips to move · Drag edges to trim · Drag the ruler to select · Pinch to zoom";
+const hint = "Drag clips to move · Drag edges to trim · Shift + drag to select · F to fill · Pinch to zoom";
 const limit = 256;
 
 export function createArranger(root, options) {
@@ -36,6 +37,7 @@ export function createArranger(root, options) {
     status.classList.toggle("error", !!error);
   }
   const fail = err => say(err.message || String(err), true);
+  let fill, rangeMode = false;
   const transport = new Transport(() => plan, update, fail);
   const zoom = bindTimelineZoom({
     timeline: scroll, transport, duration: () => extent, queue, cancelDrag,
@@ -44,12 +46,12 @@ export function createArranger(root, options) {
   let recordStart = 0;
   const recording = recorder({
     button: get("record"), other: null, report: say,
-    busy: () => !!job,
-    pause: () => { transport.pause(); recordStart = transport.position; },
+    busy: () => !!job || !!fill?.busy(),
+    pause: () => { fill?.stop(); transport.pause(); recordStart = transport.position; },
     onTake: file => addFiles([file], recordStart),
   });
   const unsaved = () => saved !== version && !!tracks.length;
-  const busy = () => recording() || !!job || unsaved();
+  const busy = () => recording() || !!job || unsaved() || fill.busy();
   const snapshot = () => ({tracks:cloneTracks(tracks), selected, bpm, meter, title, version});
   function mark(prev = snapshot()) {
     undo.push(prev);
@@ -73,7 +75,8 @@ export function createArranger(root, options) {
       const node = get(name);
       if (node) node.disabled = !!job || (["save","export"].includes(name) && !length);
     }
-    get("record").disabled = !!job;
+    get("record").disabled = !!job || fill?.busy();
+    get("open").disabled = !!job || fill?.busy() || recording();
     get("cancel").hidden = !job || !!job.writing;
   }
   function select(id) {
@@ -82,12 +85,15 @@ export function createArranger(root, options) {
     for (const [t, strip] of strips) strip.classList.toggle("is-current", t === clips.get(id)?.track);
     get("duplicate").disabled = !clips.has(id) || plan.length >= limit;
     get("delete").disabled = !clips.has(id);
+    get("fill").disabled = !clips.has(id);
+    fill?.check();
     update();
   }
   // The timeline uses a bar-aligned right margin. Playback and WAV export
   // always stop at the last actual frame, never at the end of the grid.
   function render() {
     cancelDrag();
+    fill?.stop();
     if (transport.playing) transport.pause();
     plan = flatten(tracks);
     length = endTime(plan);
@@ -123,6 +129,7 @@ export function createArranger(root, options) {
   }
   function makeTrack(t,i) {
     const row = element("daw-track",lanes), color = palette[t.color];
+    row.dataset.track = t.id;
     row.style.setProperty("--color",color);
     row.classList.toggle("is-muted",t.mute || (tracks.some(v=>v.solo) && !t.solo));
     strips.set(t,row);
@@ -206,7 +213,13 @@ export function createArranger(root, options) {
     const r = transport.range;
     get("focus").disabled = !r;
     get("clear").hidden = !r;
-    if (r) get("clear").title = stamp(r.from)+" – "+stamp(r.to);
+    if (r) {
+      const description = stamp(r.from)+" – "+stamp(r.to);
+      if (get("clear").title !== description) {
+        get("clear").title = description;
+        range.firstChild.textContent = (r.to-r.from).toFixed(2)+" s";
+      }
+    }
     range.hidden = !r;
     if (r) {
       range.style.left = `calc(var(--strip) + (100% - var(--strip)) * ${r.from/extent})`;
@@ -240,14 +253,25 @@ export function createArranger(root, options) {
     transport.range = d.range;
     queue();
   }
+  function setRangeMode(value) {
+    rangeMode = value;
+    pressed(get("rangeTool"),value);
+    scroll.classList.toggle("draw-region",value);
+  }
+  setRangeMode(false);
+  get("rangeTool").onclick = ()=>setRangeMode(!rangeMode);
   const timeAt = x => {
     const rect = ruler.getBoundingClientRect();
     return clamp(snap((x-rect.left)*extent/rect.width),0,length);
   };
   scroll.addEventListener("pointerdown",e => {
     if (e.button || !length || drag || job?.opening || !e.target.closest(".daw-ruler,.daw-body")) return;
-    const item = clips.get(e.target.closest(".daw-clip")?.dataset.clip);
-    drag = {item, id:e.pointerId, x:e.clientX, time:timeAt(e.clientX),
+    const region = clips.get(e.target.closest(".daw-clip")?.dataset.clip);
+    const item = (rangeMode || e.shiftKey) ? null : region;
+    const lane = e.target.closest(".daw-track")?.dataset.track;
+    const channel = tracks.find(t=>t.id===lane);
+    const target = region?.clip.id || (channel && channel!==clips.get(selected)?.track ? channel.clips[0]?.id : null);
+    drag = {item,target, id:e.pointerId, x:e.clientX, time:timeAt(e.clientX),
       width:ruler.getBoundingClientRect().width, edge:e.target.dataset.trim,
       before:item ? {...item.clip} : null, range:transport.range};
     scroll.setPointerCapture(e.pointerId);
@@ -291,7 +315,7 @@ export function createArranger(root, options) {
     const d = drag;
     if (!d || e.pointerId!==d.id) return;
     drag = null;
-    if (d.item) select(d.item.clip.id);
+    if (d.target) select(d.target);
     else if (!d.moved) {
       // A seek on the ruler should still allow Split anywhere in the
       // current channel, including a different region after the first cut.
@@ -340,10 +364,11 @@ export function createArranger(root, options) {
   get("clear").onclick = () => { transport.pause(); transport.range = null; update(); };
   get("play").onclick = () => {
     if (recording()) return;
+    fill.stop();
     if (transport.playing) transport.pause();
     else transport.play().catch(fail);
   };
-  get("stop").onclick = () => transport.pause(true);
+  get("stop").onclick = () => { fill.stop(); transport.pause(true); };
   get("home").onclick = () => transport.seek(transport.range?.from || 0).catch(fail);
   get("loop").onclick = () => {
     const resume = transport.playing;
@@ -415,10 +440,12 @@ export function createArranger(root, options) {
     });
   }
   function open(file) {
+    if (fill.busy()) return say("Finish or cancel the pending region edit before opening a project.",true);
     if (!file || (unsaved() && !confirm("Discard unsaved arrangement edits and open a different project?"))) return;
     return run("Opening project…",async signal => {
       const next = await unpackArrangement(file,signal);
       signal.throwIfAborted();
+      fill.reset();
       ({tracks,title,bpm,meter} = next);
       version = saved = ++serial;
       undo.length = redo.length = 0;
@@ -453,6 +480,20 @@ export function createArranger(root, options) {
     const sources = options.copy();
     return add(sources.map(t=>newTrack(t,t.color)));
   });
+  fill = regionPanel({
+    root, get, options, message:say, pause:()=>transport.pause(), onState:state,
+    session:()=>({tracks,item:clips.get(selected),range:transport.range,bpm,meter,
+      blocked:!!(drag || recording() || job?.opening)}),
+    commit(next,id,r) {
+      transport.pause();
+      mark();
+      tracks = next;
+      selected = id;
+      transport.range = r;
+      transport.cursor = r.from;
+      render();
+    },
+  });
   if (options.tools) get("tools").onclick = options.tools;
   if (options.close) get("close").onclick = options.close;
   // Keep the ruler drag and the first finger of a pinch transactional even
@@ -471,8 +512,13 @@ export function createArranger(root, options) {
     if (!root.getClientRects().length || e.target.closest("input,textarea,select,summary,[contenteditable=true]") ||
         e.altKey || job?.opening || (options.blockKeys?.())) return;
     const key = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
+    if (key==="escape" && fill.isOpen()) {
+      e.preventDefault();
+      fill.close();
+      return;
+    }
     const action = mod ? ({z:e.shiftKey?"redo":"undo", s:"save",d:"duplicate"})[key]
-      : ({s:"split",l:"loop"," ":"play",home:"home",delete:"delete",backspace:"delete",escape:"clear"})[key];
+      : ({s:"split",l:"loop",f:"fill",r:"rangeTool"," ":"play",home:"home",delete:"delete",backspace:"delete",escape:"clear"})[key];
     if (!action || (key===" " && e.target.matches("button:focus-visible")) ||
         (action==="clear" && !transport.range)) return;
     e.preventDefault();
@@ -480,5 +526,6 @@ export function createArranger(root, options) {
     get(action).click();
   });
   render();
-  return { busy, recording, addFiles, refresh:queue, pause:()=>transport.pause(), toolsButton:get("tools") };
+  return { busy, recording, addFiles, refresh:queue, closeFill:fill.close,
+    pause:()=>{ fill.stop(); transport.pause(); }, toolsButton:get("tools") };
 }

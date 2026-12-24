@@ -1,6 +1,8 @@
 import { clamp } from "./media.js";
 
 const paths = {
+  fill: "M10 3c1 6 2 7 8 8-6 1-7 2-8 9-1-7-2-8-8-9 6-1 7-2 8-8ZM19 2v5m-2.5-2.5h5m-3 11v5m-2.5-2.5h5",
+  rangeTool: "M7 3H4v18h3m10-18h3v18h-3M8 11v2m4-5v8m4-6v4",
   open: "M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8z",
   save: "M5 3h12l4 4v14H3V3z M7 3v6h9V3M7 21v-8h10v8",
   export: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
@@ -65,12 +67,14 @@ export function createView(root, options) {
         <div class="daw-buttons">
           ${button("undo","","Undo (⌘/Ctrl Z)")}${button("redo","","Redo (⌘/Ctrl Shift Z)")}
           <b></b>
+          ${button("rangeTool","","Draw a region on a clip (R)")}
           ${button("split","Split","Split at playhead (S)")}${button("duplicate","","Duplicate region (⌘/Ctrl D)")}${button("delete","","Delete region (Delete)")}
+          ${button("fill", options.fill ? "AI Fill" : "Fill", "Fill the selected range or clip (F)")}
         </div>
         <div class="daw-buttons">
-          <label>Snap<select data-snap title="Snap regions and selections to the grid"><option value="0">Off</option><option value="1">Beat</option><option value="0.5">½ beat</option><option value="0.25">¼ beat</option><option value="bar">Bar</option></select></label>
+          <label>Snap<select data-snap aria-label="Snap" title="Snap regions and selections to the grid"><option value="0">Off</option><option value="1">Beat</option><option value="0.5">½ beat</option><option value="0.25">¼ beat</option><option value="bar">Bar</option></select></label>
           <b></b>
-          <label>Zoom<select data-zoom title="Pinch or Ctrl + scroll over the timeline">
+          <label>Zoom<select data-zoom aria-label="Zoom" title="Pinch or Ctrl + scroll over the timeline">
             <option value="1">Fit</option>${Array.from({ length: 11 }, (_, i) => `<option value="${2**(i+1)}">${2**(i+1)}×</option>`).join("")}
           </select></label>
           ${button("focus","","Zoom into selected range")}
@@ -85,7 +89,7 @@ export function createView(root, options) {
             </div>
             <div class="daw-grid"></div>
             <div class="daw-lanes"></div>
-            <div class="daw-range" hidden></div>
+            <div class="daw-range" hidden><span></span></div>
             <div class="daw-playhead"></div>
           </div>
         </div>
