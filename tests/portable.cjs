@@ -73,6 +73,40 @@ async function run(){
  await page.locator("#play").click();
  await page.locator("#rewind").click();
  console.log("PASS · Electron timeline zoom in and out during playback, anchored pointer and unchanged page scale");
+ // Use Chromium's trackpad gesture synthesizer, not DOM wheel events.
+ const input = await context.newCDPSession(page);
+ const y = Math.round(wave.y + wave.height / 2);
+ const pinch = scaleFactor => input.send("Input.synthesizePinchGesture", {
+   x, y, scaleFactor, relativeSpeed: 650, gestureSourceType: "mouse",
+ });
+ await pinch(1.7);
+ await page.waitForFunction(() => +document.getElementById("zoom").value > 1, null, {timeout:5000});
+ const expanded = await ruler.boundingBox();
+ assert(Math.abs(expanded.x + fraction * expanded.width - x) <= 3, "Pinch drift");
+ assert.deepEqual(await pageScale(), before);
+ await pinch(.5);
+ await page.waitForFunction(() => +document.getElementById("zoom").value === 1, null, {timeout:5000});
+ console.log("PASS · synthesized trackpad pinch in Electron", expanded.width / initial.width);
+ // Move mode must not commit an edit on the first touch of a pinch.
+ await page.locator("#moveTool").click();
+ const savedClock = await page.locator("#clock").innerText();
+ await input.send("Emulation.setTouchEmulationEnabled", {enabled:true, maxTouchPoints:2});
+ const send = (type, offset) => input.send("Input.dispatchTouchEvent", { type,
+   touchPoints:offset ? [{id:1,x:x-offset,y}, {id:2,x:x+offset,y}] : [] });
+ await send("touchStart",35);
+ await send("touchMove",55);
+ await send("touchMove",70);
+ await send("touchEnd",0);
+ await page.waitForFunction(() => +document.getElementById("zoom").value > 1.5, null, {timeout:5000});
+ await input.send("Emulation.setTouchEmulationEnabled", {enabled:false});
+ assert.deepEqual(await pageScale(), before);
+ assert.equal(await page.locator("#clock").innerText(),savedClock);
+ assert.equal(await page.locator(".clip").first().evaluate(c=>c.style.left),"0%");
+ assert.equal(await page.locator("#selection").isVisible(),false);
+ await page.locator("#zoom").selectOption("1");
+ await page.locator("#rangeTool").click();
+ await input.detach();
+ console.log("PASS · two touchscreen contacts in Move mode leave clips and transport untouched");
  const click=async locator=>{
    await locator.click();await sleep(100);
    await page.waitForFunction(()=>!window.studioBusy(),null,{timeout:120000});
