@@ -24,9 +24,18 @@ The installer verifies the download and app signature, updates `~/Applications/V
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
 
+## Work while audio is processing
+
+In 0.7.4 the mixer can run two independent audio jobs at once. For example, start **Speakers** on one recording, select another track and start **Studio Voice**. You can still listen, seek, adjust the mix, record or import audio. Long waveform scans and mix exports run in background workers.
+
+- Open **Jobs** above the timeline to see progress and recent results. Use **Cancel** for an individual job. Supported processes also have **Pause** and **Resume**. A paused job keeps its processing slot.
+- Jobs remember the track, selected passage and settings you chose. Edits to the same track wait in order. If a previous operation changed the source audio, submit the next edit again on the new version. Finish or cancel the affected jobs before moving or deleting their track.
+- **Save** and **Export mix** capture the session as it is when you click. Renders that finish later are new edits. Save again to include them. Opening a different project and changing the model folder require an idle queue.
+- Desktop **Production** runs one native model job at a time. You can submit more work, change tools, audition previous results and check **Activity** while the engine is busy. The mixer can work alongside Production. Waiting jobs stay in memory, so keep the relevant window open.
+
 ## Studio Voice
 
-In 0.7.3, select a speech track and open **Studio Voice**. Pick **Natural**, **Bright**, **Full** or **Warm**, then use **Preview 6 s** to compare the original and processed sound at the playhead. **Studio mix** blends the two. Open **Tone and dynamics** to adjust room reduction, sibilance, leveling, warmth, clarity, compression, low cut, gate and output gain.
+Select a speech track and open **Studio Voice**. Pick **Natural**, **Bright**, **Full** or **Warm**, then use **Preview 6 s** to compare the original and processed sound at the playhead. **Studio mix** blends the two. Open **Tone and dynamics** to adjust room reduction, sibilance, leveling, warmth, clarity, compression, low cut, gate and output gain.
 
 **Enhance voice** creates a new track and mutes the original. Select a passage to work in place, or choose **Enhance all** on separated speakers to process the group together. Undo restores the previous version. For overlapping voices, separate the speakers first and listen for bleed.
 

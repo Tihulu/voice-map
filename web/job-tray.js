@@ -76,7 +76,7 @@ export function jobTray(queue, $) {
     }
     const first = jobs.find(j=>j.state !== "queued");
     $("progress").hidden = !first;
-    $("cancel").hidden = !$("progress").hidden ? count > 1 : true;
+    $("cancel").hidden = !first || count > 1;
     $("pauseJob").hidden = true;
     $("dismiss").hidden = !!count;
     $("showJobs").hidden = count < 2;

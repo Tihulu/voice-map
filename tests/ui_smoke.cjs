@@ -50,16 +50,27 @@ async function run() {
       "--disable-dev-shm-usage",
       "--use-fake-ui-for-media-stream",
       "--use-fake-device-for-media-stream",
+      "--remote-debugging-address=127.0.0.1",
       "--remote-debugging-port=0",
+      "--disable-gpu",
+      "--no-first-run",
       "--window-size=1280,950",
       "--user-data-dir=" + path.join(work, "chrome"),
       appURL,
     ],
-    { stdio: "ignore" },
+    { stdio: ["ignore","ignore","pipe"] },
   );
+  let diagnostic = "", port;
+  browser.stderr.on("data", chunk => {
+    diagnostic = (diagnostic + chunk).slice(-4096);
+    port ||= diagnostic.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1];
+  });
   const portFile = path.join(work, "chrome", "DevToolsActivePort");
-  for (let i = 0; i < 100 && !fs.existsSync(portFile); i++) await delay(100);
-  const port = fs.readFileSync(portFile, "utf8").split("\n")[0];
+  for (let i=0; i<250 && !port && browser.exitCode===null; i++) {
+    await delay(100);
+    if (!port && fs.existsSync(portFile)) port = fs.readFileSync(portFile,"utf8").split("\n")[0];
+  }
+  if (!port) throw Error("Chrome failed to start: " + diagnostic.replace(/#[a-f0-9]{48}/g,"#…"));
   let page;
   for (let i = 0; i < 60 && !page; i++) {
     const pages = await (

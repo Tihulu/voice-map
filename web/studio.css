@@ -2081,4 +2081,3 @@ dialog::backdrop {
 .jobReceipt { display:grid; font-size:11px; gap:3px; padding:8px 12px; overflow-wrap:anywhere; }
 .jobReceipt.failed span { color:#ffb1b8; }
 #jobEmpty { padding:8px 12px; }
-.arrangeHead {flex-wrap:wrap;}
