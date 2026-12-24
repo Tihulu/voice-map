@@ -14,6 +14,19 @@ fixture() {
   /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $id" "$plist"
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $release" "$plist"
 }
+# Simulate main pointing past the last published release. The initial version
+# check passes, but falling back must never replace a newer installed build.
+probe=$(mktemp -d)
+fixture "$probe/Applications/Voice Map.app" 99.0.0
+if sed 's/^version=.*/version=100.0.0/' install.sh | HOME="$probe" sh -s -- --remove-old >"$probe/log" 2>&1; then
+  echo "Unexpected downgrade during release fallback." >&2
+  exit 1
+fi
+cat "$probe/log"
+grep -Fq "Using published version" "$probe/log"
+grep -Fq "Existing version is newer" "$probe/log"
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$probe/Applications/Voice Map.app/Contents/Info.plist")" == 99.0.0 ]]
+
 fixture "$app" 0.6.0
 fixture "$shared" 0.4.0
 fixture "$user/Voice Map 2.app" 0.5.0
