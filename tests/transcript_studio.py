@@ -33,7 +33,7 @@ try{await until(()=>w.studioReady,'startup');const d=w.document,get=id=>d.getEle
 const wav=await(await fetch('./qa.wav')).blob();
 const click=t=>{const b=[...d.querySelectorAll('#panel button')].find(x=>x.textContent.trim()===t);ok(b,"Button missing "+t);b.click()};
 const tool=t=>d.querySelector('[data-tab='+t+']').click();
-const idle=async()=>{await sleep(100);await until(()=>!get("panel").inert,"render");ok(!get("activity").classList.contains('error'),get("activityText").textContent)};
+const idle=async()=>{await sleep(100);await until(()=>!w.studioBusy(),"render");ok(!get("activity").classList.contains('error'),get("activityText").textContent)};
 const send=(input,file)=>{const dt=new w.DataTransfer();dt.items.add(file);input.files=dt.files;input.dispatchEvent(new w.Event('change'))};
 const events=[];w.addEventListener("error",e=>events.push(e.message));
 const saved=[];w.HTMLAnchorElement.prototype.click=function(){saved.push(this.href)};
@@ -101,8 +101,29 @@ ok((await unpackProject(files[0])).tracks.length===1,"read portable project");
 tool("studioVoice");click("Preview 6 s");await idle();
 tool("repair");click("Remove background music");await idle();
 ok(d.querySelectorAll(".lane").length===2,"one extra voice-only track");
+// Real GTCRN workers share the selected model library but have separate audio.
+const ids=[...d.querySelectorAll(".lane")].map(lane=>lane.dataset.id);
+tool("studioVoice");
+for(const id of ids){
+  d.querySelector('.lane[data-id="'+id+'"] .laneTitle').click();
+  await Promise.resolve();
+  click("Enhance voice");
+  await Promise.resolve();
+}
+tool("mixer");
+await sleep(0);
+const running=[...d.querySelectorAll('#jobList .jobRow[data-state="running"]')];
+ok(ids.every(id=>running.some(row=>row.dataset.track===id)),"two real speech renders did not overlap");
+ok(!get("console").hidden && !get("console").inert,"mixer unavailable during speech jobs");
+await idle();
+ok(d.querySelectorAll(".lane").length===4,"two independent speech outputs");
+for(const id of ids) {
+  const lane=d.querySelector('.lane[data-id="'+id+'"]');
+  ok(lane.classList.contains("muted") && lane.nextElementSibling?.querySelector(".laneTitle")?.textContent ===
+    lane.querySelector(".laneTitle").textContent+" · Studio","speech output routed to wrong track");
+}
 ok(!events.length,events.join(';'));
-await fetch('./qa-result',{method:'POST',body:'PASS · real browser model folder, duplicate project names and reopen, Studio Voice speech preview, enhanced WAV format, level and undo, automatic count UI, multi-select, full word recognition, seek, highlight, search, SRT, project reopen, Hex import, undo, voice-only render'});
+await fetch('./qa-result',{method:'POST',body:'PASS · two parallel GTCRN renders from real speech, real browser model folder, duplicate project names and reopen, Studio Voice speech preview, enhanced WAV format, level and undo, automatic count UI, multi-select, full word recognition, seek, highlight, search, SRT, project reopen, Hex import, undo, voice-only render'});
 }catch(e){await fetch('./qa-result',{method:'POST',body:'FAIL '+e.message+' '+e.stack})}
 </script>"""
 class Handler(SimpleHTTPRequestHandler):

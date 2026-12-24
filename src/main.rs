@@ -19,11 +19,15 @@ type Res<T> = Result<T, Error>;
 
 struct Job {
     id: u64,
+    owner: &'static str,
     action: String,
     phase: String,
     pid: Option<u32>,
     logs: VecDeque<String>,
     result: Value,
+    // A render can finish and another client can take the slot between polls.
+    // Keep only recent status data, never the request (which may contain secrets).
+    previous: VecDeque<(u64, Value)>,
 }
 struct App {
     home: PathBuf,
@@ -253,9 +257,26 @@ fn models(app: &App) -> Res<Vec<Value>> {
     v.sort_by_key(|x: &Value| x["name"].as_str().unwrap_or("").to_lowercase());
     Ok(v)
 }
-fn job_snapshot(app: &App) -> Value {
-    let j = app.job.lock().unwrap();
-    json!({"id":j.id,"action":j.action,"phase":j.phase,"logs":j.logs,"result":j.result})
+impl Job {
+    fn snapshot(&self) -> Value {
+        json!({"id":self.id,"owner":self.owner,"action":self.action,
+            "phase":self.phase,"logs":self.logs,"result":self.result})
+    }
+
+    fn status(&self, query: &str) -> Option<Value> {
+        if query.is_empty() {
+            return Some(self.snapshot());
+        }
+        let id = query.strip_prefix("id=")?.parse::<u64>().ok()?;
+        if id == self.id {
+            Some(self.snapshot())
+        } else {
+            self.previous
+                .iter()
+                .find(|(key, _)| *key == id)
+                .map(|(_, v)| v.clone())
+        }
+    }
 }
 fn store_log(app: &App, id: u64, text: String) {
     let mut j = app.job.lock().unwrap();
@@ -324,6 +345,10 @@ fn start(app: Arc<App>, mut val: Value) -> Res<Value> {
     {
         return Err("Unknown operation.".into());
     }
+    let owner = match val.as_object_mut().and_then(|o| o.remove("owner")) {
+        Some(v) if v == "mixer" => "mixer",
+        _ => "production",
+    };
     let token = val
         .as_object_mut()
         .and_then(|o| o.remove("token"))
@@ -355,8 +380,15 @@ fn start(app: Arc<App>, mut val: Value) -> Res<Value> {
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let mut input = child.stdin.take().unwrap();
+    let mut previous = std::mem::take(&mut j.previous);
+    if j.id != 0 {
+        previous.push_front((j.id, j.snapshot()));
+        previous.truncate(8);
+    }
     *j = Job {
         id,
+        owner,
+        previous,
         action,
         phase: "running".into(),
         pid: Some(pid),
@@ -397,14 +429,18 @@ fn start(app: Arc<App>, mut val: Value) -> Res<Value> {
     });
     Ok(json!({"id":id}))
 }
-fn stop(app: &App) {
+fn stop(app: &App, id: Option<u64>) -> Res<()> {
     let mut job = app.job.lock().unwrap();
+    if id.is_some_and(|id| id != job.id) {
+        return Err("This job is no longer active.".into());
+    }
     if let Some(pid) = job.pid {
         job.phase = "stopping".into();
         unsafe {
             libc::kill(-(pid as i32), libc::SIGTERM);
         }
     }
+    Ok(())
 }
 fn decode_component(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
@@ -580,7 +616,13 @@ fn handle(app: Arc<App>, mut req: Request) {
         return;
     }
     if req.method() == &Method::Get && path == "/api/status" {
-        json_resp(req, job_snapshot(&app));
+        let snapshot = app.job.lock().unwrap().status(query);
+        if let Some(value) = snapshot {
+            json_resp(req, value);
+        } else {
+            answer(req, 404, "application/json",
+                br#"{"error":"This job is no longer in recent activity."}"#.to_vec());
+        }
         return;
     }
     if req.method() == &Method::Get && path == "/api/session" {
@@ -629,7 +671,11 @@ fn handle(app: Arc<App>, mut req: Request) {
         match path {
             "/api/job" => start(app.clone(), data),
             "/api/stop" => {
-                stop(&app);
+                let id = match data.get("id") {
+                    Some(value) => Some(value.as_u64().ok_or("Invalid job ID.")?),
+                    None => None,
+                };
+                stop(&app, id)?;
                 Ok(json!({}))
             }
             "/api/pick" => Ok(json!({"paths":picker(data["kind"].as_str().unwrap_or("file"))?})),
@@ -740,6 +786,8 @@ fn main() -> Res<()> {
         token,
         job: Mutex::new(Job {
             id: 0,
+            owner: "production",
+            previous: VecDeque::new(),
             action: String::new(),
             phase: "idle".into(),
             pid: None,

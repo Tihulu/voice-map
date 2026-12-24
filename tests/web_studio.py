@@ -39,7 +39,7 @@ const w=document.querySelector('iframe').contentWindow, sleep=ms=>new Promise(r=
 async function until(f,label){for(let i=0;i<1200;i++){if(await f())return;await sleep(20);}throw Error('Timed out: '+label);}
 const ok=(v,s)=>{if(!v)throw Error(s);};
 try{await until(()=>w.studioReady,'startup');const d=w.document,get=id=>d.getElementById(id);
-const errors=[];w.addEventListener('error',e=>errors.push(e.message));const interact=async()=>{await until(()=>!get('panel').inert,'render');if(get('activity').classList.contains('error'))throw Error(get('activityText').textContent);};
+const errors=[];w.addEventListener('error',e=>errors.push(e.message));const interact=async()=>{await sleep(0);await until(()=>!w.studioBusy(),'render');if(get('activity').classList.contains('error'))throw Error(get('activityText').textContent);};
 const wav=await(await fetch('./qa.wav')).blob();
 function fileInput(id,file){const dt=new w.DataTransfer();dt.items.add(file);get(id).files=dt.files;get(id).dispatchEvent(new w.Event('change'));}
 fileInput('audioFiles',new w.File([wav],'Calibration.wav',{type:'audio/wav'}));await interact();
@@ -141,19 +141,25 @@ checkOutside(origA,tuned);ok(tuned.some((x,i)=>Math.abs(x-swappedA[i])>.015),'pi
 tool('repair');adjust('Cleaning method','change','spectral');press('Clean both channels');await sleep(60);await interact();
 tool('channel');checkOutside(origA,await channelSamples());
 get('clearRange').click();ok(get('editActions').hidden,'selection not cleared');
-ok(!errors.length,'browser errors '+errors.join(';'));await fetch('./qa-result',{method:'POST',body:'PASS · Mixer, split, undo/redo, repair, MIDI, RVC presets, preview, WAV import, waveform, transport, 220→440 Hz, original length, voice bypass, mute/solo, pan, aligned 24-bit mix, portable project, stereo mics, selection swap and undo, silence, Auto tune, paired cleaning and intact surrounding samples'});
+const {checkMultitasking}=await import('./multitask_probe.js');
+await checkMultitasking({w,d,get,ok,until,interact,fileInput,tool,press,setTime,captures,dry});
+ok(!errors.length,'browser errors '+errors.join(';'));await fetch('./qa-result',{method:'POST',body:'PASS · parallel jobs, queue, pause, cancellation, independent ranges, playback and edits, mixer, split, undo/redo, repair, MIDI, RVC presets, preview, WAV import, waveform, transport, 220→440 Hz, original length, voice bypass, mute/solo, pan, aligned 24-bit mix, portable project, stereo mics, selection swap and undo, silence, Auto tune, paired cleaning and intact surrounding samples'});
 }catch(e){await fetch('./qa-result',{method:'POST',body:'FAIL '+e.stack});}</script>"""
 
 
 class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
-        if self.path not in ("/qa", "/qa.wav"):
+        if self.path == "/multitask_probe.js":
+            blob = Path(__file__).with_name("multitask_probe.js").read_bytes()
+            kind = "text/javascript"
+        elif self.path == "/qa":
+            blob, kind = page.encode(), "text/html"
+        elif self.path == "/qa.wav":
+            blob, kind = cal.getvalue(), "audio/wav"
+        else:
             return super().do_GET()
-        blob = page.encode() if self.path == "/qa" else cal.getvalue()
         self.send_response(200)
-        self.send_header(
-            "Content-Type", "text/html" if self.path == "/qa" else "audio/wav"
-        )
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(blob)))
         self.end_headers()
         self.wfile.write(blob)

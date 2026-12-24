@@ -185,13 +185,25 @@ async function openProduction(view) {
       },
     });
     secureWindow(production, (url) => url.startsWith(origin + "/"));
+    production.webContents.on("will-prevent-unload", event => {
+      if (quitting || dialog.showMessageBoxSync(production, {
+        type:"warning", buttons:["Keep working","Close Production"],
+        defaultId:0, cancelId:0, message:"Close Production with work in progress?",
+        detail:"This discards the waiting queue and any unsaved recording. A running native job can finish in the background.",
+      })===1) event.preventDefault();
+    });
     production.on("closed", () => {
       production = null;
     });
   }
-  await production.loadURL(
-    origin + "/?view=" + encodeURIComponent(view) + "#" + token,
-  );
+  if (production.webContents.getURL().startsWith(origin + "/")) {
+    // Switching tools should not reload the renderer or discard its queue.
+    await production.webContents.executeJavaScript(
+      "window.navigateProduction(" + JSON.stringify(view) + ")"
+    );
+  } else {
+    await production.loadURL(origin + "/?view=" + encodeURIComponent(view) + "#" + token);
+  }
   production.show();
   production.focus();
 }
@@ -225,8 +237,8 @@ async function stopActive() {
   if (!s) return;
   s.cancelled = true;
   if (s.job != null) {
-    const job = await api("status");
-    if (job.id === s.job && job.phase === "running") await api("stop", {});
+    const job = await api("status?id=" + s.job);
+    if (job.id === s.job && job.phase === "running") await api("stop", {id:s.job});
   }
 }
 async function release(s) {
@@ -422,19 +434,27 @@ register("render", async (id) => {
   if (!sessionInfo.models.some((x) => x.id === s.model))
     throw Error("The selected voice is missing from the library.");
   current(id);
-  const resp = await api("job", {
-    action: "recipe",
-    goal: "voice",
-    target: s.model,
-    source: s.source,
-    project: s.dir,
-    ...s.settings,
-  });
-  s.job = resp.id;
+  // Production and RVC share one native slot. Wait for it without blocking
+  // the renderer. The server arbitrates simultaneous starts atomically.
+  while (s.job == null) {
+    current(id);
+    try {
+      const resp = await api("job", {
+        action: "recipe", goal: "voice", owner:"mixer",
+        target:s.model, source:s.source, project:s.dir, ...s.settings,
+      });
+      s.job = resp.id;
+    } catch (e) {
+      if (!e.message.startsWith("Another job is running")) throw e;
+      progressMessage = "Waiting for the local production engine…";
+      mixer?.webContents.send("studio:progress",progressMessage);
+      await wait(600);
+    }
+  }
   if (s.cancelled) await stopActive();
   let last = "";
   for (;;) {
-    const job = await api("status");
+    const job = await api("status?id=" + s.job);
     if (job.id !== s.job) throw Error("The local render was replaced.");
     if (job.phase === "done") {
       current(id);
@@ -630,7 +650,7 @@ if (!smoke && !app.requestSingleInstanceLock()) {
   });
   app.on("window-all-closed", () => app.quit());
   app.on("before-quit", (e) => {
-    if (quitting || (!child && !active && !hex.busy() && !storage.busy())) return;
+    if (quitting || (!production && !child && !active && !hex.busy() && !storage.busy())) return;
     e.preventDefault();
     (async () => {
       if (
@@ -643,8 +663,10 @@ if (!smoke && !app.requestSingleInstanceLock()) {
       )
         return;
       const job = backend ? await api("status").catch(() => null) : null;
+      const pendingProduction=production &&
+        await production.webContents.executeJavaScript("window.productionBusy?.()").catch(()=>false);
       if (
-        (job && ["running", "stopping"].includes(job.phase)) ||
+        pendingProduction || (job && ["running", "stopping"].includes(job.phase)) ||
         active ||
         hex.busy() || (mixer && storage.busy())
       ) {
@@ -659,7 +681,8 @@ if (!smoke && !app.requestSingleInstanceLock()) {
           if (!mixer) createMixer();
           return;
         }
-        if (job?.phase === "running") await api("stop", {}).catch(() => {});
+        if (production && !production.isDestroyed()) production.destroy();
+        if (job?.phase === "running") await api("stop", {id:job.id}).catch(() => {});
         for (
           let n = 0;
           n < 40 &&

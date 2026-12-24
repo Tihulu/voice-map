@@ -1,3 +1,5 @@
+import { JobQueue } from "./jobs.js";
+import { jobTray } from "./job-tray.js";
 import { stemPanel, removeMusic, setStemMode } from "./stem-panel.js";
 import { transcriptPanel, closeTranscript, followTranscript } from "./transcript.js";
 import { cutTranscript } from "./words.js";
@@ -69,7 +71,6 @@ const rvcDefaults = {
 let tracks = [],
   selected,
   tab = "channel",
-  task,
   voices = [],
   dirty = false;
 const references = new Map();
@@ -79,7 +80,7 @@ const timeline = createTimeline({
   current: track,
   choose,
   transport,
-  locked: () => !!task || recording(),
+  locked: () => jobs.exclusive || recording(),
   report: showError,
   refresh: inspector,
   apply: editSelection,
@@ -203,8 +204,8 @@ function resetHistory() {
   updateHistory();
 }
 function updateHistory() {
-  $("undo").disabled = !!task || !journal.undo.length;
-  $("redo").disabled = !!task || !journal.redo.length;
+  $("undo").disabled = !canRestore("undo");
+  $("redo").disabled = !canRestore("redo");
   $("sessionState").textContent = dirty ? "Unsaved changes" : "";
 }
 function mark(field = null) {
@@ -218,12 +219,23 @@ function mark(field = null) {
   dirty = true;
   updateHistory();
 }
+function canRestore(from) {
+  const state = journal[from].at(-1);
+  if (!state || jobs.exclusive) return false;
+  return jobs.pending.every(job=>job.inputs.every(({t,blob,start})=>
+    state.tracks.some(x=>x.id===t.id && x.blob===blob && x.start===start && x.transcript===t.transcript)));
+}
 function restore(from, to) {
-  if (task || !journal[from].length) return;
+  if (!canRestore(from)) return;
   transport.pause();
   journal[to].push(snapshot());
   const state = journal[from].pop();
-  tracks = state.tracks;
+  tracks = state.tracks.map(saved => {
+    const current = tracks.find(t=>t.id===saved.id && reserved(t));
+    if (!current) return saved;
+    for (const k of Object.keys(current)) if (!(k in saved)) delete current[k];
+    return Object.assign(current,saved);
+  });
   selected = state.selected;
   transport.range = state.range ?? null;
   references.clear();
@@ -342,7 +354,7 @@ function syncFaders(t, name) {
 function movableClip(clip, body, t) {
   let moving;
   clip.addEventListener("pointerdown", (e) => {
-    if (task || e.button !== 0) return;
+    if (jobs.exclusive || reserved(t) || e.button !== 0) return;
     clip.setPointerCapture(e.pointerId);
     moving = {
       left: e.clientX,
@@ -352,7 +364,7 @@ function movableClip(clip, body, t) {
     };
   });
   clip.addEventListener("pointermove", (e) => {
-    if (!moving || task) return;
+    if (!moving || jobs.exclusive || reserved(t)) return;
     const dx = e.clientX - moving.left;
     if (!moving.changed && Math.abs(dx) < 4) return;
     if (!moving.changed) {
@@ -400,7 +412,7 @@ async function clipPart(t, first, last, signal, keepFormat = false) {
 }
 function splitClip(t) {
   return work("Splitting track…", async (signal) => {
-    const cut = Math.round((transport.cursor - t.start) * t.meta.rate);
+    const cut = Math.round((jobFor(signal).cursor - t.start) * t.meta.rate);
     if (cut < 1 || cut >= t.meta.frames)
       throw Error("Place the playhead inside this clip first.");
     if (tracks.length >= 256) throw Error("This session is full.");
@@ -432,29 +444,29 @@ function splitClip(t) {
       });
       parts.push(row);
     }
-    signal.throwIfAborted();
+    const job=validateCommit(signal);
+    if (tracks.length>=256) throw Error("A session supports up to 256 tracks.");
+    for (const part of parts) Object.assign(part,{gain:t.gain,pan:t.pan,mute:t.mute,solo:t.solo});
     if (references.has(t.id)) {
       for (const part of parts) references.set(part.id, references.get(t.id));
       references.delete(t.id);
     }
     tracks.splice(tracks.indexOf(t), 1, ...parts);
-    selected = parts[1].id;
-    transport.range = null;
-    mark();
-    render();
+    if (selected === t.id && !following(job)) selected = parts[0].id;
+    changedTracks(job,parts[1].id,true);
     return "Split into two aligned clips.";
-  });
+  }, {lane:"file",targets:[t]});
 }
 function previewSource(t, signal) {
-  const { first, last, frames } = currentRange(t);
+  const { first, last, frames } = currentRange(t,signal);
   const length = Math.min(frames, 6 * t.meta.rate);
-  const pos = transport.range
+  const pos = jobFor(signal).range
     ? first
     : Math.max(
         first,
         Math.min(
           last - length,
-          Math.round((transport.cursor - t.start) * t.meta.rate),
+          Math.round((jobFor(signal).cursor - t.start) * t.meta.rate),
         ),
       );
   return clipPart(t, pos, pos + length, signal);
@@ -497,12 +509,12 @@ function profileSlider(t, kind, opts, name, label, min, max, step, fmt) {
     fmt,
   );
 }
-function currentRange(t) {
-  return bounds(t, transport.range);
+function currentRange(t, signal) {
+  return bounds(t, signal ? jobFor(signal).range : transport.range);
 }
 async function effectInput(t, signal) {
-  if (!transport.range) return media(t);
-  const { first, last } = currentRange(t);
+  if (!jobFor(signal).range) return media(t);
+  const { first, last } = currentRange(t,signal);
   return clipPart(t, first, last, signal, true);
 }
 async function freshVersion(t, blob, range, signal) {
@@ -526,17 +538,23 @@ async function freshVersion(t, blob, range, signal) {
   };
 }
 function commitVersions(versions, signal) {
-  signal.throwIfAborted();
-  const changed = new Map(versions.map((t) => [t.id, t]));
-  tracks = tracks.map((t) => changed.get(t.id) || t);
+  const job=validateCommit(signal);
+  const changed = new Map(versions.map(t => [t.id, t]));
+  tracks = tracks.map(t => {
+    const next=changed.get(t.id);
+    // Keep mixer and inspector edits made while a different channel rendered.
+    if (!next) return t;
+    return {...next,name:t.name,gain:t.gain,pan:t.pan,mute:t.mute,solo:t.solo,
+      rvc:t.rvc,character:t.character,repair:t.repair,tune:t.tune,studioVoice:t.studioVoice};
+  });
   transport.cursor = Math.min(transport.cursor, endTime(tracks));
-  mark();
-  render();
+  changedTracks(job);
 }
 function editSelection(action, target) {
   const t = track(),
     r = transport.range;
   if (!t || !r) return;
+  const targets=action==="swap" ? [t,tracks.find(x=>x.id===target)].filter(Boolean) : [t];
   return work("Editing selection…", async (signal) => {
     const { first, last, start } = bounds(t, r);
     if (action === "export") {
@@ -577,11 +595,11 @@ function editSelection(action, target) {
     const blob = await patch(t, r, db ? "gain" : action, signal, null, db);
     commitVersions([await freshVersion(t, blob, r, signal)], signal);
     return "Selection edited on " + t.name + ".";
-  });
+  }, {targets,lane:"file"});
 }
 async function commitEffect(t, blob, name, signal) {
-  if (transport.range) {
-    const r = transport.range;
+  const r = jobFor(signal).range;
+  if (r) {
     const patched = await patch(t, r, "effect", signal, blob);
     const updated = await freshVersion(t, patched, r, signal);
     commitVersions([updated], signal);
@@ -590,26 +608,24 @@ async function commitEffect(t, blob, name, signal) {
   await addResults(t, [{ name, blob }], signal);
   return "Added " + name + " and muted the previous version.";
 }
-function effectActions(p, t, convert, { label, compare, name, message }) {
+function effectActions(p, t, convert, { label, compare, name, message, settings, resources }) {
+  const options=()=>({targets:[t],settings:typeof settings==="function"?settings():settings, resources});
   p.append(
-    audition(t, convert, compare),
+    audition(t, convert, compare, options),
     button(
       transport.range ? "Apply to selection" : label,
-      () =>
-        work(message, async (signal) => {
+      () => {
+        const outputName=typeof name==="function"?name():name;
+        return work(message, async signal => {
           const source = await effectInput(t, signal);
-          return commitEffect(
-            t,
-            await convert(source, signal),
-            typeof name === "function" ? name() : name,
-            signal,
-          );
-        }),
+          return commitEffect(t,await convert(source, signal),outputName,signal);
+        },options());
+      },
       "primary",
     ),
   );
 }
-function audition(t, convert, compare = "Mapped") {
+function audition(t, convert, compare = "Mapped", options = () => ({targets:[t]})) {
   const container = node("div", null, "audition");
   const preview = button(
     "Preview 6 s",
@@ -618,6 +634,7 @@ function audition(t, convert, compare = "Mapped") {
         const source = await previewSource(t, signal);
         const out = await convert(source, signal);
         signal.throwIfAborted();
+        if (!container.isConnected) return "Preview closed. Select this track to preview again.";
         clearAudition();
         preview.textContent = "Update preview";
         container.replaceChildren(preview);
@@ -650,7 +667,7 @@ function audition(t, convert, compare = "Mapped") {
           container.append(play);
         }
         return "Switch between the excerpts to compare at the same playback position.";
-      }),
+      },options()),
     "compact",
   );
   container.append(preview);
@@ -862,7 +879,9 @@ function speakers(p, t) {
   if (mode !== "speakers" && conversation.clean)
     p.append(select("Voice treatment", [["clean","Noise reduction"],["studio","Studio Voice · Natural"]],
       conversation.polish ? "studio" : "clean", v=>conversation.polish=v==="studio"));
+  const splitOptions=()=>({targets:[t], settings:conversation});
   const separate = async (source, signal) => {
+    const conversation=jobFor(signal).settings;
     const parts = await processAudio(
       {
         op: mode,
@@ -895,7 +914,7 @@ function speakers(p, t) {
     }
     return parts;
   };
-  if (mode !== "speakers") p.append(audition(t, separate));
+  if (mode !== "speakers") p.append(audition(t, separate, "Separated", splitOptions));
   const renderButton = button(
     transport.range
       ? "Separate selection"
@@ -912,7 +931,7 @@ function speakers(p, t) {
         return (
           results.length + " channels aligned. Select a channel to edit it."
         );
-      }),
+      },splitOptions()),
     "primary",
   );
   renderButton.disabled = mode === "stereoMics" && t.meta.channels !== 2;
@@ -947,9 +966,9 @@ function studioVoicePanel(p, t) {
     textLine("Smooth uneven speech and soften room sound. Compare a busy passage before applying."));
   p.append(tone, amount("mix","Studio mix"), amount("denoise","Noise reduction"));
   const convert = async (source,signal) =>
-    (await processAudio({op:"repair",track:source,settings:cfg},signal))[0].blob;
+    (await processAudio({op:"repair",track:source,settings:jobFor(signal).settings},signal))[0].blob;
   effectActions(p,t,convert,{
-    label:"Enhance voice", compare:"Studio Voice", name:t.name+" · Studio",
+    label:"Enhance voice", settings:cfg, compare:"Studio Voice", name:t.name+" · Studio",
     message:"Enhancing speech…",
   });
   const group = tracks.filter(other=>
@@ -957,17 +976,17 @@ function studioVoicePanel(p, t) {
     ((t.batch && t.batch===other.batch) || (t.pair && t.pair===other.pair)));
   if (group.length>1) {
     p.append(button("Enhance all "+group.length+" voices",()=>
-      work("Enhancing speaker tracks…",async signal=>{
+      work("Enhancing speaker tracks…",async (signal,{range})=>{
         const rows=[];
         for (const target of group) {
           const source=await effectInput(target,signal);
           let blob=await convert(source,signal);
-          if (transport.range) blob=await patch(target,transport.range,"effect",signal,blob);
-          rows.push({...await freshVersion(target,blob,transport.range,signal),studioVoice:{...cfg}});
+          if (range) blob=await patch(target,range,"effect",signal,blob);
+          rows.push(await freshVersion(target,blob,range,signal));
         }
         commitVersions(rows,signal);
         return "Enhanced "+rows.length+" aligned voices. Undo restores all of them.";
-      })),textLine("Applies these settings to the whole speaker group in place. Undo restores every channel."));
+      }, {targets:group,settings:cfg})),textLine("Applies these settings to the whole speaker group in place. Undo restores every channel."));
   }
   p.append(tweaks("Tone and dynamics",
     amount("room","Reduce room sound"),amount("deEss","Soften sibilance"),
@@ -1050,10 +1069,10 @@ function repairPanel(p, t) {
   );
   const convert = async (source, signal) =>
     (
-      await processAudio({ op: "repair", track: source, settings: cfg }, signal)
+      await processAudio({ op: "repair", track: source, settings: jobFor(signal).settings }, signal)
     )[0].blob;
   effectActions(p, t, convert, {
-    label: "Render cleaned track",
+    label: "Render cleaned track", settings:cfg,
     compare: "Cleaned",
     name: t.name + " · Clean",
     message: "Reducing background noise…",
@@ -1064,27 +1083,17 @@ function repairPanel(p, t) {
   if (paired && !t.mute)
     p.append(
       button("Clean both channels", () =>
-        work("Cleaning both voices…", async (signal) => {
+        work("Cleaning both voices…", async (signal,{range}) => {
           const rows = [];
           for (const target of [t, paired]) {
             const src = await effectInput(target, signal);
             let blob = await convert(src, signal);
-            if (transport.range)
-              blob = await patch(
-                target,
-                transport.range,
-                "effect",
-                signal,
-                blob,
-              );
-            rows.push({
-              ...(await freshVersion(target, blob, transport.range, signal)),
-              repair: { ...cfg },
-            });
+            if (range) blob = await patch(target, range, "effect", signal, blob);
+            rows.push(await freshVersion(target,blob,range,signal));
           }
           commitVersions(rows, signal);
           return "Both channels cleaned in place. Undo restores both.";
-        }),
+        }, {targets:[t,paired],settings:cfg}),
       ),
     );
   p.append(
@@ -1189,10 +1198,10 @@ function tunePanel(p, t) {
   );
   const convert = async (source, signal) =>
     (
-      await processAudio({ op: "tune", track: source, settings: opts }, signal)
+      await processAudio({ op: "tune", track: source, settings: jobFor(signal).settings }, signal)
     )[0].blob;
   effectActions(p, t, convert, {
-    label: "Render tuned track",
+    label: "Render tuned track", settings:opts,
     compare: "Tuned",
     name: t.name + " · Tuned",
     message: "Tuning voiced notes…",
@@ -1248,6 +1257,9 @@ function midiPanel(p, t) {
     offset: t.start,
   };
   const exportFiles = node("div", null, "lineBtns");
+  const showFiles = files => exportFiles.replaceChildren(...files.map(({blob,name})=>
+    button("Save " + name.split(".").at(-1).toUpperCase(),()=>download(blob,t.name+"-"+name))));
+  showFiles(midiResults.get(t.blob) || []);
   p.append(
     node("h3", "Transcribe a melody"),
     textLine(
@@ -1291,20 +1303,16 @@ function midiPanel(p, t) {
             {
               op: "midi",
               track: await effectInput(t, signal),
-              settings: { ...cfg, offset: currentRange(t).start },
+              settings: { ...jobFor(signal).settings, offset: currentRange(t,signal).start },
             },
             signal,
           );
           signal.throwIfAborted();
-          exportFiles.replaceChildren(
-            ...files.map(({ blob, name }) =>
-              button("Save " + name.split(".").at(-1).toUpperCase(), () =>
-                download(blob, t.name + "-" + name),
-              ),
-            ),
-          );
-          return files[0].count + " notes detected.";
-        }),
+          midiResults.set(t.blob,files);
+          if (exportFiles.isConnected) showFiles(files);
+          else if (selected === t.id && tab==="midi") inspector();
+          return files[0].count + " notes detected. Save from Audio to MIDI.";
+        }, {targets:[t],settings:cfg}),
       "primary",
     ),
     exportFiles,
@@ -1378,7 +1386,7 @@ function narrationPanel(p) {
     button(
       "Create narration",
       () =>
-        work("Loading narrator…", async (signal) => {
+        work("Loading narrator…", async (signal, {settings:draft}) => {
           if (!draft.text.trim()) throw Error("Enter a script to narrate.");
           if (tracks.length >= 256) throw Error("This session is full.");
           const [x] = await processAudio(
@@ -1392,14 +1400,13 @@ function narrationPanel(p) {
             tracks.length,
             signal,
           );
-          signal.throwIfAborted();
-          t.start = transport.cursor;
+          const job=validateCommit(signal);
+          if (tracks.length>=256) throw Error("This session is full.");
+          t.start = job.cursor;
           tracks.push(t);
-          selected = t.id;
-          mark();
-          render();
-          return "Narration added at the playhead.";
-        }),
+          changedTracks(job,t.id);
+          return "Narration added at the original playhead position.";
+        }, {settings:draft,targets:[],name:"Narration"}),
       "primary",
     ),
     textLine("The first use downloads language files and a local voice model."),
@@ -1419,14 +1426,14 @@ function filename(s) {
 }
 async function download(blob, name, signal) {
   if (!signal)
-    return work("Saving…", async token => "Saved " + await download(blob,name,token));
+    return work("Saving…", async token => "Saved " + await download(blob,name,token), {lane:"file",targets:[],name});
   const a = node("a");
   a.download =
     (filename(name.split(".").slice(0, -1).join(".")).replace(/^\.+/,"") || "Session") +
     "." +
     name.split(".").at(-1);
   const saved = await saveToFolder(blob,a.download,signal,
-    n=>status("Saving "+a.download+"…",n));
+    n=>updateJob(signal,"Saving "+a.download+"…",n));
   if (saved) return saved;
   signal.throwIfAborted();
   a.href = URL.createObjectURL(blob);
@@ -1440,12 +1447,6 @@ function status(message, frac, error = false) {
   $("activity").hidden = !message;
   $("activity").classList.toggle("error", error);
   $("activityText").textContent = message || "";
-  $("progress").hidden = !task;
-  if (Number.isFinite(frac))
-    $("progress").value = Math.min(1, Math.max(0, frac));
-  else $("progress").removeAttribute("value");
-  $("cancel").hidden = !task;
-  $("dismiss").hidden = !!task;
 }
 function showError(e) {
   status(
@@ -1454,65 +1455,89 @@ function showError(e) {
     e?.name !== "AbortError",
   );
 }
+const jobs = new JobQueue(receipt => {
+  tray(receipt);
+  if (receipt && !jobs.busy) status(receipt.message, undefined, receipt.failed);
+  if (lastCount !== jobs.pending.length) {
+    lastCount = jobs.pending.length;
+    lock();
+  }
+});
+const tray = jobTray(jobs, $);
+let lastCount = 0;
+const jobFor = signal => jobs.get(signal);
+const updateJob = (signal, msg, n) => jobs.progress(signal, msg, n);
+const reserved = t => jobs.pending.some(j => j.targets.includes(t));
+const midiResults = new WeakMap();
+window.studioBusy = () => jobs.busy;
+
 function lock() {
-  for (const id of [
-    "add",
-    "choose",
-    "record",
-    "recordTake",
-    "loop",
-    "openProject",
-    "saveProject",
-    "exportMix",
-    "play",
-    "rewind",
-    "title",
-  ])
-    $(id).disabled =
-      !!task ||
-      (["play", "rewind", "exportMix", "saveProject"].includes(id) &&
-        !tracks.length);
-  $("panel").inert = !!task;
-  for (const id of ["editBar", "editActions", "workflowBar"])
-    $(id).inert = !!task;
-  $("lanes").inert = !!task;
-  for (const id of ["console", "strips", "tasks", "rail", "scriptDock"]) $(id).inert = !!task;
+  // Replacing an entire project is exclusive. Routine work leaves playback,
+  // navigation, other tracks and the mixer available.
+  const loading = jobs.exclusive;
+  $("openProject").disabled = jobs.busy;
+  $("openProject").title = jobs.busy ? "Wait for jobs to finish before replacing this session." : "Open a .vmap project";
+  for (const id of ["add","choose","record","recordTake","title"]) $(id).disabled = loading;
+  for (const id of ["play","rewind","exportMix","saveProject","loop"])
+    $(id).disabled = loading || !tracks.length;
+  for (const id of ["panel","editBar","editActions","workflowBar","lanes","console","strips","tasks","rail","scriptDock"])
+    $(id).inert = loading;
   updateHistory();
 }
-async function work(label, fn, done) {
-  if (task) return;
-  if (recording())
-    return status(
-      "Finish recording before starting a new operation.",
-      undefined,
-      true,
-    );
-  comparison?.pause();
-  transport.pause();
-  const ac = new AbortController();
+function verifySources(job) {
+  for (const {t,blob,start} of job.inputs)
+    if (!tracks.includes(t) || blob !== t.blob || start !== t.start)
+      throw Error("The source clip changed. Run the job again on the current audio.");
+}
+function validateCommit(signal) {
+  signal.throwIfAborted();
+  const job = jobFor(signal);
+  verifySources(job);
   if (journal.last) {
     journal.last.range = transport.range;
     journal.last.selected = selected;
   }
-  task = ac;
-  lock();
-  status(label);
-  let msg, err;
-  try {
-    msg = await fn(ac.signal);
-    ac.signal.throwIfAborted();
-    if (done) done(msg);
-  } catch (e) {
-    err = e;
-  } finally {
-    task = null;
+  return job;
+}
+function following(job) {
+  return selected === job.selection && tab === job.tab &&
+    job.rangeAtClick === transport.range && job.revision === journal.last;
+}
+function changedTracks(job, focus, resetRange = false) {
+  const follow = following(job);
+  if (follow && focus) selected = focus;
+  if (follow && resetRange) transport.range = null;
+  mark();
+  if (follow || !track() || job.targets.some(t=>t.id===selected && !tracks.includes(t))) render();
+  else {
+    renderLanes();
     lock();
-    if (err) showError(err);
-    else status(typeof msg === "string" ? msg : "Ready.");
   }
 }
-$("cancel").onclick = () =>
-  task?.abort(new DOMException("Cancelled.", "AbortError"));
+function work(label, fn, options = {}) {
+  if (jobs.exclusive || (options.exclusive && jobs.busy))
+    return status("Wait for the current jobs before replacing the project.", undefined, true);
+  if (jobs.pending.length >= 32)
+    return status("The queue is full. Finish or cancel a job first.", undefined, true);
+  if (recording() && options.exclusive)
+    return status("Finish recording before opening a project.", undefined, true);
+  const targets = options.targets || (track() ? [track()] : []);
+  const title = (options.name || targets.map(t=>t.name).join(", ") || "Session") +
+    " · " + label.replace(/…$/, "");
+  const job = {
+    label, title, targets, selection:selected, tab, revision:journal.last,
+    rangeAtClick:transport.range, range:transport.range ? {...transport.range} : null,
+    cursor:transport.position, device,
+    inputs:targets.map(t=>({t,blob:t.blob,start:t.start})),
+    settings:structuredClone(options.settings),
+    resources:[...targets.map(t=>"track:"+t.id),...(options.resources||[])],
+    lane:options.lane || "audio", exclusive:!!options.exclusive,
+  };
+  return jobs.submit(job, (signal, entry) => {
+    verifySources(entry);
+    return fn(signal,entry);
+  });
+}
 async function processAudio(data, signal) {
   signal.throwIfAborted();
   return new Promise((ok, no) => {
@@ -1520,27 +1545,25 @@ async function processAudio(data, signal) {
       type: "module",
     });
     const disconnectStore = connectModelStore(w);
-    const pause = $("pauseJob");
-    let paused = false;
+    const job = jobFor(signal);
     if (["overlap","group","speakers","split"].includes(data.op) || data.settings?.mode==="studio") {
-      pause.hidden = false;
-      pause.disabled = false;
-      pause.textContent = "Pause";
-      pause.onclick = () => {
-        if (paused) {
-          paused = false;
-          pause.textContent = "Pause";
+      job.pause = () => {
+        if (job.state === "paused") {
+          job.state = "running";
+          job.message = job.label;
           w.postMessage({ op: "resume" });
-        } else {
-          pause.textContent = "Pausing…";
-          pause.disabled = true;
+        } else if (job.state === "running") {
+          job.state = "pausing";
           w.postMessage({ op: "pause" });
         }
+        tray();
       };
+      tray();
     }
     function close() {
-      pause.hidden = true;
-      pause.onclick = null;
+      job.pause = null;
+      if (job.state === "pausing") job.state = "running";
+      tray();
       disconnectStore?.();
       w.terminate();
       signal.removeEventListener("abort", cancel);
@@ -1552,11 +1575,9 @@ async function processAudio(data, signal) {
     signal.addEventListener("abort", cancel, { once: true });
     w.onmessage = ({ data: r }) => {
       if (r.type === "paused") {
-        paused = true;
-        pause.disabled = false;
-        pause.textContent = "Resume";
-        status("Processing paused. Keep this session open.", r.fraction);
-      } else if (r.type === "progress") status(r.message, r.fraction);
+        job.state = "paused";
+        updateJob(signal,"Processing paused. Keep this session open.", r.fraction);
+      } else if (r.type === "progress") updateJob(signal,r.message, r.fraction);
       else if (r.type === "done") {
         close();
         ok(r.tracks);
@@ -1569,13 +1590,13 @@ async function processAudio(data, signal) {
       close();
       no(Error(e.message || "Audio processor stopped."));
     };
-    w.postMessage({ device, ...data });
+    try { w.postMessage({ device:job.device, ...data }); } catch(e) { close(); no(e); }
   });
 }
 const media = (t) => ({ blob: t.blob, meta: t.meta });
-function waveformProgress(name) {
+function waveformProgress(name,signal) {
   return (fraction) =>
-    status(
+    updateJob(signal,
       "Reading " + name + " · " + Math.floor(fraction * 100) + "%",
       fraction,
     );
@@ -1595,7 +1616,7 @@ async function makeTrack(blob, meta, name, index, signal) {
       signal,
       null,
       null,
-      meta.frames >= meta.rate * 60 ? waveformProgress(name) : null,
+      meta.frames >= meta.rate * 60 ? waveformProgress(name,signal) : null,
     ),
     start: 0,
     gain: 0,
@@ -1618,8 +1639,8 @@ async function importFiles(files) {
     const incoming = [];
     for (const f of files) {
       signal.throwIfAborted();
-      status("Reading " + f.name);
-      const { blob, meta } = await importAudio(f, () => transport.context());
+      updateJob(signal,"Reading " + f.name);
+      const { blob, meta } = await importAudio(f, () => transport.context(), signal);
       incoming.push(
         await makeTrack(
           blob,
@@ -1630,22 +1651,21 @@ async function importFiles(files) {
         ),
       );
     }
-    signal.throwIfAborted();
-    transport.range = null;
+    const job=validateCommit(signal);
+    if (tracks.length+incoming.length>256) throw Error("A session supports up to 256 tracks.");
     tracks.push(...incoming);
-    selected = incoming[0].id;
-    mark();
-    render();
+    changedTracks(job, incoming[0].id, true);
     return (
       incoming.length +
       " track" +
       (incoming.length === 1 ? "" : "s") +
       " imported."
     );
-  });
+  }, {targets:[],lane:"file",name:files[0].name});
 }
 async function openSession(file) {
-  if (!file || task) return;
+  if (!file) return;
+  if (jobs.busy) return showError(Error("Finish your jobs before replacing this project."));
   if (
     dirty &&
     !window.confirm(
@@ -1654,6 +1674,7 @@ async function openSession(file) {
   )
     return;
   await work("Opening project…", async (signal) => {
+    transport.pause();
     const p = await unpackProject(file);
     for (const t of p.tracks) {
       signal.throwIfAborted();
@@ -1663,7 +1684,7 @@ async function openSession(file) {
         signal,
         null,
         null,
-        waveformProgress(t.name),
+        waveformProgress(t.name,signal),
       );
     }
     signal.throwIfAborted();
@@ -1682,7 +1703,7 @@ async function openSession(file) {
     resetHistory();
     render();
     return "Project opened.";
-  });
+  }, {exclusive:true,targets:[],lane:"file"});
 }
 function updateClock() {
   const t = transport.position,
@@ -1715,7 +1736,7 @@ function updateClock() {
       ruler.offsetLeft + (t / all) * ruler.clientWidth + "px";
 }
 function seek(e, el) {
-  if (task || !tracks.length) return;
+  if (jobs.exclusive || !tracks.length) return;
   const rect = el.getBoundingClientRect();
   transport
     .seek(((e.clientX - rect.left) / rect.width) * endTime(tracks))
@@ -1725,6 +1746,7 @@ function drawAll() {
   timeline.draw();
 }
 function renderLanes() {
+  transport.syncTracks();
   const lanes = $("lanes");
   lanes.replaceChildren();
   const dur = endTime(tracks),
@@ -1791,7 +1813,7 @@ function renderLanes() {
     movableClip(clip, body, t);
     body.append(clip);
     body.onclick = (e) => {
-      if (!task) {
+      if (!jobs.exclusive) {
         choose(t);
         seek(e, body);
       }
@@ -1835,6 +1857,10 @@ function channel(p, t) {
       t.start,
       (v) => {
         transport.pause();
+        if (reserved(t)) {
+          inspector();
+          return showError(Error("Finish this track’s jobs before moving it."));
+        }
         t.start = v;
         transport.cursor = Math.min(transport.cursor, endTime(tracks));
         mark();
@@ -1899,8 +1925,8 @@ function channel(p, t) {
     button(
       transport.range ? "Transpose selection" : "Apply transposition",
       () =>
-        work("Transposing…", async (signal) => {
-          if (transport.range) {
+        work("Transposing…", async (signal,{range,settings:{desired,formants}}) => {
+          if (range) {
             const src = await effectInput(t, signal);
             const [shifted] = await processAudio(
               { op: "pitch", track: src, pitch: desired, formants },
@@ -1919,7 +1945,7 @@ function channel(p, t) {
           );
           const meta = await inspectWave(res.blob),
             peaks = await peakEnvelope(res.blob, meta, signal);
-          signal.throwIfAborted();
+          const job=validateCommit(signal);
           Object.assign(t, {
             blob: res.blob,
             meta,
@@ -1927,10 +1953,9 @@ function channel(p, t) {
             pitch: desired,
             formants,
           });
-          mark();
-          render();
+          changedTracks(job);
           return "Transposition applied. The channel keeps its original duration.";
-        }),
+        }, {targets:[t],settings:{desired,formants}}),
       "primary",
     ),
   );
@@ -1941,6 +1966,7 @@ function channel(p, t) {
       button(
         "Remove track",
         () => {
+          if (reserved(t)) return showError(Error("Finish or cancel this track’s jobs before removing it."));
           if (!window.confirm("Remove " + t.name + " from this session?"))
             return;
           transport.pause();
@@ -1958,8 +1984,8 @@ function channel(p, t) {
 }
 async function insertSeparation(t, results, signal, voices = false) {
   if(!results.length) throw Error("No usable audio detected. Try a different section.");
-  const span = transport.range;
-  const { start } = currentRange(t);
+  const span = jobFor(signal).range;
+  const { start } = currentRange(t,signal);
   const muted = span
     ? await freshVersion(
         t,
@@ -2016,9 +2042,13 @@ async function addResults(
     });
     added.push(t);
   }
-  signal.throwIfAborted();
+  const job = validateCommit(signal);
   const sourceIndex = tracks.indexOf(source);
-  if (muted) tracks[sourceIndex] = muted;
+  if (sourceIndex<0) throw Error("The source clip was removed.");
+  if (tracks.length+added.length>256) throw Error("A session supports up to 256 tracks.");
+  for (const track of added) Object.assign(track,{gain:source.gain,pan:source.pan,solo:source.solo});
+  if (muted) tracks[sourceIndex] = {...source,blob:muted.blob,meta:muted.meta,peaks:muted.peaks,
+    original:muted.original,originalMeta:muted.originalMeta,pitch:muted.pitch};
   else {
     source.mute = true;
     source.solo = false;
@@ -2026,18 +2056,16 @@ async function addResults(
   tracks.splice(sourceIndex + 1, 0, ...added);
   if (results.length === 1 && references.has(source.id))
     references.set(added[0].id, references.get(source.id));
-  selected = added[0].id;
-  mark();
-  render();
+  changedTracks(job, added[0].id);
 }
 function stems(p,t){
   stemPanel(p,t,{node,textLine,button,check,select,actionRow,colors,audition,device,
-    transport,work,processAudio,effectInput,insertSeparation,clearAudition});
+    transport,work,processAudio,effectInput,insertSeparation,clearAudition,jobFor});
 }
 function transcript(p,t) {
-  transcriptPanel(p,t,{node,button,check,select,textLine,group,work,status,mark,transport,
-    currentRange,desktop,download,inspector,report:showError,locked:()=>!!task||recording(),
-    refreshRange:()=>timeline.drawRange()});
+  transcriptPanel(p,t,{node,button,check,select,textLine,group,work,updateJob,validateCommit,mark,transport,
+    currentRange,desktop,download,inspector,report:showError,locked:()=>jobs.exclusive||recording(),
+    active:()=>selected===t.id && tab==="transcript",refreshRange:()=>timeline.drawRange()});
 }
 function settings(t, k, v, field) {
   t.rvc[k] = v;
@@ -2113,22 +2141,22 @@ function voice(p, t) {
       ),
     );
   async function convert(source, signal) {
-    const target = references.get(t.id);
-    if (!target && t.character > 0)
+    const {target,character}=jobFor(signal).settings;
+    if (!target && character > 0)
       throw Error("Choose a target recording or track.");
     const [result] = await processAudio(
       {
         op: "voice",
         track: source,
         reference: target && media(target),
-        character: t.character,
+        character,
       },
       signal,
     );
     return result.blob;
   }
   effectActions(p, t, convert, {
-    label: "Render mapped track",
+    label: "Render mapped track", settings:()=>({target:references.get(t.id),character:t.character}),
     name: () => t.name + " → " + (references.get(t.id)?.name || "Source"),
     message: "Preparing reference voice…",
   });
@@ -2302,7 +2330,7 @@ function nativeVoice(p, t) {
   }
   p.append(details);
   async function convert(source, signal) {
-    const model = voices.find((x) => x.id === t.rvc.model);
+    const {model,settings}=jobFor(signal).settings;
     if (!model) throw Error("Choose an installed RVC weight.");
     const cancel = () => desktop.cancelMap().catch(() => {});
     signal.addEventListener("abort", cancel, { once: true });
@@ -2310,10 +2338,10 @@ function nativeVoice(p, t) {
     try {
       id = await desktop.beginMap({
         model: model.id,
-        settings: { ...rvcDefaults, ...t.rvc, character: t.character },
+        settings,
       });
       for await (const bytes of waveChunks(source, signal, (n) =>
-        status("Preparing channel…", n),
+        updateJob(signal,"Preparing channel…", n),
       )) {
         signal.throwIfAborted();
         await desktop.appendMap(id, bytes);
@@ -2336,7 +2364,8 @@ function nativeVoice(p, t) {
   }
   if (desktop && voices.some((x) => x.id === v.model))
     effectActions(p, t, convert, {
-      label: "Render RVC track",
+      label: "Render RVC track", resources:["rvc"],
+      settings:()=>({model:voices.find(x=>x.id===t.rvc.model),settings:{...rvcDefaults,...t.rvc,character:t.character}}),
       name: () => t.name + " → " + voices.find((x) => x.id === v.model).name,
       message: "Starting the local RVC engine…",
     });
@@ -2346,7 +2375,7 @@ async function refreshVoices() {
   const next = await desktop.listVoices();
   if (JSON.stringify(next) !== JSON.stringify(voices)) {
     voices = next;
-    if (!task) inspector();
+    if (!jobs.exclusive && tab === "voice") inspector();
   }
 }
 const titles = {
@@ -2453,7 +2482,7 @@ function inspector() {
   })[tab](p, t);
 }
 function openTool(name) {
-  if (task) return;
+  if (jobs.exclusive) return;
   tab = name;
   render();
   if (tab === "voice" && desktop) refreshVoices().catch(showError);
@@ -2496,17 +2525,19 @@ $("referenceFile").onchange = async (e) => {
   e.target.value = "";
   if (!f || !t) return;
   await work("Reading target recording…", async (signal) => {
-    const x = await importAudio(f, () => transport.context());
+    const x = await importAudio(f, () => transport.context(), signal);
     signal.throwIfAborted();
+    validateCommit(signal);
     references.set(t.id, { ...x, name: f.name, file: true });
     mark();
-    inspector();
+    if (selected === t.id && tab === "voice") inspector();
     return "Reference ready.";
-  });
+  }, {lane:"file",targets:[t]});
 };
 $("title").oninput = () => mark($("title"));
 $("ruler").onclick = (e) => seek(e, $("ruler"));
 function exportChannel(t) {
+  t = {...t};
   const name = t.name + ".wav";
   if (!t.meta.container) return download(t.blob, name);
   return work("Writing WAV…", async (signal) => {
@@ -2531,7 +2562,7 @@ function exportChannel(t) {
         stream = await file.createWritable();
       }
       for await (const bytes of waveChunks(t, signal, (n) =>
-        status("Writing WAV…", n),
+        updateJob(signal,"Writing WAV…", n),
       )) {
         signal.throwIfAborted();
         if (stream) await stream.write(bytes);
@@ -2545,34 +2576,36 @@ function exportChannel(t) {
       if (stream) await stream.abort().catch(() => {});
       throw error;
     }
-  });
+  }, {lane:"file",targets:[],name:t.name});
 }
 $("exportTrack").onclick = () => {
   const t = track();
-  if (t && !task) exportChannel(t);
+  if (t && !jobs.exclusive) exportChannel(t);
 };
 $("add").onclick = $("choose").onclick = () => $("audioFiles").click();
 $("openProject").onclick = () => $("projectFile").click();
-$("saveProject").onclick = () => work("Saving project…", async signal => {
-  const title = $("title").value.trim() || "Untitled session";
-  const file=await download(packProject(title, tracks, references), title + ".vmap", signal);
-  dirty = false;
-  updateHistory();
-  return "Saved "+file+" with its audio.";
-});
-$("exportMix").onclick = () =>
-  work("Exporting stereo mix…", async (signal) => {
-    const blob = await mixdown(
-      tracks,
-      0,
-      endTime(tracks),
-      (n) => status("Exporting stereo mix…", n),
-      signal,
-    );
+$("saveProject").onclick = () => {
+  const title=$("title").value.trim() || "Untitled session";
+  const revision=journal.last;
+  let snapshotFile;
+  try { snapshotFile=packProject(title,tracks,references); } catch(e) { return showError(e); }
+  return work("Saving project…", async signal => {
+    const file=await download(snapshotFile,title+".vmap",signal);
+    if (revision===journal.last) dirty=false;
+    updateHistory();
+    return "Saved "+file+(revision===journal.last?" with its audio.":" · newer edits are unsaved.");
+  },{lane:"file",targets:[],name:title});
+};
+$("exportMix").onclick = () => {
+  const mix=tracks.map(t=>({...t}));
+  const title=$("title").value || "Session";
+  return work("Exporting stereo mix…", async signal => {
+    const blob = await mixdown(mix,0,endTime(mix),n=>updateJob(signal,"Exporting stereo mix…",n),signal);
     signal.throwIfAborted();
-    const file=await download(blob, ($("title").value || "Session") + "-mix.wav",signal);
+    const file=await download(blob,title+"-mix.wav",signal);
     return "Stereo mix exported as "+file;
-  });
+  },{lane:"file",targets:[],name:title});
+};
 $("rewind").onclick = () =>
   transport.seek(transport.range?.from || 0).catch(showError);
 $("play").onclick = () => {
@@ -2597,7 +2630,7 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "Home") $("rewind").click();
   if (
     e.code === "Space" &&
-    !task &&
+    !jobs.exclusive &&
     !["INPUT", "BUTTON", "TEXTAREA", "SELECT", "SUMMARY"].includes(
       e.target.tagName,
     )
@@ -2606,7 +2639,7 @@ document.addEventListener("keydown", (e) => {
     $("play").click();
   }
 });
-window.hasStudioChanges = () => !!(dirty || recording() || task);
+window.hasStudioChanges = () => !!(dirty || recording() || jobs.busy);
 window.addEventListener("beforeunload", (e) => {
   if (window.hasStudioChanges()) {
     e.preventDefault();
@@ -2622,7 +2655,7 @@ drop.ondragleave = () => drop.classList.remove("drop");
 drop.ondrop = (e) => {
   e.preventDefault();
   drop.classList.remove("drop");
-  if (!task) importFiles([...e.dataTransfer.files]).catch(showError);
+  if (!jobs.exclusive) importFiles([...e.dataTransfer.files]).catch(showError);
 };
 new ResizeObserver(() => timeline.queue()).observe($("timeline"));
 async function loadSpeakerTracks() {
@@ -2637,7 +2670,7 @@ async function loadSpeakerTracks() {
         throw Error("A session supports up to 256 tracks.");
       for (const row of files) {
         signal.throwIfAborted();
-        status("Loading " + row.name + "…");
+        updateJob(signal,"Loading " + row.name + "…");
         const response = desktop.getSpeaker
           ? await desktop.getSpeaker(row.url)
           : await fetch(row.url, { signal });
@@ -2656,30 +2689,29 @@ async function loadSpeakerTracks() {
         t.character = row.settings.character ?? 1;
         incoming.push(t);
       }
-      signal.throwIfAborted();
-      transport.range = null;
+      const job=validateCommit(signal);
+      if (tracks.length+incoming.length>256) throw Error("A session supports up to 256 tracks.");
       tracks.push(...incoming);
-      selected = incoming[0].id;
-      mark();
-      render();
+      changedTracks(job, incoming[0].id, true);
       return incoming.length + " speaker tracks loaded at time zero.";
     } finally {
       await desktop.releaseSpeakerFiles();
     }
-  });
+  }, {targets:[],lane:"file"});
 }
 function attached() {
   voices = [];
   if (desktop) {
     desktop.onProgress((msg) => {
-      if (task) status(msg);
+      const active=jobs.pending.find(j=>j.resources.includes("rvc") && j.state==="running");
+      if (active) updateJob(active.controller.signal,msg);
     });
     refreshVoices().catch(showError);
   }
   inspector();
 }
 window.addEventListener("focus", () => {
-  if (!task && desktop && tab === "voice") refreshVoices().catch(showError);
+  if (!jobs.exclusive && desktop && tab === "voice") refreshVoices().catch(showError);
 });
 if (
   !window.voiceMapDesktop &&
@@ -2692,11 +2724,11 @@ recording = recorder({
     comparison?.pause();
     transport.pause();
   },
-  busy: () => !!task,
+  busy: () => jobs.exclusive,
   onTake: (file) => importFiles([file]),
   report: (msg, error) => status(msg, undefined, error),
 });
 resetHistory();
-initEngine(attached, () => !!task || recording());
+initEngine(attached, () => jobs.busy || recording());
 render();
 window.studioReady = true;

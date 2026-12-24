@@ -5,8 +5,25 @@ const fs = require("node:fs"),
   path = require("node:path");
 const assert = require("node:assert/strict");
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "voice-map-ui-"));
+// Deterministic native worker. The UI, native HTTP job lifecycle and browser
+// are real. No model or internet connection is needed for the queue check.
+const dataDir = path.join(work, "studio");
+fs.writeFileSync(path.join(work, "runtime.sh"), 'exec python3 "$VM_ENGINE/fixture.py"\n');
+fs.writeFileSync(path.join(work, "fixture.py"), `
+import json, os, sys, time
+from pathlib import Path
+item = json.load(sys.stdin)
+root = Path(os.environ["VM_DATA"])
+with open(root / "starts.jsonl", "a") as out:
+    print(json.dumps(item), file=out)
+for _ in range(600):
+    if (root / ("finish-" + item["action"])).exists():
+        break
+    time.sleep(0.05)
+print("VM_RESULT " + json.dumps(dict(tracks=["/out/new.wav"], folder="/out", mix="/out/mix.wav")))
+`);
 const app = spawn(process.argv[2], ["--headless"], {
-  env: { ...process.env, VM_DATA: path.join(work, "studio") },
+  env: { ...process.env, VM_DATA: dataDir, VM_ENGINE: work },
   stdio: ["ignore", "pipe", "inherit"],
 });
 let browser;
@@ -275,6 +292,46 @@ async function run() {
       "document.getElementById('computePanel').textContent.includes('CPU')",
     ),
   );
+  async function waitFor(expr) {
+    for (let n = 0; n < 150; n++) {
+      if (await evaluate(expr)) return;
+      await delay(50);
+    }
+    throw Error("Timeout " + expr + " · " + await evaluate("document.getElementById('msg').textContent"));
+  }
+  await evaluate(`window.navigateProduction('studio');
+    document.getElementById('source').value='/take.wav';
+    document.getElementById('mode').value='split';
+    document.getElementById('splitDo').click()`);
+  await waitFor("current?.id");
+  const first = await evaluate("current.id");
+  assert(await evaluate("window.productionBusy() && document.getElementById('jobs').hidden"));
+  assert(await evaluate("!document.getElementById('render').disabled"));
+  await evaluate(`document.getElementById('render').click();
+    window.navigateProduction('models');
+    document.getElementById('searchDo').click();`);
+  await waitFor("document.querySelectorAll('#waitingJobs button').length===2");
+  await evaluate(`document.getElementById("jobTab").click();
+    document.querySelectorAll('#waitingJobs button')[1].click();
+    channels[0].pitch = 5;
+    window.navigateProduction("restore");
+    document.getElementById("p_source").value="/editing.wav"`);
+  await waitFor("waiting.length===1");
+  fs.writeFileSync(path.join(dataDir, "finish-split"), "");
+  await waitFor("current?.request.action === 'mix' && current.id");
+  assert(await evaluate("channels[0].pitch===5 && document.getElementById('p_source').value==='/editing.wav'"));
+  assert(await evaluate("document.querySelector('#recentJobs').textContent.includes('Use tracks')"));
+  assert.equal(await evaluate(`(async()=> (await api('status?id='+${first})).phase)()`), "done");
+  assert.equal(await evaluate(`api('stop',{id:${first}}).then(()=>false,e=>e.status===400)`), true);
+  assert.equal(await evaluate("api('status').then(x=>x.phase)"),"running");
+  const starts = () => fs.readFileSync(path.join(dataDir,"starts.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line));
+  for (let i=0; i<80 && starts().length<2; i++) await delay(50);
+  assert.deepEqual(starts().map(item=>item.action),["split","mix"]);
+  assert.equal(starts()[1].channels[0].pitch,0);
+  await evaluate("document.getElementById('stop').click()");
+  await waitFor("!window.productionBusy() && document.getElementById('recentJobs').textContent.includes('Stopped')");
+  await evaluate("document.getElementById('closeJobs').click()");
+  console.log("PASS · Production navigation, immutable queue, scoped stop, job history and pending cancellation.");
   await evaluate("document.querySelector('nav [data-page=home]').click()");
   assert.equal(errors.length, 0);
   if (process.env.VM_SCREENSHOT) {

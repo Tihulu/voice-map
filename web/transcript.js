@@ -12,7 +12,7 @@ export function closeTranscript() {
   dock.replaceChildren();
 }
 export function transcriptPanel(panel,track,ui) {
-  const {node,button,check,select,textLine,group,work,status,mark,transport,
+  const {node,button,check,select,textLine,group,work,updateJob,validateCommit,mark,transport,
     currentRange,desktop,download,inspector,report,locked}=ui;
   const dock=document.getElementById("scriptDock");
   dock.hidden=false;
@@ -28,8 +28,8 @@ export function transcriptPanel(panel,track,ui) {
     ["auto","Detect language"],["tr","Turkish"],["en","English"],["de","German"],["fr","French"],["es","Spanish"],["it","Italian"],["ar","Arabic"],["ru","Russian"],["pt","Portuguese"],["ja","Japanese"],["zh","Chinese"]
   ],language,v=>language=v);
   const info=textLine("");
-  const inspect=async()=>{
-    if(engine==="browser" || !desktop?.hexStatus) return null;
+  const inspect=async(selected=engine)=>{
+    if(selected==="browser" || !desktop?.hexStatus) return null;
     return desktop.hexStatus().catch(()=>null);
   };
   async function describe(){
@@ -45,16 +45,17 @@ export function transcriptPanel(panel,track,ui) {
       ["hex","Hex Helper · local install"],
       ["browser","Whisper Tiny · WASM"]
   ],engine,v=>{engine=v;describe()});
-  const apply=(data)=>{
+  const apply=(data,signal,partial=false)=>{
+    if (!partial) validateCommit(signal);
     track.transcript=data;
     mark();
-    inspector();
+    if (heading.isConnected || ui.active()) inspector();
   };
   const run=button(transport.range?"Transcribe selection":words.length?"Transcribe again":"Transcribe track",()=>
-    work("Preparing local speech recognition…",async signal=>{
-      const state=await inspect();
+    work("Preparing local speech recognition…",async (signal,{settings:{language,engine}})=>{
+      const state=await inspect(engine);
       if(engine==="hex"&&!state?.available)throw Error("Hex Helper was not detected. Connect the desktop app or choose Whisper Tiny.");
-      const span=currentRange(track),from=span.first/track.meta.rate,to=span.last/track.meta.rate;
+      const span=currentRange(track,signal),from=span.first/track.meta.rate,to=span.last/track.meta.rate;
       const local=state?.available?desktop:null;
       const before=words.filter(w=>w.end<=from);
       let last,until=from;
@@ -62,6 +63,7 @@ export function transcriptPanel(panel,track,ui) {
         words:[...before,...last.words,...words.filter(w=>w.start>=until)].sort((a,b)=>a.start-b.start),
         approximate:!!last.approximate || !!meta?.approximate&&(from>0 || until<limit-.0001)
       });
+      const status=(msg,n)=>updateJob(signal,msg,n);
       try {
         await recognize(track,from,to,language,local,signal,status,(data,end)=>{
           last=data;until=end;
@@ -69,15 +71,15 @@ export function transcriptPanel(panel,track,ui) {
         });
       } catch(e) {
         if(last?.words.length) {
-          apply(merge());
+          apply(merge(),signal,true);
           if(signal.aborted)throw Error("Stopped. Completed transcript kept through "+timecode(until+clipStart)+".");
-        } else inspector();
+        } else if (ui.active()) inspector();
         throw e;
       }
-      if(!last?.words.length) {inspector();throw Error("No speech detected. Check the selection or choose the spoken language.");}
-      apply(merge());
+      if(!last?.words.length) {if (ui.active()) inspector();throw Error("No speech detected. Check the selection or choose the spoken language.");}
+      apply(merge(),signal);
       return (local?"Hex Helper":"Whisper")+" · "+last.words.length+" words. Click a word to listen.";
-    }),"primary");
+    },{targets:[track],settings:{language,engine},resources:engine!=="browser" && desktop ? ["hex"] : []}),"primary");
   const input=node("input");
   input.type="file";
   input.accept=".json,.srt,.vtt";
@@ -89,9 +91,9 @@ export function transcriptPanel(panel,track,ui) {
     work("Reading captions…",async (signal)=>{
       if(file.size>32e6)throw Error("Choose a caption file smaller than 32 MB.");
       const data=captions(await file.text(),limit);
-      signal.throwIfAborted();apply(data);
+      signal.throwIfAborted();apply(data,signal);
       return "Captions linked to "+track.name+".";
-    });
+    },{targets:[track],lane:"file"});
   };
   panel.append(node("h3","Speech to text"),languageField,engineField,info,run,
     check("Play when I click a word",autoPlay,v=>autoPlay=v),

@@ -28,6 +28,9 @@ jobs:
         run: |
           cargo +1.91.1 build --locked
           python3 tests/model_home.py target/debug/voice-map
+          node tests/jobs.mjs target/web
+          node tests/responsive.mjs target/web
+          node tests/ui_smoke.cjs target/debug/voice-map
           node tests/storage.cjs
           node tests/browser-folders.mjs target/web
           node tests/model_store.mjs target/web

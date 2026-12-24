@@ -25,6 +25,8 @@ jobs:
         run: |
           python3 tests/web_studio.py target/web
           python3 tests/tune_smoke.py target/web
+          node tests/jobs.mjs target/web
+          node tests/responsive.mjs target/web
           node tests/repair_smoke.mjs target/web
           node tests/studio_voice.mjs target/web
           node tests/browser-folders.mjs target/web
