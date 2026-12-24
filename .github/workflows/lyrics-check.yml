@@ -1,7 +1,7 @@
 name: Check local Turkish lyrics without audio
 on:
   push:
-    branches: [studio-0.7]
+    branches: [studio-0.7.12-checks]
     paths: ['.github/workflows/lyrics-check.yml', 'engine/lyrics.py', 'tests/lyrics.py', 'engine/runtime.sh']
 permissions:
   contents: read
@@ -57,7 +57,7 @@ jobs:
           assert request["lm_mode"] == "inspire" and not request.get("audio_codes")
           assert request["vocal_language"] == "tr"
           assert "İzmir" in request["caption"] and "yağmur" in request["caption"]
-          assert request["lm_model"] == "acestep-5Hz-lm-0.6B-Q8_0.gguf"
+          assert request["lm_model"] == "acestep-5Hz-lm-1.7B-Q8_0.gguf"
           assert [p.name for p in pathlib.Path("models").iterdir()] == [request["lm_model"]]
           # Keep only this test run repeatable, without changing application defaults.
           request["lm_seed"] = 43 if (here/"request-ok").exists() else 42
@@ -79,7 +79,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, subprocess
           folder = pathlib.Path(os.environ["VM_DATA"]).parent
-          prompt = {"topic":"İzmir kıyısında ilkbahar yağmuru ve çiçekler", "language":"tr"}
+          prompt = {"topic":"İzmir kıyısında ilkbahar yağmuru ve çiçekler", "language":"tr","plannerModel":"acestep-5Hz-lm-1.7B-Q8_0"}
           run = subprocess.run(["bash","engine/runtime.sh","lyrics"],
             input=json.dumps(prompt,ensure_ascii=False).encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
           assert (folder/"request-ok").is_file(), "The text worker did not receive the expected Turkish request"
@@ -91,7 +91,7 @@ jobs:
           assert run.returncode == 0, "The local drafting route did not finish"
           [result] = [json.loads(line[10:]) for line in run.stdout.splitlines() if line.startswith(b"VM_RESULT ")]
           assert set(result) == {"lyrics","language","plannerModel"}
-          assert result["language"] == "tr" and result["plannerModel"] == "acestep-5Hz-lm-0.6B-Q8_0"
+          assert result["language"] == "tr" and result["plannerModel"] == "acestep-5Hz-lm-1.7B-Q8_0"
           text = result["lyrics"].strip()
           assert text and "\ufffd" not in text and "\x00" not in text
           assert sum(c in "çÇğĞıİöÖşŞüÜ" for c in text) >= 2, "Insufficient Turkish language evidence"
