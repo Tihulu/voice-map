@@ -173,8 +173,23 @@ async function run(){
  console.log("Connectivity restored after offline saves");
  const deadline=setTimeout(()=>{ console.error("Production window stalled",context.pages().length); try {process.kill(-child.pid,"SIGKILL")} catch {} process.exit(1); },65000);
  const studioReady = context.waitForEvent("page", {timeout:30000});
- console.log("Switching to Music production");
- await page.evaluate(()=>voiceMapDesktop.openProduction("music"));
+ const logWindows = setInterval(()=>{
+    for(const p of context.pages()){
+      console.log("Window state", p.url().split("#")[0].split("?")[0].slice(0,39));
+      p.evaluate(()=>[document.readyState,document.visibilityState,!!document.querySelector(".vm-daw [data-play]"),!!document.querySelector("#musicEditor canvas")]).then(v=>console.log("DOM", v)).catch(()=>{});
+    }
+ },5000);
+ const clickTool = async view => {
+   // Navigate through the same buttons as a person using the app. A hidden
+   // source window can stop running pending JS in an occluded macOS window.
+   await page.bringToFront();
+   const button = page.locator('[data-view="'+view+'"]');
+   await button.scrollIntoViewIfNeeded();
+   const pos = await button.boundingBox();
+   await page.mouse.click(pos.x+pos.width/2,pos.y+pos.height/2);
+ };
+ console.log("Clicking Music production in the mixer");
+ await clickTool("music");
  const studio = await studioReady;
  studio.setDefaultTimeout(20000);
  studio.on("pageerror",err=>console.error(err.message));
@@ -211,10 +226,10 @@ async function run(){
  assert.deepEqual(await studio.evaluate(()=>[innerWidth,devicePixelRatio,visualViewport.scale]),startScale);
  console.log("PASS · Synthesized trackpad pinch in the second window");
  console.log("Switching to models");
- await page.evaluate(()=>voiceMapDesktop.openProduction("models"));
+ await clickTool("models");
  await studio.locator("#models").waitFor({state:"visible"});
  console.log("Switching to Music production");
- await page.evaluate(()=>voiceMapDesktop.openProduction("music"));
+ await clickTool("music");
  await region.waitFor({state:"visible"});
  assert.equal(await desk.locator(".daw-clip").count(),1);
  await desk.locator("[data-save]").click();
@@ -222,6 +237,7 @@ async function run(){
  await page.bringToFront();
  console.log("PASS · Secondary Production window, audio import, anchored pinch during playback, retained session and local project save");
  clearTimeout(deadline);
+ clearInterval(logWindows);
  fs.renameSync(drive,drive+" unplugged");
  const info=await page.evaluate(()=>voiceMapDesktop.storageInfo());
  assert(!info.models.available&&!info.exports.available);
