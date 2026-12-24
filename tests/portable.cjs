@@ -178,21 +178,8 @@ async function run(){
  await netOverride.detach();
  console.log("Connectivity restored after offline saves");
  const deadline=setTimeout(()=>{ console.error("Production window stalled",context.pages().length); try {process.kill(-child.pid,"SIGKILL")} catch {} process.exit(1); },65000);
- const localAsset = request => {
-   const url = new URL(request.url());
-   if(url.hostname==="127.0.0.1")return url.pathname;
- };
- context.on("request", r=>{const f=localAsset(r);if(f)console.log("GET",f)});
- context.on("requestfinished", r=>{const f=localAsset(r);if(f)console.log("DONE",f)});
- context.on("requestfailed", r=>{const f=localAsset(r);if(f)console.log("FAIL",f,r.failure()?.errorText)});
  // Exercise the Production shell after the mixer connection has sat idle.
  const studioReady = context.waitForEvent("page", {timeout:30000});
- const logWindows = setInterval(()=>{
-    for(const p of context.pages()){
-      console.log("Window state", p.url().split("#")[0].split("?")[0].slice(0,39));
-      p.evaluate(()=>[document.readyState,document.visibilityState,!!document.querySelector(".vm-daw [data-play]"),!!document.querySelector("#musicEditor canvas"),typeof window.navigateProduction,typeof window.productionBusy,performance.getEntriesByType("resource").map(r=>new URL(r.name).pathname).slice(-20)]).then(v=>console.log("DOM", v)).catch(()=>{});
-    }
- },5000);
  const clickTool = async view => {
    // Navigate through the same buttons as a person using the app. A hidden
    // source window can stop running pending JS in an occluded macOS window.
@@ -248,10 +235,16 @@ async function run(){
  assert.equal(await desk.locator(".daw-clip").count(),1);
  await desk.locator("[data-save]").click();
  await studio.waitForFunction(()=>document.querySelector(".daw-status").textContent.startsWith("Saved "));
- await page.bringToFront();
  console.log("PASS · Secondary Production window, audio import, anchored pinch during playback, retained session and local project save");
+ // Re-open this clean, saved test session repeatedly. Every script, style
+ // and module must finish loading even after previous idle sockets.
+ for(let trial=0;trial<8;trial++){
+    await studio.reload({waitUntil:"load",timeout:10000});
+    await desk.locator("[data-fill]").waitFor({state:"visible",timeout:10000});
+ }
+ console.log("PASS · Eight consecutive secondary editor starts after offline work");
  clearTimeout(deadline);
- clearInterval(logWindows);
+ await page.bringToFront();
  fs.renameSync(drive,drive+" unplugged");
  const info=await page.evaluate(()=>voiceMapDesktop.storageInfo());
  assert(!info.models.available&&!info.exports.available);

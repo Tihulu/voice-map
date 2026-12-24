@@ -282,6 +282,7 @@ async function exerciseArranger(cmd, evaluate, waitFor) {
       assert.deepEqual(await regions(), pending, "Stale take changed the arrangement");
     } else {
       await waitFor(`!${control("apply")}.disabled && !${control("preview")}.disabled`);
+      assert.ok(await evaluate(`${control("apply")}.getBoundingClientRect().bottom <= ${control("apply")}.closest('.daw-fill-panel').getBoundingClientRect().bottom`), "Apply must be visible when the take arrives");
       await shot("fill");
       await click("original");
       await waitFor(`${control("original")}.getAttribute('aria-pressed') === 'true'`);

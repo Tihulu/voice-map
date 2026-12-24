@@ -94,6 +94,7 @@ export function regionPanel({root, get, options, session, pause, commit, message
   }
   function change(modeName) {
     mode = modeName;
+    panel.scrollTop = 0;
     stop();
     versions = [];
     candidate = null;
@@ -137,6 +138,13 @@ export function regionPanel({root, get, options, session, pause, commit, message
     const clip = clipBank[Number(get("loop-source").value)];
     if (clip) showVersions([{...clip,repeat:true}]);
   }
+  // Keep the main window and timeline still when a background take arrives.
+  function revealResults() {
+    if (panel.hidden || results.hidden || !candidate) return;
+    const bottom = get("apply").getBoundingClientRect().bottom + 12;
+    const overflow = bottom - panel.getBoundingClientRect().bottom;
+    if (overflow > 0) panel.scrollTop += Math.ceil(overflow);
+  }
   function open() {
     try {
       options.beforeFill?.();
@@ -145,6 +153,7 @@ export function regionPanel({root, get, options, session, pause, commit, message
       panel.hidden = false;
       get("fill").setAttribute("aria-expanded","true");
       check();
+      revealResults();
     } catch (e) { message(e.message,true); }
   }
   function close() {
@@ -166,6 +175,7 @@ export function regionPanel({root, get, options, session, pause, commit, message
       running = false;
       onState();
       check();
+      revealResults();
     });
   }
   async function media(file, name, signal, start=0, end=null) {

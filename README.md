@@ -34,6 +34,14 @@ Open **Music production** in the sidebar. On desktop it opens the Production Stu
 4. **Save** writes a portable `.vmap` with the full source recordings, including audio outside trimmed regions. Reopen it in Music production to keep editable clips, channel grouping, tempo and meter. The main editor shows one track per clip. If you only want to share what you hear, **Export WAV** writes the full mix as 24-bit stereo at 44.1 kHz, respecting mute, solo, gain and pan.
 5. On desktop, select **Project folder** for project saves and mixes. New files get a suffix if the name is taken. Open **Production tools** to work on additional takes or master a mix. **Add to arrangement** brings an exported WAV into the session without replacing existing tracks. Save before closing the window.
 
+### Fill a region
+
+Select a channel, then drag across the ruler. You can also press **R** to draw directly on the track, or hold **Shift** and drag. For a whole clip, click it without dragging. Press **F** to open the region panel. **Snap** follows the time signature and tempo of the arrangement.
+
+- **AI Fill** in the desktop Production Studio uses the existing local edit engine. Describe the change, check the key and request one to four takes. It uses the chosen track before the mix controls, with nearby context. A gap needs nearby audio on that channel. Select up to ten minutes. The first use downloads model weights. Allow space in **Project folder** for the reference WAV and rendered takes. Use **Activity** to follow or cancel the job.
+- **Loop clip** repeats any clip in your session to fill the selection, trimming the last repetition to fit. **Import take** places a file at the start of the region. A shorter file leaves the rest of the selection empty. Both options also work in the standalone web editor. For AI editing, transfer a saved project to the desktop app or connect the local engine before opening Music production.
+- Compare **Original** with **Preview** in the mix. **Apply to region** replaces only the selected interval on the target channel. **Undo** restores the previous clips. If you move or trim the source while a take is rendering, the old result cannot overwrite the edit. Choose **Use current selection** to start a new fill.
+
 ## Zoom in the editor
 
 In either editor, point at a waveform or the time ruler and spread two fingers on the trackpad to zoom in. Pinch to zoom out. The time under the pointer stays in place until you reach the edge of the recording. On a touchscreen use two fingers directly on the waveform. With a mouse, hold **Ctrl** and scroll. Regular scrolling still moves through the session.
