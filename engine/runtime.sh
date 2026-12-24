@@ -35,6 +35,7 @@ case "$action" in
     pixit) flavor=pixit; py=3.11;;
     audition|dialogue|scene-export|isolate|clean|polish|narrate|remix|master|music|split|collect|mix) flavor=audio; py=3.11;;
     midi) flavor=midi; py=3.11;;
+    # The catalog and text planner need no audio runtime.
     recipe|market|lyrics|search|detail|download|import) flavor=base; py=3.11;;
     *) echo "Unknown operation"; exit 1;;
 esac

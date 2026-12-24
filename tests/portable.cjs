@@ -66,6 +66,15 @@ async function checkPostRenderStems(studio,desk,parts){
  await desk.locator("[data-tools]").click();
  const layout=studio.getByLabel("Channels after rendering",{exact:true});
  assert.deepEqual(await layout.locator("option").evaluateAll(opts=>opts.map(o=>o.value)),["mix","layers","pair","four"]);
+ await layout.selectOption("layers");
+ await studio.locator('.instruments input[value="keyboard"]').check();
+ assert.deepEqual(await studio.evaluate(()=>currentRecipe().instruments),["vocals","drums","bass","guitar","keyboard"]);
+ await studio.locator("#lyricWriter summary").click();
+ await studio.locator("#lyricLanguage").selectOption("tr");
+ await studio.locator("#lyricTopic").fill("İzmir");
+ assert.equal(await studio.evaluate(()=>"lyricTopic" in currentRecipe()),false);
+ await studio.locator("#lyricWriter summary").click();
+ console.log("PASS · Independent layer choices and Turkish AI writing controls in Production");
  await layout.selectOption("four");
  const chosen=await studio.evaluate(()=>currentRecipe().outputMode);
  assert.equal(chosen,"four");

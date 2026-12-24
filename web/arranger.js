@@ -556,10 +556,17 @@ export function createArranger(root, options) {
         await new Promise(resolve=>setTimeout(resolve,150));
       }
       verify();
-      const unique = [...new Map(items.map(item=>[item.path,item])).values()];
-      const fresh = unique.filter(item=>!hasTake(item.path));
+      const unique = [...new Map(items.map(item=>[item.key || item.path,item])).values()];
+      // A fixed seed can return the same guide with a different set of
+      // instruments. Check every requested file, including on the final commit.
+      const missing = item=>{
+        const count=takeWidth(item.outputMode,item.layers);
+        if (item.outputMode!=="layers") return hasTake(item.key || item.path) ? 0 : count;
+        return Number(!hasTake(item.path))+item.layers.filter(part=>!hasTake(part.path)).length;
+      };
+      const fresh = unique.filter(missing);
       if (!fresh.length) return 0;
-      const width = fresh.reduce((n,item)=>n+takeWidth(item.outputMode,item.layers),0);
+      const width = fresh.reduce((n,item)=>n+missing(item),0);
       if (Math.max(tracks.length,plan.length)+width>limit)
         throw Error("Not enough space for all takes and stems (256 tracks and regions maximum).");
       let added = 0;
@@ -575,12 +582,14 @@ export function createArranger(root, options) {
           verify();
           const gain = clamp(Number(item.gain)||0,-60,12);
           const t = newTrack({blob,meta,peaks,name:item.name,gain},color);
-          t.takePath = item.path; // Session only. Never include a local path in the saved project.
+          t.takePath = item.key || item.path;
+          t.takeSource = item.path; // Session only. Never include a local path in the saved project.
           try {
             let group;
             if (item.outputMode==="layers") {
               group=[{...t,mute:true,solo:false}];
               for (const part of item.layers) {
+                if (hasTake(part.path)) continue;
                 verify();
                 signal.throwIfAborted();
                 progress("Loading "+part.name);
@@ -606,10 +615,14 @@ export function createArranger(root, options) {
         }
         verify();
         signal.throwIfAborted();
-        const audible = !unique.some(item=>hasTake(item.path));
-        const next = ready.filter(group=>!hasTake(group[0].takePath)).flatMap((group,i)=>{
-          if (!audible || i>0) for (const t of group) t.mute = true;
-          return group;
+        const next = ready.flatMap((group,i)=>{
+          const item=fresh[i];
+          const prior=tracks.find(t=>t.takePath===(item.key || item.path));
+          if (prior && item.outputMode!=="layers") return [];
+          const alternate=tracks.some(t=>t.takeSource===item.path && t.takePath!==(item.key || item.path));
+          if (item!==unique[0] || alternate || (prior && !prior.mute))
+            for (const t of group) t.mute=true;
+          return group.filter(t=>!t.takePath || !hasTake(t.takePath));
         });
         if (!next.length) return "Music already in the arrangement.";
         if (tracks.length+next.length>limit) throw Error("A project supports up to 256 tracks.");

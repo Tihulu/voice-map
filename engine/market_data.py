@@ -52,7 +52,7 @@ GGUF_FILES = {
 # ships as raw ONNX plus config. Other entries are sherpa-onnx archives
 # from https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models.
 NARRATORS = {
-    "tr-cem": ("tr_TR-cem-high", "Turkish · Cem", None,
+    "tr-cem": ("tr_TR-cem-high", "Turkish · Cem", 84914645,
         "c4090e21a40edddb604eb7bc1083231970a90f24cbee5b0c75c819934c5fd7f4"),
     "tr": ("tr_TR-fettah-medium", "Turkish · Fettah", 67174342,
         "314a9910616fb17be882c77f0bcf76796a1914d4d606f3c984f9094cb9abf1e5"),

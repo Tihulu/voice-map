@@ -500,6 +500,7 @@ function jobName(action, args = {}) {
   const name = {
     split: "Separate speakers", pixit: "Separate overlap", map: "Voice mapping",
     mix: "Mix", collect: "Prepare clips", train: "Train voice", import: "Import voice",
+    market: "AI Market", lyrics: "AI lyrics",
     download: "Download voice", search: "Model search", detail: "Model files",
     recipe: args.goal === "preview" ? "Voice preview" : studioWorkflows[args.goal]?.[0],
   }[action] || "Production";
@@ -563,6 +564,7 @@ function remember(item, j, error) {
   const r = j.result;
   row.append(el("span", phase + " · " + item.name + (error ? " · " + error : "")));
   if (j.phase === "done" && r) {
+    if (j.action==="lyrics" && r.lyrics) row.append(btn("Review lyrics",()=>reviewLyrics(r),"compact"));
     if (r.folder) row.append(btn("Show files", () => api("folder", {path:r.folder}), "compact"));
     if (["split", "pixit"].includes(j.action))
       row.append(btn("Use tracks", () => {

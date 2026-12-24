@@ -363,6 +363,19 @@ async function exerciseArranger(cmd, evaluate, waitFor) {
   await count(7);
   assert.deepEqual((await channelStates()).slice(2),[["Song · Take 1","true"],["Vocals · Take 1","false"],
     ["Guitar · Take 1","false"],["Keyboard · Take 1","false"]]);
+  assert.equal(await evaluate('document.querySelectorAll("#prodOutput [data-take-path]").length'),4);
+  const bassPath=path.join(projectDir,"bass.wav");
+  fs.copyFileSync(JSON.parse(file),bassPath);
+  await evaluate(`(async()=>{
+    const r=structuredClone(productionResults.music), path=${JSON.stringify(bassPath)};
+    r.takes[0].layers.push({instrument:"bass",path});
+    r.takes[0].files.push(path);
+    await productionDone(r,{request:{project,goal:"music",mode:"compose",outputMode:"layers"},musicSession:musicDesk.sessionId()});
+  })()`);
+  await count(8);
+  assert.deepEqual((await channelStates()).at(-1),["Bass · Take 1","false"]);
+  await click("undo");
+  await count(7);
   await click("undo");
   await count(3);
   assert.deepEqual(await regions(),before,"Undo must remove the guide and all parts");

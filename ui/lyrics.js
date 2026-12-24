@@ -42,6 +42,8 @@ function lyricWriter(draft) {
       topic.focus();
       return;
     }
+    if (draft.previewEdited && draft.lyricSuggestion?.trim() &&
+        !confirm("Replace your edited draft after the new lyrics are ready?")) return;
     const args={topic:topic.value.trim(),language:lang.value,temperature:0.85};
     if (planner) args.plannerModel=planner.id;
     const pending={args};
@@ -55,6 +57,7 @@ function lyricWriter(draft) {
       if (!result?.lyrics?.trim()) throw Error("No lyrics returned. Try a more specific topic.");
       draft.lyricSuggestion=result.lyrics.trim();
       draft.suggestionLanguage=args.language;
+      draft.previewEdited=false;
       draft.writerOpen=true;
       draft.lyricError="";
       saveSoon();
@@ -68,6 +71,7 @@ function lyricWriter(draft) {
   write.id="generateLyrics";
   panel.append(write,message);
   const preview=control("Draft · edit before using","lyricPreview","textarea","lyricSuggestion","");
+  preview.addEventListener("input",()=>{draft.previewEdited=true;});
   preview.rows=9;
   preview.maxLength=12000;
   const actions=el("div",null,"lyricActions");
@@ -80,6 +84,7 @@ function lyricWriter(draft) {
       return;
     }
     if (!append && current.value.trim() && current.value.trim()!==text && !confirm("Replace the current lyrics with this draft?")) return;
+    draft.previewEdited=false;
     current.value=combined;
     current.dispatchEvent(new Event("input",{bubbles:true}));
     const language=$("p_songLanguage");
@@ -107,4 +112,24 @@ function lyricWriter(draft) {
   panel.refresh=refresh;
   refresh();
   return panel;
+}
+
+// Activity keeps finished suggestions available across tool switches,
+// including a job reattached when Production Studio reopens.
+async function reviewLyrics(result) {
+  const d=productionDrafts.music ??= {};
+  if (writingLyrics.has(d)) throw Error("Wait for the current draft or cancel it in Activity.");
+  if (d.previewEdited && d.lyricSuggestion?.trim() && d.lyricSuggestion!==result.lyrics &&
+      !confirm("Replace your edited draft with this suggestion?")) return;
+  if (["layer","master"].includes(d.mode)) d.mode="compose";
+  Object.assign(d,{writerOpen:true,lyricSuggestion:result.lyrics,suggestionLanguage:result.language,
+    previewEdited:false,lyricError:""});
+  $("jobs").hidden=true;
+  enterGoal("music");
+  await mountMusic();
+  if (page==="production" && goal==="music") {
+    showMusicTools(true);
+    $("lyricPreview").focus();
+  }
+  saveSoon();
 }

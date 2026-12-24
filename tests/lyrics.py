@@ -23,7 +23,7 @@ class Lyrics(unittest.TestCase):
         for language in ("Turkish", "Türkçe", "tr", "tr-TR"):
             data = lyrics.request_for(dict(
                 topic="İzmir", language=language, lm_mode="generate",
-                audio_codes="must not enter request", project="private",
+                audio_codes="must not enter request", project="unique-lyric-prompt-şğü",
                 plannerModel=PLANNER, temperature=1.2,
             ))
             self.assertEqual(set(data), {"lm_mode","lm_model","lm_temperature","lm_seed","caption","vocal_language"})
@@ -63,7 +63,7 @@ class Lyrics(unittest.TestCase):
         def run(cmd, **kwargs):
             self.assertEqual(Path(cmd[1]).name, "offline.py")
             self.assertEqual(cmd[2], str(binary))
-            self.assertNotIn("private", " ".join(cmd))
+            self.assertNotIn("unique-lyric-prompt-şğü", " ".join(cmd))
             folder = Path(kwargs["cwd"])
             folders.append(folder)
             self.assertEqual(list((folder / "models").iterdir()), [folder / "models" / weight.name])
@@ -82,7 +82,7 @@ class Lyrics(unittest.TestCase):
              patch.object(lyrics, "fetch_music", return_value=weight) as get, \
              patch.object(lyrics, "metal_route", return_value=None), \
              patch.object(lyrics, "result") as send, patch("subprocess.run", side_effect=run):
-            lyrics.draft(dict(topic="private", plannerModel=PLANNER, language="de"))
+            lyrics.draft(dict(topic="unique-lyric-prompt-şğü", plannerModel=PLANNER, language="de"))
             get.assert_called_once_with(PLANNER)
             send.assert_called_once_with(lyrics="fixture text", language="de", plannerModel=PLANNER)
         self.assertEqual(len(folders), 1)

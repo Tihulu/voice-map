@@ -101,12 +101,12 @@ function renderMarket() {
   for (const tab of categories.children) tab.setAttribute("aria-pressed",String(tab.dataset.filter===filter));
   $("marketRefresh").disabled=busy;
   $("marketSearch").querySelector("button").disabled=busy;
-  const tokens=query.normalize("NFKD").replace(/\p{M}/gu,"").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const tokens=query.replaceAll("ı","i").normalize("NFKD").replace(/\p{M}/gu,"").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const scope = row => filter==="all" || (filter==="installed" && row.installed) ||
     filter===row.category || filter===row.role;
   const matches = row => {
     const hay = [row.id,row.name,row.category,row.description,row.variant,marketRoles[row.role]]
-      .join(" ").toLowerCase().normalize("NFKD").replace(/\p{M}/gu,"");
+      .join(" ").toLowerCase().replaceAll("ı","i").normalize("NFKD").replace(/\p{M}/gu,"");
     return tokens.every(t=>hay.includes(t));
   };
   const top = {"acestep-v15-sft-Q8_0":-9,"acestep-v15-turbo-Q4_K_M":-8,"acestep-v15-turbo-Q8_0":-7,
@@ -163,7 +163,7 @@ async function marketLoad(mode,row) {
         {resolve,reject,name:"AI Market · "+(row?.name||query||"Catalog"),ready:"AI Market updated."});
     });
     if (mode==="search") {
-      if ($("marketQuery").value.trim()!==query) return;
+      if ($("marketQuery").value.trim()!==query) {marketState.message="";return;}
       marketState.filter="all";
       marketState.remote=response.items.filter(r=>r.available===false);
       marketState.message=response.warning || (marketState.remote.length+" public results · Only compatible models can be installed.");

@@ -420,7 +420,7 @@ async function arrangeOutput(path, take) {
   if (take) {
     enterGoal("music");
     const desk = await mountMusic();
-    if (desk.hasTake(path)) return;
+    if (desk.hasTake(take.key || path) && !take.layers?.some(part=>!desk.hasTake(part.path))) return;
     return placeTakes([take], project, desk.sessionId());
   }
   const file = await readOutput(path);
@@ -469,7 +469,7 @@ function outputControls(mode,draft) {
   function refresh() {
     group.hidden=select.value!=="layers";
     tip.textContent=select.value==="layers"
-      ? "Each part is a new performance based on the same muted guide. It may differ from the mix. Each part takes a separate render."
+      ? "Each part is a new performance based on the same muted guide. It may differ from the mix. Add lyrics for sung words. Without them vocal parts may be silent or wordless."
       : select.value==="mix" ? "One track per take. Alternative takes start muted."
       : "Separate the finished mix. The source stays muted for comparison. Some sounds may overlap.";
     summary();
@@ -490,9 +490,11 @@ function musicTake(take, recipe) {
   const outputMode = layer ? "mix" : recipe?.outputMode || "mix";
   const layers=outputMode==="layers" ? take.layers?.map(part=>({
     name:partTitle(part.instrument)+" · Take "+take.number,
-    path:part.path, load:signal=>readOutput(part.path,signal),
+    path:part.path, gain:-3, outputMode:"mix", load:signal=>readOutput(part.path,signal),
   })) : undefined;
-  return {path,name,gain,outputMode,layers,load:signal=>readOutput(path,signal)};
+  // A fixed seed can yield the same file for several different layouts.
+  const key=["pair","four"].includes(outputMode) ? outputMode+":"+path : path;
+  return {path,key,name,gain,outputMode,layers,load:signal=>readOutput(path,signal)};
 }
 function refreshTakeButtons() {
   for (const button of $("prodOutput").querySelectorAll("[data-take-path]"))
@@ -915,9 +917,9 @@ function outputRows(files, labels = {}, take) {
     const row = el("div", null, "assetLine");
     row.append(el("strong", labels[path] || filename(path)));
     if (/\.wav$/i.test(path)) {
-      const primary = take?.path === path ? take : null;
+      const primary = take?.path === path ? take : take?.layers?.find(part=>part.path===path);
       const add = btn("Add to arrangement",()=>arrangeOutput(path,primary),"compact");
-      if (primary) add.dataset.takePath = path;
+      if (primary) add.dataset.takePath = primary.key || path;
       row.append(
         audio(path),
         add,
