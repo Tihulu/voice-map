@@ -209,7 +209,28 @@ export function speakerEncoder(ort, identify) {
   };
 }
 
-async function detectTurns(track, length, ort, segment, encode, progress, checkpoint) {
+// A single diarization label can cover consecutive people. Use a sustained
+// acoustic pause inside a long region as another opportunity to identify them.
+function pauseBoundaries(regions,active) {
+  const regionsOut=[];
+  for(const region of regions) {
+    let a=region.start;
+    const emit=b=>{
+      const solo=region.solo.map(r=>({start:Math.max(a,r.start),end:Math.min(b,r.end)}))
+        .filter(r=>r.end>r.start);
+      regionsOut.push({...region,start:a,end:b,solo});
+      a=b;
+    };
+    for(let i=1;i<active.length;i++) {
+      const prev=active[i-1].end, next=active[i].start;
+      if(next-prev < .12*rate || prev-a<.9*rate || region.end-next<.9*rate) continue;
+      emit(Math.round((prev+next)/2));
+    }
+    emit(region.end);
+  }
+  return regionsOut;
+}
+async function detectTurns(track, length, ort, segment, encode, progress, checkpoint, group) {
   const turns = [], overlaps=[];
   for (let pos = 0; pos < length; pos += stride) {
     await checkpoint?.(0.03 + (0.7 * pos) / length);
@@ -239,7 +260,7 @@ async function detectTurns(track, length, ort, segment, encode, progress, checkp
       if(previous && from-previous.end<=rate*0.09) previous.end=to;
       else overlaps.push({start:from,end:to});
     }
-    for (const region of regions) {
+    for (const region of (group?pauseBoundaries(regions,active):regions)) {
       const a = Math.max(pos, region.start + offset),
         b = Math.min(length, pos + stride, region.end + offset);
       if (b <= a) continue;
@@ -548,6 +569,7 @@ export async function speechPlan(track, requested, progress, weights, checkpoint
       speakerEncoder(ort, identify),
       progress,
       checkpoint,
+      group,
     );
   } finally {
     await segment?.release();
