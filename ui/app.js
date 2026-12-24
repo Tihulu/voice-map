@@ -4,7 +4,7 @@ const token =
   location.hash.slice(1) || sessionStorage.getItem("voice-map-key") || "";
 if (token) {
   sessionStorage.setItem("voice-map-key", token);
-  history.replaceState(null, "", location.pathname);
+  history.replaceState(null, "", location.pathname + location.search);
 }
 const formIds = [
   "source",
@@ -763,6 +763,9 @@ window.addEventListener("DOMContentLoaded", () =>
       );
     });
     await refresh();
+    const view = new URLSearchParams(location.search).get("view");
+    if (["voice", "restore", "narrate", "vocals", "music", "midi"].includes(view)) enterGoal(view);
+    else if (["home", "studio", "training", "models", "hardware"].includes(view)) go(view);
     await poll();
   }),
 );

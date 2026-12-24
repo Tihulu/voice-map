@@ -1,0 +1,481 @@
+const {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  net,
+  protocol,
+  session,
+  shell,
+} = require("electron");
+const { spawn } = require("node:child_process"),
+  fs = require("node:fs/promises"),
+  os = require("node:os"),
+  path = require("node:path");
+const { pathToFileURL } = require("node:url"),
+  { createInterface } = require("node:readline"),
+  { randomUUID } = require("node:crypto");
+const studio = "studio://local/",
+  smoke = process.argv.includes("--studio-smoke-test");
+const pageRoot = path.resolve(__dirname, "web"),
+  block = 4 * 1024 * 1024;
+const views = new Set([
+  "home",
+  "studio",
+  "training",
+  "models",
+  "hardware",
+  "voice",
+  "restore",
+  "narrate",
+  "vocals",
+  "music",
+  "midi",
+]);
+let mixer,
+  production,
+  backend,
+  child,
+  pending,
+  active,
+  quitting = false;
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "studio",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+      codeCache: true,
+    },
+  },
+]);
+app.setName("Voice Map");
+function nativeExe() {
+  if (process.env.VM_NATIVE_EXE) return path.resolve(process.env.VM_NATIVE_EXE);
+  return process.platform === "darwin"
+    ? path.join(process.resourcesPath, "..", "MacOS", "voice-map")
+    : "/usr/bin/voice-map";
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function getBackend() {
+  if (backend) return backend;
+  if (pending) return pending;
+  pending = new Promise((resolve, reject) => {
+    const p = spawn(nativeExe(), ["--headless"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child = p;
+    let settled = false,
+      last = "";
+    const timer = setTimeout(() => {
+      if (!settled) {
+        p.kill();
+        reject(Error("The local voice engine did not start."));
+      }
+    }, 20000);
+    p.stderr.on("data", (x) => {
+      last = (last + x.toString()).slice(-1000);
+    });
+    p.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    createInterface({ input: p.stdout }).on("line", (line) => {
+      if (
+        settled ||
+        !/^http:\/\/127\.0\.0\.1:\d+\/#(?:[a-f0-9]{48})$/.test(line)
+      )
+        return;
+      const u = new URL(line);
+      settled = true;
+      clearTimeout(timer);
+      backend = { origin: u.origin, token: u.hash.slice(1) };
+      resolve(backend);
+    });
+    p.on("exit", (code) => {
+      clearTimeout(timer);
+      if (child === p) child = null;
+      if (!settled)
+        reject(Error(last.trim() || "The local engine exited (" + code + ")."));
+      else if (code !== 0) backend = null;
+    });
+  }).finally(() => {
+    pending = null;
+  });
+  return pending;
+}
+async function api(name, body) {
+  const { origin, token } = await getBackend();
+  const response = await fetch(origin + "/api/" + name, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "X-Voice-Map": token, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok)
+    throw Error(result.error || "The local engine rejected the request.");
+  return result;
+}
+function secureWindow(win, allowed) {
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const u = new URL(url);
+      if (
+        u.protocol === "https:" &&
+        (u.hostname === "github.com" ||
+          u.hostname === "huggingface.co" ||
+          u.hostname === "tihulu.github.io")
+      )
+        shell.openExternal(u.href);
+    } catch {}
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e, url) => {
+    if (!allowed(url)) e.preventDefault();
+  });
+  win.webContents.on("will-attach-webview", (e) => e.preventDefault());
+}
+async function openProduction(view) {
+  const { origin, token } = await getBackend();
+  if (!views.has(view)) throw Error("Unknown workspace.");
+  if (!production || production.isDestroyed()) {
+    production = new BrowserWindow({
+      width: 1240,
+      height: 850,
+      minWidth: 690,
+      minHeight: 480,
+      title: "Voice Map · Production",
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    secureWindow(production, (url) => url.startsWith(origin + "/"));
+    production.on("closed", () => {
+      production = null;
+    });
+  }
+  await production.loadURL(
+    origin + "/?view=" + encodeURIComponent(view) + "#" + token,
+  );
+  production.show();
+  production.focus();
+}
+function register(name, fn) {
+  ipcMain.handle("studio:" + name, (e, ...args) => {
+    if (
+      !mixer ||
+      e.sender !== mixer.webContents ||
+      e.senderFrame !== mixer.webContents.mainFrame ||
+      !e.senderFrame.url.startsWith(studio)
+    )
+      throw Error("Unknown studio window.");
+    return fn(...args);
+  });
+}
+function state(id) {
+  if (!active || active.id !== id)
+    throw Error("This render is no longer active.");
+  return active;
+}
+function current(id) {
+  const s = state(id);
+  if (s.cancelled) throw Error("Render cancelled.");
+  return s;
+}
+async function stopActive() {
+  const s = active;
+  if (!s) return;
+  s.cancelled = true;
+  if (s.job != null) {
+    const job = await api("status");
+    if (job.id === s.job && job.phase === "running") await api("stop", {});
+  }
+}
+async function release(s) {
+  if (!s) return;
+  await s.out?.close().catch(() => {});
+  await s.input?.close().catch(() => {});
+  await fs.rm(s.dir, { force: true, recursive: true });
+  if (active === s) active = null;
+}
+const fields = [
+  "character",
+  "pitch",
+  "indexRate",
+  "protection",
+  "dynamics",
+  "correction",
+  "blend",
+  "gainDb",
+  "method",
+  "speakerId",
+  "registerHz",
+  "formantTone",
+  "formantQuefrency",
+];
+register("voices", async () =>
+  (await api("session")).models.map(({ id, name, index }) => ({
+    id,
+    name,
+    index: !!index,
+  })),
+);
+register("production", openProduction);
+register("begin", async (opts) => {
+  if (active) throw Error("Finish the active render first.");
+  if (!/^[a-f0-9]{16}$/.test(opts?.model))
+    throw Error("Choose a local RVC weight.");
+  const settings = Object.fromEntries(
+    fields
+      .filter((k) => Object.hasOwn(opts.settings || {}, k))
+      .map((k) => [k, opts.settings[k]]),
+  );
+  const s = { id: randomUUID(), model: opts.model, settings, size: 0 };
+  active = s;
+  try {
+    s.dir = await fs.mkdtemp(path.join(os.tmpdir(), "voice-map-render-"));
+    s.source = path.join(s.dir, "input.wav");
+    s.input = await fs.open(s.source, "wx", 0o600);
+    return s.id;
+  } catch (e) {
+    if (s.dir) await release(s);
+    else active = null;
+    throw e;
+  }
+});
+register("append", async (id, data) => {
+  const s = current(id);
+  if (
+    !s.input ||
+    s.job != null ||
+    !(data instanceof Uint8Array) ||
+    !data.length ||
+    data.length > block ||
+    s.size + data.length > 0x100000008
+  )
+    throw Error("Invalid WAV block.");
+  await s.input.writeFile(data);
+  s.size += data.length;
+});
+register("render", async (id) => {
+  const s = current(id);
+  if (!s.input || s.size < 44) throw Error("Choose a complete WAV recording.");
+  await s.input.close();
+  s.input = null;
+  const sessionInfo = await api("session");
+  if (!sessionInfo.models.some((x) => x.id === s.model))
+    throw Error("The selected voice is missing from the library.");
+  current(id);
+  const resp = await api("job", {
+    action: "recipe",
+    goal: "voice",
+    target: s.model,
+    source: s.source,
+    project: s.dir,
+    ...s.settings,
+  });
+  s.job = resp.id;
+  if (s.cancelled) await stopActive();
+  let last = "";
+  for (;;) {
+    const job = await api("status");
+    if (job.id !== s.job) throw Error("The local render was replaced.");
+    if (job.phase === "done") {
+      current(id);
+      const file = await fs.realpath(job.result.files[0]),
+        dir = await fs.realpath(s.dir);
+      if (!file.startsWith(dir + path.sep))
+        throw Error("Unexpected render location.");
+      s.out = await fs.open(file, "r");
+      s.resultSize = (await s.out.stat()).size;
+      return s.resultSize;
+    }
+    if (job.phase === "cancelled") throw Error("Render cancelled.");
+    if (job.phase === "error")
+      throw Error(
+        job.logs?.filter((x) => x.includes("failed")).at(-1) ||
+          job.logs?.at(-1) ||
+          "RVC conversion failed.",
+      );
+    const log = job.logs?.at(-1);
+    if (log && log !== last) {
+      last = log;
+      mixer?.webContents.send("studio:progress", log.slice(0, 250));
+    }
+    await wait(300);
+  }
+});
+register("read", async (id, start) => {
+  const s = current(id);
+  if (
+    !s.out ||
+    !Number.isSafeInteger(start) ||
+    start < 0 ||
+    start >= s.resultSize
+  )
+    throw Error("Invalid render offset.");
+  const buffer = Buffer.alloc(Math.min(block, s.resultSize - start));
+  const { bytesRead } = await s.out.read(buffer, 0, buffer.length, start);
+  if (!bytesRead) throw Error("Incomplete render.");
+  return buffer.subarray(0, bytesRead);
+});
+register("cancel", stopActive);
+register("close", async (id) => {
+  const s = state(id);
+  await release(s);
+});
+function setupProtocol() {
+  const mime = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".wasm": "application/wasm",
+    ".svg": "image/svg+xml",
+    ".txt": "text/plain",
+  };
+  protocol.handle("studio", async (req) => {
+    const u = new URL(req.url);
+    let rel;
+    try {
+      rel = decodeURIComponent(u.pathname).slice(1) || "index.html";
+    } catch {
+      return new Response(null, { status: 400 });
+    }
+    if (
+      u.hostname !== "local" ||
+      req.method !== "GET" ||
+      !/^([a-z0-9._-]+|vendor\/[a-z0-9._-]+)$/i.test(rel) ||
+      rel.includes("..")
+    )
+      return new Response(null, { status: 404 });
+    let r;
+    try {
+      r = await net.fetch(pathToFileURL(path.join(pageRoot, rel)).href);
+    } catch {
+      return new Response(null, { status: 404 });
+    }
+    const headers = {
+      "Content-Type": mime[path.extname(rel)] || "application/octet-stream",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy":
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'",
+    };
+    return new Response(r.body, { status: r.status, headers });
+  });
+}
+function createMixer() {
+  mixer = new BrowserWindow({
+    width: 1380,
+    height: 890,
+    minWidth: 600,
+    minHeight: 460,
+    show: !smoke,
+    backgroundColor: "#101619",
+    title: "Voice Map Studio",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  secureWindow(mixer, (url) => url.startsWith(studio));
+  mixer.on("closed", () => {
+    mixer = null;
+  });
+  mixer
+    .loadURL(studio)
+    .then(async () => {
+      if (!smoke) return;
+      try {
+        const ok = await mixer.webContents.executeJavaScript(
+          "(async()=>{if(!window.studioReady||!document.querySelector('#timeline')||!window.voiceMapDesktop)return false;const {instance}=await WebAssembly.instantiateStreaming(fetch('./vendor/studio-dsp.wasm'));if(typeof instance.exports.spectrum!=='function')return false;return Array.isArray(await window.voiceMapDesktop.listVoices())})()",
+        );
+        if (!ok) throw Error("Studio failed to initialize.");
+        console.log("Electron mixer, local WASM and native IPC passed.");
+        if (child) await api("quit", {});
+        app.exit(0);
+      } catch (e) {
+        console.error(e);
+        app.exit(1);
+      }
+    })
+    .catch((e) => {
+      console.error(e);
+      if (smoke) app.exit(1);
+    });
+}
+if (!smoke && !app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mixer) {
+      mixer.restore();
+      mixer.show();
+      mixer.focus();
+    }
+  });
+  app.whenReady().then(() => {
+    setupProtocol();
+    session.defaultSession.setPermissionRequestHandler((wc, p, cb, d) =>
+      cb(
+        !!backend &&
+          wc === production?.webContents &&
+          wc.getURL().startsWith(backend.origin + "/") &&
+          p === "media" &&
+          (d.mediaTypes || []).every((t) => t === "audio"),
+      ),
+    );
+    if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+    createMixer();
+  });
+  app.on("activate", () => {
+    if (!mixer && app.isReady()) createMixer();
+  });
+  app.on("window-all-closed", () => app.quit());
+  app.on("before-quit", (e) => {
+    if (quitting || (!child && !active)) return;
+    e.preventDefault();
+    (async () => {
+      const job = backend ? await api("status").catch(() => null) : null;
+      if ((job && ["running", "stopping"].includes(job.phase)) || active) {
+        const { response } = await dialog.showMessageBox({
+          type: "question",
+          buttons: ["Keep working", "Stop and quit"],
+          defaultId: 0,
+          cancelId: 0,
+          message: "A local render is active. Stop it and quit Voice Map?",
+        });
+        if (response !== 1) {
+          if (!mixer) createMixer();
+          return;
+        }
+        if (job?.phase === "running") await api("stop", {}).catch(() => {});
+        for (
+          let n = 0;
+          n < 40 &&
+          ["running", "stopping"].includes(
+            (await api("status").catch(() => ({}))).phase,
+          );
+          n++
+        )
+          await wait(150);
+      }
+      if (child && backend) await api("quit", {}).catch(() => {});
+      if (active) await release(active).catch(() => {});
+      quitting = true;
+      app.quit();
+    })().catch((err) => {
+      console.error(err);
+      quitting = true;
+      app.quit();
+    });
+  });
+}

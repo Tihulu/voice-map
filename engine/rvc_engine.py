@@ -1,16 +1,15 @@
 """Pinned Applio adapter for RVC training and chunked, time-aligned conversion."""
 
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-
 from common import (
     APPLIO,
     APPLIO_REV,
@@ -26,7 +25,6 @@ from common import (
     status,
     workspace,
 )
-
 from voice_controls import DEFAULTS, controls, neural_settings
 
 RATE = 40000
@@ -273,7 +271,6 @@ def convert_part(reader, start, end, model, settings, engine, tmp):
         str(index) if index.exists() else "",
         **settings,
         inference_engine="torch",
-        f0_method="rmvpe",
     )
     converted, rate = sf.read(dest, dtype="float32", always_2d=True)
     new = converted.mean(axis=1)
@@ -413,7 +410,8 @@ def render(args):
             def original():
                 return decode(src, project / ".voice-map" / (h + "-40k.wav"), RATE)
 
-            if not identifier or params["blend"] == 0:
+            wet_amount = params["blend"] * params["character"]
+            if not identifier or wet_amount == 0:
                 dry = original()
                 save_voice(dry, dry, 0, params["gainDb"], dest)
                 continue
@@ -454,9 +452,23 @@ def render(args):
                             configuration.x_max,
                         ) = configuration.device_config()
                     engine = ResidentConverter(config=configuration)
+                if params["speakerId"]:
+                    import torch
+
+                    checkpoint = torch.load(
+                        MODELS / identifier / "voice.pth",
+                        map_location="cpu",
+                        weights_only=True,
+                    )
+                    available = checkpoint["weight"]["emb_g.weight"].shape[0]
+                    del checkpoint
+                    if params["speakerId"] >= available:
+                        raise ValueError(
+                            f"This weight contains speaker IDs 0–{available - 1}."
+                        )
                 write_track(src, MODELS / identifier, settings, engine, local, baked)
-            dry = original() if params["blend"] < 1 else baked
-            save_voice(dry, baked, params["blend"], params["gainDb"], dest)
+            dry = original() if wet_amount < 1 else baked
+            save_voice(dry, baked, wet_amount, params["gainDb"], dest)
     finally:
         if engine is not None:
             from rvc.infer.infer import VoiceConverter

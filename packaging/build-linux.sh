@@ -9,6 +9,7 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 pkg="$stage/pkg"
 mkdir -p "$pkg/DEBIAN" "$pkg/usr/bin" "$pkg/usr/lib/voice-map/engine" "$pkg/usr/share/applications" "$pkg/usr/share/icons/hicolor/scalable/apps" "$pkg/usr/share/doc/voice-map"
+bash packaging/build-electron.sh "$pkg/usr/lib/voice-map/desktop"
 install -m 755 "$binary" "$pkg/usr/bin/voice-map"
 install -m 755 target/native-music/ace-synth target/native-music/ace-lm "$pkg/usr/lib/voice-map/engine/"
 install -m 644 target/native-music/music-notices.txt "$pkg/usr/share/doc/voice-map/"
@@ -22,7 +23,7 @@ Package: voice-map
 Version: $version
 Architecture: amd64
 Maintainer: Voice Map contributors
-Depends: bash, curl, ca-certificates, ffmpeg, zenity, xdg-utils, libportaudio2, libseccomp2, libvulkan1, build-essential
+Depends: bash, curl, ca-certificates, ffmpeg, zenity, xdg-utils, libportaudio2, libseccomp2, libvulkan1, build-essential, libgtk-3-0t64 | libgtk-3-0, libnss3, libatk-bridge2.0-0t64 | libatk-bridge2.0-0, libdrm2, libgbm1, libxkbcommon0, libxss1, libasound2t64 | libasound2, libx11-xcb1, libxcomposite1, libxdamage1, libxrandr2, libcups2t64 | libcups2, libxfixes3, libatspi2.0-0t64 | libatspi2.0-0
 Section: sound
 Priority: optional
 Description: Local voice and music production studio

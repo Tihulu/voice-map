@@ -1,6 +1,12 @@
 "use strict";
 const voiceParameters = [
   {
+    key: "character",
+    label: "Voice character · source ↔ weight",
+    initial: 1,
+    help: "0% keeps the source. 100% uses the selected weight at the index influence and blend set below. Words and phrasing follow the input.",
+  },
+  {
     key: "blend",
     label: "Converted voice",
     initial: 1,
@@ -54,13 +60,35 @@ const voiceParameters = [
 let modelDefaults = {},
   voiceInputId = 0;
 const recentAuditions = new Map();
+const rvcAdvanced = [
+  [
+    "method",
+    "Pitch tracker",
+    "rmvpe",
+    [
+      ["rmvpe", "RMVPE"],
+      ["fcpe", "FCPE"],
+      ["crepe", "CREPE"],
+    ],
+  ],
+  ["speakerId", "Weight speaker ID", 0, [0, 65535, 1]],
+  ["registerHz", "Target pitch register (Hz, 0 to keep)", 0, [0, 440, 1]],
+  ["formantTone", "Formant timbre", 1, [0.5, 2, 0.05]],
+  ["formantQuefrency", "Formant quefrency", 1, [0.5, 2, 0.05]],
+];
 function voiceSettings(state) {
-  return Object.fromEntries(
-    voiceParameters.map(({ key, initial }) => [
+  return Object.fromEntries([
+    ...voiceParameters.map(({ key, initial }) => [
       key,
       Number(state[key] ?? initial),
     ]),
-  );
+    ...rvcAdvanced.map(([key, , initial]) => [
+      key,
+      key === "method"
+        ? (state[key] ?? initial)
+        : Number(state[key] ?? initial),
+    ]),
+  ]);
 }
 function voiceTuner(state, modelId, onEdit = saveSoon) {
   const panel = el("details", null, "voiceTune");
@@ -106,7 +134,31 @@ function voiceTuner(state, modelId, onEdit = saveSoon) {
       "compact",
     ),
   );
+  const advanced = el("details");
   function draw() {
+    advanced.replaceChildren(el("summary", "Pitch tracking and formants"));
+    const inputs = el("div", null, "formGrid");
+    for (const [key, title, initial, options] of rvcAdvanced) {
+      const wrap = el("div", null, "formRow"),
+        l = el("label", title),
+        control = el(key === "method" ? "select" : "input");
+      if (key === "method") {
+        for (const [v, t] of options) control.add(new Option(t, v));
+      } else {
+        control.type = "number";
+        [control.min, control.max, control.step] = options;
+      }
+      control.id = "rvc-advanced-" + ++voiceInputId;
+      l.htmlFor = control.id;
+      control.value = state[key] ?? initial;
+      control.oninput = () => {
+        state[key] = key === "method" ? control.value : Number(control.value);
+        onEdit();
+      };
+      wrap.append(l, control);
+      inputs.append(wrap);
+    }
+    advanced.append(inputs);
     grid.replaceChildren();
     let updateProtection = () => {};
     for (const p of voiceParameters) {
@@ -160,7 +212,7 @@ function voiceTuner(state, modelId, onEdit = saveSoon) {
     }
   }
   draw();
-  panel.append(grid, buttons);
+  panel.append(grid, advanced, buttons);
   return panel;
 }
 function auditionControls(state, source, model, slot) {

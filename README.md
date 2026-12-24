@@ -1,18 +1,30 @@
-# Voice Map
+# Voice Map Studio
 
-Voice Map is a local voice and music production studio for Debian/Ubuntu/Pop!_OS on x86-64 and Apple Silicon Macs on macOS 14 or newer. The Rust desktop launcher opens a private studio in the system browser. Models are downloaded when a workflow first needs them. Audio processing, training, synthesis and export run on the computer. No subscription or API key is required for the standard workflows.
+Voice Map is a local multitrack audio studio for Debian, Ubuntu and Pop!_OS on x86-64 and for Apple Silicon Macs on macOS 14 or newer. The Electron desktop app includes a Rust engine for long recordings, production and RVC. The GitHub Pages edition runs the arrangement and audio processors in your browser. Model downloads are on demand. Imported recordings, voice references and renders stay on your device.
+
+[Open the WebAssembly studio](https://tihulu.github.io/voice-map/)
 
 ## Install
 
 Run this line on Debian, Ubuntu, Pop!_OS or Apple Silicon macOS.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.3.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tihulu/voice-map/v0.4.0/install.sh | sh
 ```
 
-[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.3.0) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.3.0/voice-map_0.3.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.3.0/Voice-Map-0.3.0-arm64.dmg)
+[Release and checksums](https://github.com/Tihulu/voice-map/releases/tag/v0.4.0) · [Debian amd64 package](https://github.com/Tihulu/voice-map/releases/download/v0.4.0/voice-map_0.4.0_amd64.deb) · [Apple Silicon DMG](https://github.com/Tihulu/voice-map/releases/download/v0.4.0/Voice-Map-0.4.0-arm64.dmg)
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
+
+## Arrange, separate and map a performance
+
+1. **Import audio** accepts one or several files. The arrangement shows their real waveforms. Play or seek on the timeline, then use **Channel** for the clip start, gain, stereo pan or pitch. **M** mutes a track and **S** solos it. The transposer preserves duration and offers vocal formant preservation, with steps of one cent.
+2. Select a mixed recording and choose **Stems → Separate into four tracks**. Spleeter estimates vocals, drums, bass and other instruments. The four results start together. The original is muted for comparison. Guitars, keyboards and instruments outside the three named stems remain together in **Other**.
+3. Select the vocal, open **Voice map** and choose a reference recording or a second track. **Voice character** blends source and reference speaker embeddings in OpenVoice. At the source endpoint the rendered channel retains the original recording. The target endpoint uses the reference timbre while words, note timing and phrasing come from the performance. A clean, isolated voice makes a better reference than a full mix.
+4. In Electron, choose **Installed weight · RVC** for a local inference checkpoint. Open **Model library** to import a matching weight and index or search the catalog, or **Train a voice** to learn a weight from examples. **Render RVC track** places the result at the source position. **Production tools → Conversation** separates a long group recording into speaker tracks before mapping. Import its aligned WAVs into the mixer at time zero.
+5. **Export channel WAV** saves the selected render. **Export mix** writes a stereo 44.1 kHz, 24-bit WAV with mute, solo, positions, gain and pan applied. **Save project** stores original audio, processed clips and controls in a portable `.vmap` that reopens on either platform. Choose the reference file again when you want to make a new reference-based render after reopening.
+
+The web edition downloads about 79 MB for a first stem split and 34 MB for first reference mapping. It verifies the pinned model files and caches them when browser storage is available. The processor requests WebGPU for supported separation operators and falls back to WASM. OpenVoice and pitch shifting run in WASM. PCM WAV inputs are read in blocks. Other supported formats use the browser's audio decoder. The native production workspace supplies diarization, RVC training and inference, script voices and the longer production workflows. Chrome, Edge and Safari need a modern WebAssembly-capable browser.
 
 ## Choose a workflow
 
@@ -41,6 +53,9 @@ Open **Voice changer**, choose a file and an installed RVC weight, then open **V
 
 | Control | What you hear |
 | --- | --- |
+| Voice character (source to weight) | Moves the output from the source recording toward the selected RVC weight. It scales both the converted share and the requested index influence. Timing, articulation and melodic shape originate in the source. |
+| Pitch tracker, speaker ID and register | Choose RMVPE, FCPE or CREPE, select an embedded speaker in a multispeaker weight and optionally match a target register of 65–440 Hz. A register of 0 keeps the source pitch register. |
+| Formant timbre and quefrency | Adjust the strength and frequency scale of the vocal envelope independently, from 0.5× to 2×. Both controls at 1× bypass formant processing. |
 | Converted voice (0–100%) | Mix the original and the converted performance. At 0% you hear the original. |
 | Pitch shift (−24 to +24 semitones) | Transpose in whole semitones. |
 | Index influence (0–100%) | Increase retrieval from the target voice’s companion `.index`. Available for indexed weights. |
@@ -88,8 +103,8 @@ Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Applica
 
 ## Build and verification
 
-Use Rust 1.91.1 or later. `cargo run --release` starts the studio. Build the native music helper with `packaging/build-music.sh metal`, `vulkan` or `cpu`; source runs can set `VM_MUSIC_BIN` to the resulting `target/native-music/ace-synth`. `packaging/build-linux.sh` creates a `.deb`, and `packaging/build-mac.sh` creates and verifies a native DMG. The helper is built from pinned ACE-Step C++ and GGML revisions; licenses are included in both packages.
+Use Rust 1.91.1 or later. Run `rustup target add wasm32-unknown-unknown` and `python3 packaging/build-web.py` to produce the distributable site in `target/web`. Serve that directory with `python3 -m http.server -d target/web 8000`. Run `cargo run --release -- --headless` for the native production server. Build the native music helper with `packaging/build-music.sh metal`, `vulkan` or `cpu`; source runs can set `VM_MUSIC_BIN` to the resulting `target/native-music/ace-synth`. `packaging/build-linux.sh` creates a `.deb`, and `packaging/build-mac.sh` creates and verifies a native DMG. The helper is built from pinned ACE-Step C++ and GGML revisions; licenses are included in both packages.
 
-The release workflow exercises the installed app, local microphone capture in Chromium, source separation, partial speaker recovery, RVC training and conversion, then runs the published one-line installer on Debian and Apple Silicon. Production tests exercise two-language cast narration, noise reduction, pitch-to-MIDI, real source-conditioned audio edits and sample-exact A/B and continuation exports. Deterministic fixtures verify music request fields and replay. Manually dispatched builds also exercise the sung-lyrics generation path. Physical RTX 5080/M4 throughput and third-party voice-model quality vary with the hardware and material.
+The release workflow launches the packaged Electron app, verifies its Rust IPC and browser WASM, exercises the installed native app, local microphone capture in Chromium, source separation, partial speaker recovery, RVC training and conversion, then runs the published one-line installer on Debian and Apple Silicon. Production tests exercise two-language cast narration, noise reduction, pitch-to-MIDI, real source-conditioned audio edits and sample-exact A/B and continuation exports. Deterministic fixtures verify music request fields and replay. Manually dispatched builds also exercise the sung-lyrics generation path. Physical RTX 5080/M4 throughput and third-party voice-model quality vary with the hardware and material.
 
 [Applio/RVC](https://github.com/IAHispano/Applio) · [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) · [PixIT](https://huggingface.co/pyannote/speech-separation-ami-1.0) · [Piper voices](https://huggingface.co/rhasspy/piper-voices) · [Basic Pitch](https://github.com/spotify/basic-pitch) · [ACE-Step 1.5 native engine](https://github.com/ServeurpersoCom/acestep.cpp) · [Quantized music weights](https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF)

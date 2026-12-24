@@ -1,10 +1,12 @@
 """Provision official model files before opening any user audio."""
 
-from concurrent.futures import ThreadPoolExecutor
 import os
 import sys
 import tarfile
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
 from common import APPLIO, ASSETS, fetch, status
 
 BASE = "https://huggingface.co/IAHispano/Applio/resolve/fa013c74c160d5d9964da9b128b0485f3312a105/Resources/"
@@ -47,6 +49,18 @@ def ensure_rvc(training):
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(get, RESOURCES if training else RESOURCES[:3]))
 
+    # FCPE ships its trained predictor in its pinned wheel. Applio expects it in this directory.
+    import shutil
+    from importlib.util import find_spec
+
+    fcpe = APPLIO / "rvc/models/predictors/fcpe.pt"
+    if not fcpe.is_file():
+        bundled = Path(find_spec("torchfcpe").origin).parent / "assets/fcpe_c_v001.pt"
+        with tempfile.TemporaryDirectory(dir=fcpe.parent) as tmp:
+            copy = Path(tmp) / "fcpe.pt"
+            shutil.copyfile(bundled, copy)
+            os.replace(copy, fcpe)
+
 
 def ensure_sherpa():
     folder = ASSETS / "sherpa"
@@ -80,14 +94,15 @@ def sherpa_paths():
 def provision(action):
     if action in ("isolate", "clean", "narrate", "music"):
         from studio_assets import prepare
+
         prepare(action)
     if action in ("train", "map"):
         ensure_rvc(action == "train")
     if action in ("split", "pixit"):
         ensure_sherpa()
     if action == "pixit":
-        from separate import pixit
         from common import DATA
+        from separate import pixit
 
         marker = DATA / "runtime" / "pixit-ami-models-v1.ready"
         if not marker.exists():

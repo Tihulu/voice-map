@@ -560,6 +560,12 @@ fn handle(app: Arc<App>, mut req: Request) {
 }
 fn main() -> Res<()> {
     let args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() && cfg!(target_os = "linux") {
+        let desktop = Path::new("/usr/lib/voice-map/desktop/electron");
+        if desktop.is_file() {
+            return Err(std::os::unix::process::CommandExt::exec(&mut Command::new(desktop)).into());
+        }
+    }
     match args.first().map(String::as_str){
         Some("--version")=>{println!("Voice Map {}",env!("CARGO_PKG_VERSION"));return Ok(());}
         Some("--mix") if args.len()>=3=>return audio::mix(Path::new(&args[1]),&args[2..].iter().map(PathBuf::from).collect::<Vec<_>>()).map_err(|e|e.to_string().into()),

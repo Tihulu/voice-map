@@ -197,7 +197,7 @@ async function run() {
     await evaluate(
       "document.querySelectorAll('#prodControls [data-setting]').length",
     ),
-    7,
+    8,
   );
   await evaluate(
     "const f=document.querySelector('[data-setting=blend]');f.value='0.42';f.dispatchEvent(new Event('input'))",

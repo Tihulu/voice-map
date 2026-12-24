@@ -1,0 +1,122 @@
+"""Drive the shipping mixer in Chromium with local calibration data and no model downloads."""
+
+import functools
+import math
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import wave
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+chrome = (
+    os.environ.get("CHROME")
+    or shutil.which("google-chrome")
+    or shutil.which("chromium")
+)
+if not chrome:
+    raise SystemExit("Install Chromium or set CHROME to run the browser checks.")
+done = threading.Event()
+result = []
+cal = BytesIO()
+with wave.open(cal, "wb") as file:
+    file.setparams((1, 2, 44100, 0, "NONE", "NONE"))
+    file.writeframes(
+        b"".join(
+            struct.pack("<h", round(8000 * math.sin(2 * math.pi * 220 * i / 44100)))
+            for i in range(88200)
+        )
+    )
+page = r"""<!doctype html><meta charset=utf-8><iframe src="./index.html" style="width:1250px;height:820px"></iframe><script type="module">
+import {inspectWave, readFrames} from './media.js';
+const w=document.querySelector('iframe').contentWindow, sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(f,label){for(let i=0;i<1200;i++){if(await f())return;await sleep(20);}throw Error('Timed out: '+label);}
+const ok=(v,s)=>{if(!v)throw Error(s);};
+try{await until(()=>w.studioReady,'startup');const d=w.document,get=id=>d.getElementById(id);
+const errors=[];w.addEventListener('error',e=>errors.push(e.message));const interact=async()=>{await until(()=>!get('panel').inert,'render');if(get('activity').classList.contains('error'))throw Error(get('activityText').textContent);};
+const wav=await(await fetch('./qa.wav')).blob();
+function fileInput(id,file){const dt=new w.DataTransfer();dt.items.add(file);get(id).files=dt.files;get(id).dispatchEvent(new w.Event('change'));}
+fileInput('audioFiles',new w.File([wav],'Calibration.wav',{type:'audio/wav'}));await interact();
+ok(d.querySelectorAll('.lane').length===1&&d.querySelector('canvas').width>0,'waveform missing');
+get('play').click();await until(()=>get('play').getAttribute('aria-label')==='Pause','transport');get('rewind').click();await sleep(100);if(get('play').getAttribute('aria-label')==='Pause')get('play').click();
+const control=t=>{const l=[...d.querySelectorAll('#panel label')].find(l=>l.firstChild?.textContent===t);if(!l)throw Error('Missing control '+t);return d.getElementById(l.htmlFor);};
+const press=t=>{const b=[...d.querySelectorAll('#panel button')].find(b=>b.textContent===t);if(!b)throw Error('Missing action '+t);b.click();};
+const captures=[];w.HTMLAnchorElement.prototype.click=function(){captures.push([this.download,this.href]);};
+const adjust=(l,type,v)=>{const a=control(l);a.value=v;a.dispatchEvent(new w.Event(type));};
+adjust('Pitch shift','input',12);press('Apply transposition');await sleep(50);await interact();
+press('Export channel WAV');await until(()=>captures.length===1,'track download');const pitched=await(await fetch(captures.pop()[1])).blob(),m=await inspectWave(pitched);ok(m.frames===88200,'transpose changed duration');
+const samples=(await readFrames(pitched,m,22050,44100))[0];let crossings=0;for(let i=1;i<samples.length;i++)if(samples[i-1]<0&&samples[i]>=0)crossings++;ok(Math.abs(crossings-440)<=5,'incorrect pitch '+crossings);
+d.querySelector('[data-tab=stems]').click();ok(d.querySelector('.stemlist').children.length===4,'stem groups');
+d.querySelector('[data-tab=voice]').click();const character=control('Voice character');character.value=0;character.dispatchEvent(new w.Event('input'));press('Render mapped track');await sleep(50);await interact();ok(d.querySelectorAll('.lane').length===2,'mapped channel missing');ok(d.querySelector('.lane').classList.contains('muted'),'original plays twice');
+d.querySelector('[data-tab=channel]').click();adjust('Start on timeline (seconds)','change',.5);adjust('Pan','input',1);get('title').value='Stereo test';
+get('exportMix').click();await sleep(50);await interact();const mix=await(await fetch(captures.pop()[1])).blob(),mm=await inspectWave(mix);ok(mm.channels===2&&mm.bits===24&&mm.frames===110250,'mix layout or alignment');const [left,right]=await readFrames(mix,mm,35000,4096);ok(left.every(x=>Math.abs(x)<1e-6)&&right.some(x=>Math.abs(x)>.02),'pan or mute ignored');
+get('saveProject').click();const [name,url]=captures.pop();ok(name==='Stereo test.vmap','project title');const project=await(await fetch(url)).blob();w.confirm=()=>true;
+fileInput('projectFile',new w.File([project],name));await interact();ok(d.querySelectorAll('.lane').length===2&&get('title').value==='Stereo test','project reopen');
+const solo=d.querySelectorAll('.ms')[3];solo.click();await until(()=>d.querySelectorAll('.ms')[3].getAttribute('aria-pressed')==='true','solo');
+ok(!errors.length,'browser errors '+errors.join(';'));await fetch('./qa-result',{method:'POST',body:'PASS · WAV import, waveform, transport, 220→440 Hz, original length, voice bypass, mute/solo, pan, aligned 24-bit mix, portable project'});
+}catch(e){await fetch('./qa-result',{method:'POST',body:'FAIL '+e.stack});}</script>"""
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path not in ("/qa", "/qa.wav"):
+            return super().do_GET()
+        blob = page.encode() if self.path == "/qa" else cal.getvalue()
+        self.send_response(200)
+        self.send_header(
+            "Content-Type", "text/html" if self.path == "/qa" else "audio/wav"
+        )
+        self.send_header("Content-Length", str(len(blob)))
+        self.end_headers()
+        self.wfile.write(blob)
+
+    def do_POST(self):
+        if self.path != "/qa-result":
+            return self.send_error(404)
+        result.append(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        self.send_response(204)
+        self.end_headers()
+        done.set()
+
+    def log_message(self, *args):
+        pass
+
+
+with (
+    ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(Handler, directory=str(root))
+    ) as server,
+    tempfile.TemporaryDirectory() as profile,
+):
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    browser = subprocess.Popen(
+        [
+            chrome,
+            "--headless",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--autoplay-policy=no-user-gesture-required",
+            "--user-data-dir=" + profile,
+            "http://127.0.0.1:" + str(server.server_port) + "/qa",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        done.wait(90)
+    finally:
+        browser.terminate()
+        browser.wait(timeout=15)
+        server.shutdown()
+if not result or not result[0].startswith("PASS"):
+    raise SystemExit(
+        result[0] if result else "Chromium did not complete the mixer test."
+    )
+print(result[0])

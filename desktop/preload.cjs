@@ -1,0 +1,17 @@
+const { contextBridge, ipcRenderer } = require("electron");
+const invoke = (name, ...args) => ipcRenderer.invoke("studio:" + name, ...args);
+contextBridge.exposeInMainWorld("voiceMapDesktop", {
+  listVoices: () => invoke("voices"),
+  openProduction: (view) => invoke("production", view),
+  beginMap: (options) => invoke("begin", options),
+  appendMap: (id, bytes) => invoke("append", id, bytes),
+  renderMap: (id) => invoke("render", id),
+  readMap: (id, position) => invoke("read", id, position),
+  closeMap: (id) => invoke("close", id),
+  cancelMap: () => invoke("cancel"),
+  onProgress: (listener) => {
+    const cb = (_e, message) => listener(message);
+    ipcRenderer.on("studio:progress", cb);
+    return () => ipcRenderer.removeListener("studio:progress", cb);
+  },
+});
