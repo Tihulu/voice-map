@@ -1,8 +1,10 @@
+import { restoreTranscript, storeTranscript } from "./words.js";
 import { inspectWave } from "./media.js";
 const signature = "VMSTUDIO1\n",
   utf = new TextEncoder();
 const simple = (t) => ({
   name: t.name,
+  transcript: storeTranscript(t.transcript),
   start: t.start,
   gain: t.gain,
   pan: t.pan,
@@ -14,6 +16,7 @@ const simple = (t) => ({
   character: t.character ?? 1,
   rvc: t.rvc || {},
   pair: t.pair,
+  batch: t.batch,
   repair: t.repair,
   tune: t.tune,
 });
@@ -46,6 +49,7 @@ export function packProject(title, tracks, references = new Map()) {
       bytes: assets.map((b) => b.size),
     }),
   );
+  if (json.length > 32e6) throw Error('This project has too much transcript data. Export separate projects.');
   const h = new DataView(new ArrayBuffer(4));
   h.setUint32(0, json.length, true);
   return new Blob([signature, h, json, ...assets], {
@@ -60,7 +64,7 @@ export async function unpackProject(file) {
   )
     throw Error("Choose a Voice Map .vmap project.");
   const n = new DataView(header).getUint32(10, true);
-  if (n > 4e6 || 14 + n > file.size) throw Error("Invalid project header.");
+  if (n > 32e6 || 14 + n > file.size) throw Error("Invalid project header.");
   const json = JSON.parse(await file.slice(14, 14 + n).text());
   if (
     json.version !== 1 ||
@@ -125,9 +129,11 @@ export async function unpackProject(file) {
       solo: !!t.solo,
       color: Number.isInteger(t.color) ? Math.abs(t.color) % 8 : 0,
       rvc: t.rvc && typeof t.rvc === "object" ? t.rvc : {},
+      batch: typeof t.batch === "string" ? t.batch.slice(0,40) : undefined,
       pair: typeof t.pair === "string" ? t.pair.slice(0, 40) : undefined,
       repair: t.repair && typeof t.repair === "object" ? t.repair : undefined,
       tune: t.tune && typeof t.tune === "object" ? t.tune : undefined,
+      transcript: restoreTranscript(t.transcript,meta[t.render].frames/meta[t.render].rate),
       original: blobs[t.source],
       originalMeta: meta[t.source],
       blob: blobs[t.render],

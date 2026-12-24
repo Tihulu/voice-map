@@ -34,6 +34,9 @@ export async function connectToStudio(code) {
   key = await call("pair");
   return {
     disconnect: () => call("disconnect"),
+    hexStatus: () => call('hex-status'),
+    hexTranscribe: (bytes,language='auto') => call('hex-transcribe/'+language,bytes,true),
+    cancelHex: () => call('hex-cancel'),
     listVoices: () => call("voices"),
     speakerCount: () => call("speaker-count"),
     speakerFiles: () => call("speaker-files"),
