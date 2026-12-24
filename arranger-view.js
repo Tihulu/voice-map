@@ -1,6 +1,7 @@
 import { clamp } from "./media.js";
 
 const paths = {
+  stems: "M3 9v6m4-9v12m5-15v18m5-15v12m4-9v6",
   up: "M5 10 12 3l7 7M12 3v18",
   down: "M5 14l7 7 7-7M12 3v18",
   rename: "m4 15 11-11 5 5L9 20l-6 1zM12 7l5 5M14 21h7",
@@ -133,7 +134,7 @@ export function createTrackMenu(root, enabled, perform) {
   let current;
   const actions = [
     ["rename","Rename track"], ["up","Move up"], ["down","Move down"],
-    ["duplicate","Duplicate track"], ["export","Export track WAV"], ["remove","Remove track"],
+    ["duplicate","Duplicate track"], ["stems","Separate stems"], ["export","Export track WAV"], ["remove","Remove track"],
   ].map(([key,label]) => {
     const b = document.createElement("button");
     b.type = "button";
@@ -169,6 +170,13 @@ export function createTrackMenu(root, enabled, perform) {
     title.textContent = track.name;
     menu.style.setProperty("--color",palette[track.color]);
     for (const b of actions) b.disabled = !enabled(track,b.dataset.trackAction);
+    place(anchor);
+    const focus = actions.filter(b=>!b.disabled).at(last ? -1 : 0);
+    if (!focus) return close(true);
+    focus.focus({preventScroll:true});
+    menu.scrollTop = last ? menu.scrollHeight : 0;
+  }
+  function place(anchor) {
     const bounds = root.getBoundingClientRect(), at = anchor.getBoundingClientRect();
     const top = Math.max(0,-bounds.top) + 4;
     const bottom = Math.min(innerHeight,bounds.bottom) - bounds.top - 4;
@@ -176,10 +184,12 @@ export function createTrackMenu(root, enabled, perform) {
     menu.hidden = false;
     menu.style.left = clamp(at.right - bounds.left + 5,4,bounds.width - menu.offsetWidth - 4) + "px";
     menu.style.top = clamp(at.top - bounds.top - 5,top,bottom - menu.offsetHeight) + "px";
-    const focus = actions.filter(b=>!b.disabled).at(last ? -1 : 0);
-    if (!focus) return close(true);
-    focus.focus({preventScroll:true});
-    menu.scrollTop = last ? menu.scrollHeight : 0;
+  }
+  function scroll(view) {
+    if (!current) return;
+    const r = current.anchor.getBoundingClientRect(), box = view.getBoundingClientRect();
+    if (r.bottom<=box.top || r.top>=box.bottom) return close();
+    place(current.anchor);
   }
   function attach(strip,track) {
     const anchor = document.createElement("button");
@@ -197,8 +207,13 @@ export function createTrackMenu(root, enabled, perform) {
       e.preventDefault();
       open(track,anchor,e.key === "ArrowUp");
     };
+    const name = strip.querySelector(".daw-name");
+    name.readOnly = true;
+    name.title = track.name+" · Track actions";
+    name.onclick = () => { if (name.readOnly) open(track,anchor); };
+    name.onblur = () => { name.readOnly = true; };
     strip.oncontextmenu = e => {
-      if (e.target.closest("input")) return;
+      if (e.target.closest("input:not([readonly])")) return;
       e.preventDefault();
       open(track,anchor);
     };
@@ -223,7 +238,7 @@ export function createTrackMenu(root, enabled, perform) {
   document.addEventListener("focusin",outside,true);
   window.addEventListener("blur",()=>close());
   window.addEventListener("resize",()=>close());
-  return { close, attach };
+  return { close, attach, scroll };
 }
 
 export const span = c => (c.last - c.first) / c.meta.rate;

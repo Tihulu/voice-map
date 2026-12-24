@@ -1,3 +1,4 @@
+import { stemPicker, splitChannel, stemTracks, sameMedia } from "./channel-stems.js";
 import { regionPanel } from "./region-panel.js";
 import { importAudio, peakEnvelope, mixdown, endTime, clamp } from "./media.js";
 import { Transport } from "./transport.js";
@@ -28,7 +29,9 @@ export function createArranger(root, options) {
   const output = [...root.querySelectorAll(".daw-master i")], status = $(".daw-status");
   let tracks = [], selected, bpm = 120, meter = 4, title = get("title").value;
   let plan = [], length = 0, extent = 16, drawId = 0, drag, playing, job;
-  let version = 0, serial = 0, saved = 0;
+  let version = 0, serial = 0, saved = 0, session = 0, placing = 0;
+  let takeQueue = Promise.resolve();
+  const hasTake = path => tracks.some(t=>t.takePath === path);
   const undo = [], redo = [], clips = new Map(), strips = new Map();
   const trackMenu = createTrackMenu(root,canEditTrack,editTrack);
   const beat = () => 60/bpm * (meter === 6 ? .5 : 1);
@@ -56,7 +59,7 @@ export function createArranger(root, options) {
     onTake: file => addFiles([file], recordStart),
   });
   const unsaved = () => saved !== version && !!tracks.length;
-  const busy = () => recording() || !!job || unsaved() || fill.busy();
+  const busy = () => !!placing || recording() || !!job || unsaved() || fill.busy();
   const snapshot = () => ({tracks:cloneTracks(tracks), selected, bpm, meter, title, version});
   function mark(prev = snapshot()) {
     undo.push(prev);
@@ -96,12 +99,13 @@ export function createArranger(root, options) {
   }
   // The timeline uses a bar-aligned right margin. Playback and WAV export
   // always stop at the last actual frame, never at the end of the grid.
-  function render() {
+  function render(keepPlayback = false) {
     trackMenu.close();
     cancelDrag();
     fill?.stop();
-    if (transport.playing) transport.pause();
+    if (transport.playing && !keepPlayback) transport.pause();
     plan = flatten(tracks);
+    if (keepPlayback) transport.syncTracks();
     length = endTime(plan);
     const bar = meter*beat();
     extent = Math.max(4, Math.ceil(length/bar + .25))*bar;
@@ -140,14 +144,21 @@ export function createArranger(root, options) {
       case "up": return index > 0;
       case "down": return index < tracks.length - 1;
       case "duplicate": return tracks.length < limit && plan.length + t.clips.length <= limit;
+      case "stems": return !job && !!options.separate && !!t.clips.length;
       case "export": return !job && !!t.clips.length;
       default: return true;
     }
   }
   function editTrack(t,action) {
     if (action === "export") return save(true,t);
+    if (action === "stems") {
+      fill.close();
+      options.beforeFill?.();
+      return stemPicker(root,t,options.fullStems !== false,(settings,count)=>separateTrack(t,settings,count));
+    }
     if (action === "rename") {
       const field = strips.get(t).querySelector(".daw-name");
+      field.readOnly = false;
       field.focus({preventScroll:true});
       field.select();
       return;
@@ -174,12 +185,42 @@ export function createArranger(root, options) {
     const row = strips.get(target);
     if (!row) return get("undo").focus({preventScroll:true});
     // Reveal the moved strip vertically without changing the horizontal zoom.
+    reveal(target);
+    row.querySelector("[data-track-menu]").focus({preventScroll:true});
+  }
+  function separateTrack(source,settings,count) {
+    if (!canEditTrack(source,"stems")) return say("Select this channel again.",true);
+    if (plan.length+count>limit || tracks.length+count>limit)
+      return say("A project supports up to 256 tracks and regions.",true);
+    const before = source.clips.map(c=>({...c}));
+    return run("Preparing "+source.name+"…",async signal=>{
+      const progress = (message,n)=>say(message+(Number.isFinite(n)?" · "+Math.round(n*100)+"%":""));
+      const layers = await splitChannel(source,settings,options.separate,progress,signal);
+      signal.throwIfAborted();
+      const index = tracks.findIndex(t=>t.id===source.id), t = tracks[index];
+      if (drag || !sameMedia(before,t))
+        throw Error("The channel changed during separation. Run it again on the current audio.");
+      if (layers.length!==count || plan.length+count>limit || tracks.length+count>limit)
+        throw Error("Could not add all stems. The source is unchanged.");
+      const next = stemTracks(t,layers);
+      mark();
+      t.mute = true;
+      t.solo = false;
+      tracks.splice(index+1,0,...next);
+      selected = next[0].clips[0].id;
+      render(true);
+      reveal(next[0]);
+      return "Added "+layers.map(x=>x.name).join(", ")+" · Original muted · Undo to restore";
+    });
+  }
+  function reveal(track) {
+    const row = strips.get(track);
+    if (!row || !scroll.clientHeight) return;
     const box = scroll.getBoundingClientRect(), r = row.getBoundingClientRect();
     const top = box.top + $(".daw-axis").offsetHeight;
     if (r.top < top) scroll.scrollTop -= top - r.top;
     else if (r.bottom > box.top + scroll.clientHeight)
       scroll.scrollTop += r.bottom - box.top - scroll.clientHeight;
-    row.querySelector("[data-track-menu]").focus({preventScroll:true});
   }
   function makeTrack(t,i) {
     const row = element("daw-track",lanes), color = palette[t.color];
@@ -307,7 +348,7 @@ export function createArranger(root, options) {
     });
   }
   new ResizeObserver(queue).observe(scroll);
-  scroll.addEventListener("scroll",()=>{ trackMenu.close(); queue(); },{passive:true});
+  scroll.addEventListener("scroll",()=>{ trackMenu.scroll(scroll); queue(); },{passive:true});
 
   function cancelDrag() {
     if (!drag) return;
@@ -457,7 +498,7 @@ export function createArranger(root, options) {
     render();
   };
 
-  async function run(label, action, opening = false) {
+  async function run(label, action, opening = false, propagate = false) {
     if (job || recording()) return say("Finish or cancel the current operation first.",true);
     trackMenu.close();
     const controller = new AbortController();
@@ -473,6 +514,7 @@ export function createArranger(root, options) {
     } catch (e) {
       if (controller.signal.aborted) say("Cancelled");
       else fail(e);
+      if (propagate) throw e;
     } finally {
       if (opening) $(".daw-transport").inert = $(".daw-edit").inert = scroll.inert = get("title").inert = false;
       job = null;
@@ -480,14 +522,66 @@ export function createArranger(root, options) {
     }
   }
   get("cancel").onclick = () => job?.controller.abort();
-  function add(newTracks) {
+  function add(newTracks, keepPlayback = false) {
     if (!newTracks.length) throw Error("No tracks to import.");
     if (plan.length+newTracks.length > limit) throw Error("A project supports up to 256 regions.");
     mark();
     tracks.push(...newTracks);
-    selected = newTracks[0].clips[0].id;
-    render();
+    if (!fill.isOpen()) selected = newTracks[0].clips[0].id;
+    render(keepPlayback);
     return newTracks.length+" added  ·  "+hint;
+  }
+  // Renders may complete while an import, separation, recording or another
+  // take batch is active. Serialize only insertion, never native generation.
+  function addTakes(items, stillCurrent) {
+    placing++;
+    const batch = takeQueue.then(async ()=>{
+      const verify = ()=>{
+        if (!stillCurrent()) throw Error("The arrangement changed. Nothing was added.");
+      };
+      while (job || recording() || drag) {
+        verify();
+        await new Promise(resolve=>setTimeout(resolve,150));
+      }
+      verify();
+      const unique = [...new Map(items.map(item=>[item.path,item])).values()];
+      const fresh = unique.filter(item=>!hasTake(item.path));
+      if (!fresh.length) return 0;
+      let added = 0;
+      await run("Adding music…",async signal=>{
+        const ready = [];
+        for (const item of fresh) {
+          verify();
+          const file = await item.load(signal);
+          const {blob,meta} = await importAudio(file,()=>transport.context(),signal);
+          const peaks = await peakEnvelope(blob,meta,signal,null,null,n=>say(item.name+" · "+Math.round(n*100)+"%"));
+          signal.throwIfAborted();
+          ready.push({item,blob,meta,peaks});
+        }
+        while (drag) {
+          signal.throwIfAborted();
+          await new Promise(resolve=>setTimeout(resolve,100));
+        }
+        verify();
+        signal.throwIfAborted();
+        const audible = !unique.some(item=>hasTake(item.path));
+        const next = ready.filter(v=>!hasTake(v.item.path)).map(({item,blob,meta,peaks},i)=>{
+          const gain = clamp(Number(item.gain)||0,-60,12);
+          const t = newTrack({blob,meta,peaks,name:item.name,mute:!audible||i>0,gain},tracks.length+i);
+          t.takePath = item.path; // Session only. Never include a local path in the saved project.
+          return t;
+        });
+        if (!next.length) return "Music already in the arrangement.";
+        if (tracks.length+next.length>limit) throw Error("A project supports up to 256 tracks.");
+        add(next, true);
+        added = next.length;
+        reveal(next[0]);
+        return added===1 ? "Added "+next[0].name : "Added "+added+" tracks · Alternative takes muted";
+      },false,true);
+      return added;
+    }).finally(()=>{placing--;});
+    takeQueue = batch.catch(()=>{});
+    return batch;
   }
   async function addFiles(files,start = 0) {
     if (!files.length) return;
@@ -515,6 +609,7 @@ export function createArranger(root, options) {
       const next = await unpackArrangement(file,signal);
       signal.throwIfAborted();
       fill.reset();
+      session++;
       ({tracks,title,bpm,meter} = next);
       version = saved = ++serial;
       undo.length = redo.length = 0;
@@ -582,7 +677,7 @@ export function createArranger(root, options) {
     addFiles([...e.dataTransfer.files]);
   };
   document.addEventListener("keydown", e => {
-    if (!root.getClientRects().length || e.target.closest("input,textarea,select,summary,[contenteditable=true]") ||
+    if (!root.getClientRects().length || root.querySelector(".daw-stems[open]") || e.target.closest("input,textarea,select,summary,[contenteditable=true]") ||
         e.altKey || job?.opening || (options.blockKeys?.())) return;
     const key = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
     if (key==="escape" && fill.isOpen()) {
@@ -599,6 +694,6 @@ export function createArranger(root, options) {
     get(action).click();
   });
   render();
-  return { busy, recording, addFiles, refresh:queue, closeFill:fill.close,
+  return { busy, recording, addFiles, addTakes, hasTake, sessionId:()=>session, refresh:queue, closeFill:fill.close,
     pause:()=>{ trackMenu.close(); fill.stop(); transport.pause(); }, toolsButton:get("tools") };
 }
