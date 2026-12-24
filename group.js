@@ -2,7 +2,7 @@ import { clamp, WaveWriter } from "./media.js";
 import {
   dot, normalized, recording, speechPlan, speakerName, exportSpeakers,
 } from "./speakers.js";
-import { crossfade, withSeparator } from "./duet.js";
+import { crossfade, separateDuet, withSeparator } from "./duet.js";
 
 const rate = 16000, size = 3 * rate, hop = 2.25 * rate;
 
@@ -31,7 +31,7 @@ async function describe(samples, encode) {
 // A second pass on either branch can resolve a quieter pair. Evaluate both
 // branches before choosing which one to keep when there are only three seats.
 // Never create an output from a copy of its sibling or a residual noise floor.
-export async function cascade(x, limit, split, encode, retention) {
+export async function cascade(x, limit, split, encode, retention, refine=false) {
   if (limit === 1) return [await describe(x,encode)];
   const pair = await split(x, limit===2 ? retention : 0);
   if (evidence(pair) < 0.009) return [await describe(x,encode)];
@@ -39,23 +39,42 @@ export async function cascade(x, limit, split, encode, retention) {
   for (const source of pair) roots.push(await describe(source,encode));
   if (limit === 2) return roots;
 
-  const choices = [];
-  for (const root of roots) {
+  async function candidate(root, threshold) {
     const children = await split(root.samples);
     const balance = evidence(children);
-    if (balance < 0.035) continue;
+    if (balance < threshold) return null;
     const left = await describe(children[0],encode);
     const right = await describe(children[1],encode);
-    if (!left.voice || !right.voice) continue;
+    if (!left.voice || !right.voice) return null;
     const similarity = dot(left.voice,right.voice);
-    if (similarity > 0.69) continue;
-    choices.push({root, children:[left,right], score:balance*(1-similarity)});
+    if (similarity > 0.69) return null;
+    return {root, children:[left,right], score:balance*(1-similarity)};
+  }
+  const choices = [];
+  for (const root of roots) {
+    const choice = await candidate(root,0.035);
+    if (choice) choices.push(choice);
   }
   choices.sort((a,b)=>b.score-a.score);
   const result = roots.slice();
   for (const {root,children} of choices) {
     if (result.length >= limit) break;
     result.splice(result.indexOf(root),1,...children);
+  }
+  // A 1 + 3 first split needs one more level on the crowded side. Require
+  // stronger evidence here to avoid treating fragments as a fourth person.
+  if (refine && limit===4 && choices.length===1) {
+    let best;
+    for (const source of choices[0].children) {
+      const choice = await candidate(source,0.08);
+      if (!choice || choice.score <= (best?.score ?? 0)) continue;
+      const others = result.filter(s=>s!==source);
+      const repeated = choice.children.some(child=>others.some(other=>
+        Math.abs(correlation(child.samples,other.samples)) > 0.8 ||
+        (other.voice && dot(child.voice,other.voice)>0.69)));
+      if (!repeated) best=choice;
+    }
+    if (best) result.splice(result.indexOf(best.root),1,...best.children);
   }
   return result;
 }
@@ -169,7 +188,7 @@ async function crowded(pair,encode) {
   return !!(left.voice && right.voice && dot(left.voice,right.voice)<0.5);
 }
 async function render(track, plan, retention, progress, checkpoint, split, encode, gpu) {
-  const { length, requested }=plan;
+  const { length, requested, continuous=false }=plan;
   const profiles=plan.profiles.map(v=>v.slice());
   const limit=requested || 8;
   // A second split without any identity anchors often produces fragments
@@ -183,12 +202,13 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
   const missing=!profiles.length || (requested>profiles.length && !plan.overlaps.length && (!plan.scan || length<=size*2));
   const ceiling=requested || Math.max(simultaneous,profiles.length);
   for (let w=0;w<count;w++) {
-    const fraction=0.36+0.64*w/count;
+    const fraction=continuous ? w/count : 0.36+0.64*w/count;
     await checkpoint?.(fraction);
     const now=performance.now(), start=position(w);
     const remaining=w>1 ? elapsed*(count-w)/w : 0;
     const eta=remaining>=60000 ? " · ~"+Math.ceil(remaining/60000)+" min left" : "";
-    progress((gpu?"WebGPU / WASM":"WASM")+" · matching voices · "+(w+1)+" / "+count+eta,fraction);
+    const job=continuous ? "separating up to "+requested+" voices" : "matching voices";
+    progress((gpu?"WebGPU / WASM":"WASM")+" · "+job+" · "+(w+1)+" / "+count+eta,fraction);
     const x=await recording(track,start,size);
     const turns=speech(start,start+size), mixed=overlap(start,start+size);
     const channels=Array.from({length:limit},()=>new Float32Array(size));
@@ -203,7 +223,11 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
       firstPass=await split(x);
       extra=await crowded(firstPass,encode);
     }
-    if ((mixed.length || missing || extra) && audible) {
+    if (continuous && audible) {
+      const sources=await cascade(x,simultaneous,split,encode,0,true);
+      const lanes=route(sources,profiles,pending,[],ceiling);
+      for (let j=0;j<sources.length;j++) channels[lanes[j]].set(sources[j].samples);
+    } else if ((mixed.length || missing || extra) && audible) {
       const reuse=(input,amount)=>firstPass&&input===x?firstPass:split(input,amount);
       const sources=await cascade(x,simultaneous,reuse,encode,retention);
       // Preserve clean solo turns. Feather the transition into the acoustic
@@ -230,6 +254,19 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
     elapsed+=performance.now()-now;
   }
   return bank.finish();
+}
+
+// A shared mic may contain no solo turns. In this mode every audible window
+// is separated directly, without the diarization pass or its overlap gate.
+export async function separateOverlap(track,settings,progress,weights,checkpoint,separator=withSeparator) {
+  const requested=Number(settings?.count);
+  if (![2,3,4].includes(requested)) throw Error("Choose 2, 3 or 4 overlapping voices.");
+  if (requested===2) return separateDuet(track,settings,progress,weights,checkpoint);
+  const length=Math.round(track.meta.frames*rate/track.meta.rate);
+  if (length<0.4*rate) throw Error("Choose at least 0.4 seconds of speech.");
+  const plan={length,requested,continuous:true,profiles:[],turns:[],overlaps:[]};
+  return separator(settings,progress,weights,(split,encode,gpu)=>
+    render(track,plan,0,progress,checkpoint,split,encode,gpu));
 }
 
 export async function separateGroup(track,settings,progress,weights,checkpoint) {

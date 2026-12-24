@@ -669,6 +669,7 @@ function strategy(options, active, set) {
 const conversation = {
   mode: "group",
   count: 0,
+  overlapCount: null,
   scan: true,
   soloRetention: 0.75,
   clean: false,
@@ -742,6 +743,8 @@ function speakers(p, t) {
     return;
   }
   const mode = conversation.mode;
+  const voices = conversation.overlapCount ??
+    ([2,3,4].includes(conversation.count) ? conversation.count : 2);
   p.append(
     node("h3", "Separate a conversation"),
     strategy(
@@ -753,9 +756,9 @@ function speakers(p, t) {
           "audio-lines",
         ],
         [
-          "twoVoices",
-          "Two voices",
-          "Both people can talk at once.",
+          "overlap",
+          "Overlapping voices",
+          "Separate 2–4 people talking at once.",
           "users-round",
         ],
         [
@@ -798,11 +801,27 @@ function speakers(p, t) {
       tweaks("Separation settings",
       slider("Keep solo speech · two voices",conversation.soloRetention,0,1,.05,v=>conversation.soloRetention=v,pct),
       textLine("First use downloads speech models. A short preview estimates only the people in that excerpt.")));
-  } else if (mode === "twoVoices") {
+  } else if (mode === "overlap") {
+    const choices = actionRow(
+      [2,3,4].map(n=>[n,n+" voices"]),
+      voices,
+      (n)=>{
+        conversation.overlapCount=n;
+        inspector();
+        p.querySelector('.voiceCount [aria-pressed="true"]')?.focus({preventScroll:true});
+      },
+    );
+    choices.classList.add("voiceCount");
+    choices.setAttribute("role","group");
+    choices.setAttribute("aria-label","Simultaneous voices");
     p.append(
-      textLine(
-        "Separates two overlapping voices from a shared mic. Try a short preview first. About 47 MB on first use.",
-      ),
+      node("h3","Simultaneous voices"),
+      choices,
+      textLine(voices===2
+        ? "For two people sharing one mic. Preview a busy section first."
+        : "Experimental. Checks every section for up to "+voices+" voices. Voices can bleed or switch tracks. Preview a busy section first."),
+    );
+    if (voices===2) p.append(
       tweaks(
         "Separation settings",
         slider(
@@ -822,7 +841,7 @@ function speakers(p, t) {
       textLine(
         t.meta.channels === 2
           ? "Keeps left and right microphones separate at the recording’s sample rate."
-          : "This is a mono recording. Use Two voices for a single shared microphone.",
+          : "This is a mono recording. Choose Overlapping voices for a shared mic.",
       ),
     );
   }
@@ -840,12 +859,12 @@ function speakers(p, t) {
         op: mode,
         track: source,
         settings: { soloRetention: conversation.soloRetention, scan: conversation.scan },
-        count: conversation.count,
+        count: mode === "overlap" ? voices : conversation.count,
       },
       signal,
     );
-    if (mode === "twoVoices")
-      parts.forEach((v, i) => (v.name = i ? "Speaker B" : "Speaker A"));
+    if (mode === "overlap")
+      parts.forEach((v, i) => (v.name = "Speaker " + "ABCD"[i]));
     if (mode !== "speakers" && conversation.clean) {
       for (const x of parts) {
         const meta = await inspectWave(x.blob);
@@ -873,11 +892,14 @@ function speakers(p, t) {
       ? "Separate selection"
       : mode === "speakers"
         ? "Separate speakers"
+        : mode === "overlap" ? "Separate "+voices+" voices"
         : mode === "group" ? "Separate voices" : "Create two tracks",
     () =>
       work("Separating voices…", async (signal) => {
         const results = await separate(await effectInput(t, signal), signal);
         await insertSeparation(t, results, signal, true);
+        if (mode==="overlap" && results.length<voices)
+          return "Separated "+results.length+" of "+voices+" voices. Try a passage with clearer speech.";
         return (
           results.length + " channels aligned. Select a channel to edit it."
         );
@@ -1428,7 +1450,7 @@ async function processAudio(data, signal) {
     });
     const pause = $("pauseJob");
     let paused = false;
-    if (["twoVoices","group","speakers","split"].includes(data.op)) {
+    if (["overlap","group","speakers","split"].includes(data.op)) {
       pause.hidden = false;
       pause.disabled = false;
       pause.textContent = "Pause";

@@ -333,11 +333,15 @@ self.onmessage = async ({ data }) => {
         weights,
         checkpoint,
       );
-    } else if (data.op === "twoVoices") {
-      const { separateDuet } = await import("./duet.js");
-      tracks = await separateDuet(
+    } else if (data.op === "overlap" || data.op === "twoVoices") {
+      const { separateOverlap } = await import("./group.js");
+      tracks = await separateOverlap(
         data.track,
-        { ...data.settings, device: data.device },
+        {
+          ...data.settings,
+          count: data.op === "twoVoices" ? 2 : data.count ?? data.settings?.count,
+          device: data.device,
+        },
         progress,
         weights,
         checkpoint,
