@@ -132,7 +132,12 @@ async function run(){
  await click(page.getByRole("button",{name:"Preview 6 s",exact:true}));
  const file=path.join(models,hash+".bin");
  assert.equal(crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex"),hash);
- await context.setOffline(true);
+ // Scope the network override to the mixer. A browser-wide Playwright
+ // override can affect newly created loopback targets during startup.
+ const netOverride = await context.newCDPSession(page);
+ await netOverride.send("Network.enable");
+ await netOverride.send("Network.emulateNetworkConditions",{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
+ assert.equal(await page.evaluate(()=>navigator.onLine),false);
  await click(page.getByRole("button",{name:"Enhance voice",exact:true}));
  assert.equal(await page.locator(".lane").count(),2);
  for(let i=0;i<2;i++)await click(page.locator("#saveProject"));
@@ -169,14 +174,22 @@ async function run(){
  assert.equal(await page.locator('#console [data-fader="gain"] input').first().inputValue(),"-6");
  assert.equal(fs.readdirSync(exportsDir).filter(x=>x.endsWith(".vmap")).length,3);
  console.log("PASS · Electron with two offline speech jobs, a concurrent project save and live faders");
- await context.setOffline(false);
+ await netOverride.send("Network.emulateNetworkConditions",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+ await netOverride.detach();
  console.log("Connectivity restored after offline saves");
  const deadline=setTimeout(()=>{ console.error("Production window stalled",context.pages().length); try {process.kill(-child.pid,"SIGKILL")} catch {} process.exit(1); },65000);
+ const localAsset = request => {
+   const url = new URL(request.url());
+   if(url.hostname==="127.0.0.1")return url.pathname;
+ };
+ context.on("request", r=>{const f=localAsset(r);if(f)console.log("GET",f)});
+ context.on("requestfinished", r=>{const f=localAsset(r);if(f)console.log("DONE",f)});
+ context.on("requestfailed", r=>{const f=localAsset(r);if(f)console.log("FAIL",f,r.failure()?.errorText)});
  const studioReady = context.waitForEvent("page", {timeout:30000});
  const logWindows = setInterval(()=>{
     for(const p of context.pages()){
       console.log("Window state", p.url().split("#")[0].split("?")[0].slice(0,39));
-      p.evaluate(()=>[document.readyState,document.visibilityState,!!document.querySelector(".vm-daw [data-play]"),!!document.querySelector("#musicEditor canvas")]).then(v=>console.log("DOM", v)).catch(()=>{});
+      p.evaluate(()=>[document.readyState,document.visibilityState,!!document.querySelector(".vm-daw [data-play]"),!!document.querySelector("#musicEditor canvas"),typeof window.navigateProduction,typeof window.productionBusy,performance.getEntriesByType("resource").map(r=>new URL(r.name).pathname).slice(-20)]).then(v=>console.log("DOM", v)).catch(()=>{});
     }
  },5000);
  const clickTool = async view => {
