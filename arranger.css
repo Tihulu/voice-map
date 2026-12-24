@@ -603,4 +603,5 @@ dialog#musicDesk::backdrop { background:#090c10e8; }
 .vm-daw .daw-stems [data-stem-run]:enabled:hover { background:#9cf4da; color:#12332c; }
 .vm-daw .daw-name[readonly] { cursor:pointer; }
 .vm-daw .daw-name[readonly]:hover { color:var(--color); }
+.vm-daw .daw-track-menu [data-track-action^=send],
 .vm-daw .daw-track-menu [data-track-action=stems] { color:#b9c9ff; }

@@ -34,6 +34,7 @@ export function stemPicker(root, track, full, start) {
     for (const [i,b] of buttons.entries()) {
       b.hidden = i>=labels.length;
       b.textContent = labels[i] || "";
+      b.setAttribute("aria-label",b.textContent);
       b.setAttribute("aria-pressed",String(selected.has(i)));
       b.disabled = selected.size===1 && selected.has(i);
     }
@@ -102,4 +103,35 @@ export function stemTracks(source, layers) {
     const name = source.name.slice(0,96-layer.name.length).trimEnd()+" · "+layer.name;
     return newTrack({...layer,name,gain,pan,mute,solo},source.color+i+1);
   });
+}
+
+// Prepare the complete take before touching the timeline. Keep its original
+// audio for comparison, but never play a mix on top of its own stems.
+export function takeWidth(mode = "mix",layers) {
+  if (mode === "layers") {
+    if (!Array.isArray(layers) || !layers.length || layers.length>12 ||
+        layers.some(x=>!x.path || typeof x.load!=="function") ||
+        new Set(layers.map(x=>x.path)).size!==layers.length)
+      throw Error("Incomplete set of instrument tracks.");
+    return 1+layers.length;
+  }
+  if (mode === "mix") return 1;
+  if (mode === "pair") return 3;
+  if (mode === "four") return 5;
+  throw Error("Choose a supported track layout.");
+}
+
+export async function takeTracks(track,mode,options,progress,signal) {
+  signal.throwIfAborted();
+  const width = takeWidth(mode);
+  if (width === 1) return [track];
+  if (!options.separate || (mode === "four" && options.fullStems === false))
+    throw Error("Open the desktop app to use this stem layout.");
+  const settings = mode === "pair" ? {mode:"pair"} : {mode:"custom",selected:[...parts]};
+  const layers = await splitChannel(track,settings,options.separate,progress,signal);
+  signal.throwIfAborted();
+  const expected = mode === "pair" ? ["Vocals","Instrumental"] : parts;
+  if (layers.length !== width - 1 || !expected.every(name=>layers.some(layer=>layer.name===name)))
+    throw Error("The separator did not return every requested stem.");
+  return [{...track,mute:true,solo:false}, ...stemTracks(track,layers)];
 }

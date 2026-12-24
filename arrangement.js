@@ -79,7 +79,7 @@ function bounds(first, last, frames) {
 
 // Keep the ordinary .vmap playback rows compatible with the main editor.
 // Blob parts reference the unchanged bytes, preserving float and AIFF data.
-function trimmed(clip) {
+export function trimmed(clip) {
   const { blob, meta: m, first, last } = clip;
   if (first === 0 && last === m.frames) return blob;
   if (m.container) return sliceAiff(clip, first, last);

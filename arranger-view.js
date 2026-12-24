@@ -122,7 +122,7 @@ export const palette = ["#62e1bb","#86afff","#f9bb76","#cb9cff","#ff909c","#71d8
 
 // Keep the menu outside the scrolling canvas so the last track and narrow
 // windows have the same controls. Never interpolate a user-entered name.
-export function createTrackMenu(root, enabled, perform) {
+export function createTrackMenu(root, enabled, perform, send) {
   const menu = document.createElement("div");
   menu.className = "daw-track-menu";
   menu.setAttribute("role","menu");
@@ -134,14 +134,17 @@ export function createTrackMenu(root, enabled, perform) {
   let current;
   const actions = [
     ["rename","Rename track"], ["up","Move up"], ["down","Move down"],
-    ["duplicate","Duplicate track"], ["stems","Separate stems"], ["export","Export track WAV"], ["remove","Remove track"],
+    ["duplicate","Duplicate track"], ["stems","Separate stems"],
+    ...(send ? [["send","Copy to editor"],["send-all","Copy all to editor"]] : []),
+    ["export","Export track WAV"], ["remove","Remove track"],
   ].map(([key,label]) => {
     const b = document.createElement("button");
     b.type = "button";
     b.setAttribute("role","menuitem");
     b.tabIndex = -1;
     b.dataset.trackAction = key;
-    b.innerHTML = icon(key === "remove" ? "delete" : key);
+    b.innerHTML = icon(key === "remove" ? "delete" : key.startsWith("send") ? "wave" : key);
+    if (key.startsWith("send")) b.title = "Append to the main editor. Each channel becomes one track, including gaps.";
     b.append(label);
     if (key === "export") b.title = "Aligned from zero to project end, with volume and pan. Ignores mute and solo.";
     if (key === "remove") b.title = "Remove all clips on this track. Undo to restore.";

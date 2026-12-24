@@ -1,4 +1,5 @@
-import { stemPicker, splitChannel, stemTracks, sameMedia } from "./channel-stems.js";
+import { arrangementTransfer, readTransfer } from "./transfer.js";
+import { stemPicker, splitChannel, stemTracks, takeTracks, takeWidth, sameMedia } from "./channel-stems.js";
 import { regionPanel } from "./region-panel.js";
 import { importAudio, peakEnvelope, mixdown, endTime, clamp } from "./media.js";
 import { Transport } from "./transport.js";
@@ -33,7 +34,7 @@ export function createArranger(root, options) {
   let takeQueue = Promise.resolve();
   const hasTake = path => tracks.some(t=>t.takePath === path);
   const undo = [], redo = [], clips = new Map(), strips = new Map();
-  const trackMenu = createTrackMenu(root,canEditTrack,editTrack);
+  const trackMenu = createTrackMenu(root,canEditTrack,editTrack,!!options.send);
   const beat = () => 60/bpm * (meter === 6 ? .5 : 1);
   const snap = t => {
     const v = get("snap").value;
@@ -144,12 +145,23 @@ export function createArranger(root, options) {
       case "up": return index > 0;
       case "down": return index < tracks.length - 1;
       case "duplicate": return tracks.length < limit && plan.length + t.clips.length <= limit;
+      case "send": return !job && !!options.send && !!t.clips.length;
+      case "send-all": return !job && !!options.send && !!plan.length;
       case "stems": return !job && !!options.separate && !!t.clips.length;
       case "export": return !job && !!t.clips.length;
       default: return true;
     }
   }
   function editTrack(t,action) {
+    if (action === "send" || action === "send-all") {
+      const sources = action==="send" ? [t] : tracks.filter(x=>x.clips.length);
+      return run("Copying to editor…",async signal=>{
+        const file = await arrangementTransfer(sources,signal,
+          (name,n)=>say("Preparing "+name+" · "+Math.round(n*100)+"%"));
+        await options.send(file,signal);
+        return "Copied "+sources.length+(sources.length===1?" track":" tracks")+" to editor.";
+      });
+    }
     if (action === "export") return save(true,t);
     if (action === "stems") {
       fill.close();
@@ -544,19 +556,58 @@ export function createArranger(root, options) {
         await new Promise(resolve=>setTimeout(resolve,150));
       }
       verify();
-      const unique = [...new Map(items.map(item=>[item.path,item])).values()];
-      const fresh = unique.filter(item=>!hasTake(item.path));
+      const unique = [...new Map(items.map(item=>[item.key || item.path,item])).values()];
+      // A fixed seed can return the same guide with a different set of
+      // instruments. Check every requested file, including on the final commit.
+      const missing = item=>{
+        const count=takeWidth(item.outputMode,item.layers);
+        if (item.outputMode!=="layers") return hasTake(item.key || item.path) ? 0 : count;
+        return Number(!hasTake(item.path))+item.layers.filter(part=>!hasTake(part.path)).length;
+      };
+      const fresh = unique.filter(missing);
       if (!fresh.length) return 0;
+      const width = fresh.reduce((n,item)=>n+missing(item),0);
+      if (Math.max(tracks.length,plan.length)+width>limit)
+        throw Error("Not enough space for all takes and stems (256 tracks and regions maximum).");
       let added = 0;
       await run("Adding music…",async signal=>{
         const ready = [];
+        let color = tracks.length;
         for (const item of fresh) {
           verify();
+          const progress = (message,n)=>say(item.name+" · "+message+(Number.isFinite(n)?" · "+Math.round(n*100)+"%":""));
           const file = await item.load(signal);
           const {blob,meta} = await importAudio(file,()=>transport.context(),signal);
-          const peaks = await peakEnvelope(blob,meta,signal,null,null,n=>say(item.name+" · "+Math.round(n*100)+"%"));
-          signal.throwIfAborted();
-          ready.push({item,blob,meta,peaks});
+          const peaks = await peakEnvelope(blob,meta,signal,null,null,n=>progress("Reading",n));
+          verify();
+          const gain = clamp(Number(item.gain)||0,-60,12);
+          const t = newTrack({blob,meta,peaks,name:item.name,gain},color);
+          t.takePath = item.key || item.path;
+          t.takeSource = item.path; // Session only. Never include a local path in the saved project.
+          try {
+            let group;
+            if (item.outputMode==="layers") {
+              group=[{...t,mute:true,solo:false}];
+              for (const part of item.layers) {
+                if (hasTake(part.path)) continue;
+                verify();
+                signal.throwIfAborted();
+                progress("Loading "+part.name);
+                const layer=await importAudio(await part.load(signal),()=>transport.context(),signal);
+                if (Math.abs(layer.meta.frames/layer.meta.rate - meta.frames/meta.rate)>1/meta.rate)
+                  throw Error("An instrument has a different duration from its guide.");
+                const peaks=await peakEnvelope(layer.blob,layer.meta,signal);
+                const channel=newTrack({...layer,peaks,name:part.name,gain:-3},color+group.length);
+                channel.takePath=part.path;
+                group.push(channel);
+              }
+            } else group = await takeTracks(t,item.outputMode,options,progress,signal);
+            ready.push(group);
+            color += group.length;
+          } catch (error) {
+            signal.throwIfAborted();
+            throw Error(item.name+" · "+error.message+" No tracks added. Check Latest takes.");
+          }
         }
         while (drag) {
           signal.throwIfAborted();
@@ -564,18 +615,21 @@ export function createArranger(root, options) {
         }
         verify();
         signal.throwIfAborted();
-        const audible = !unique.some(item=>hasTake(item.path));
-        const next = ready.filter(v=>!hasTake(v.item.path)).map(({item,blob,meta,peaks},i)=>{
-          const gain = clamp(Number(item.gain)||0,-60,12);
-          const t = newTrack({blob,meta,peaks,name:item.name,mute:!audible||i>0,gain},tracks.length+i);
-          t.takePath = item.path; // Session only. Never include a local path in the saved project.
-          return t;
+        const next = ready.flatMap((group,i)=>{
+          const item=fresh[i];
+          const prior=tracks.find(t=>t.takePath===(item.key || item.path));
+          if (prior && item.outputMode!=="layers") return [];
+          const alternate=tracks.some(t=>t.takeSource===item.path && t.takePath!==(item.key || item.path));
+          if (item!==unique[0] || alternate || (prior && !prior.mute))
+            for (const t of group) t.mute=true;
+          return group.filter(t=>!t.takePath || !hasTake(t.takePath));
         });
         if (!next.length) return "Music already in the arrangement.";
         if (tracks.length+next.length>limit) throw Error("A project supports up to 256 tracks.");
         add(next, true);
         added = next.length;
         reveal(next[0]);
+        if (width>fresh.length) return "Added "+added+" tracks · Original mixes muted · Undo to remove";
         return added===1 ? "Added "+next[0].name : "Added "+added+" tracks · Alternative takes muted";
       },false,true);
       return added;
@@ -644,10 +698,25 @@ export function createArranger(root, options) {
   get("project").onchange = e => { open(e.target.files[0]); e.target.value = ""; };
   get("import").onclick = get("add").onclick = () => get("files").click();
   get("files").onchange = e => { addFiles([...e.target.files]); e.target.value = ""; };
-  if (options.copy) get("copy").onclick = () => run("Copying audio…",async () => {
-    const sources = options.copy();
-    return add(sources.map(t=>newTrack(t,t.color)));
-  });
+  // The standalone editor can share immutable blobs and peak maps.
+  // Electron validates the complete snapshot before a single undo point.
+  async function receive(source,external) {
+    if (drag || job || recording()) throw Error("Finish the current operation in Music production first.");
+    return run("Copying editor tracks…",async local=>{
+      const signal = external ? AbortSignal.any([local,external]) : local;
+      const incoming = Array.isArray(source) ? source : await readTransfer(source,signal,
+        limit - Math.max(tracks.length,plan.length),
+        (name,n)=>say("Reading "+name+" · "+Math.round(n*100)+"%"));
+      signal.throwIfAborted();
+      if (drag) throw Error("Finish moving the region and try again.");
+      if (tracks.length+incoming.length>limit) throw Error("A project supports up to 256 tracks.");
+      const next = incoming.map(t=>newTrack(t,t.color));
+      add(next,true);
+      reveal(next[0]);
+      return "Copied "+next.length+(next.length===1?" track":" tracks")+" from editor.";
+    },false,true);
+  }
+  if (options.copy) get("copy").onclick = () => receive(options.copy()).catch(fail);
   fill = regionPanel({
     root, get, options, message:say, pause:()=>transport.pause(), onState:state,
     session:()=>({tracks,item:clips.get(selected),range:transport.range,bpm,meter,
@@ -694,6 +763,6 @@ export function createArranger(root, options) {
     get(action).click();
   });
   render();
-  return { busy, recording, addFiles, addTakes, hasTake, sessionId:()=>session, refresh:queue, closeFill:fill.close,
+  return { busy, recording, receive, addFiles, addTakes, hasTake, sessionId:()=>session, refresh:queue, closeFill:fill.close,
     pause:()=>{ trackMenu.close(); fill.stop(); transport.pause(); }, toolsButton:get("tools") };
 }

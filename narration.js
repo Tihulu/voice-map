@@ -48,6 +48,12 @@ export const narrators = Object.fromEntries(
   Object.entries(voices).map(([id, voice]) => [id, voice.label]),
 );
 
+export function narratorAsset(id) {
+  if (!Object.hasOwn(voices, id)) throw Error("Choose a supported narrator.");
+  const voice = voices[id];
+  return [voice.url ?? voiceRoot + voice.path, voice.sha];
+}
+
 async function phonemizer(language) {
   async function asset(ext) {
     const url = new URL("./vendor/piper_phonemize." + ext, import.meta.url);
@@ -135,10 +141,7 @@ export async function narrate(settings, progress, ort) {
     : text);
   progress("WASM · preparing " + voice.label);
   const phonemes = await phonemizer(voice.espeak);
-  const model = await weights(voice.label, progress, [
-    voice.url ?? voiceRoot + voice.path,
-    voice.sha,
-  ]);
+  const model = await weights(voice.label, progress, narratorAsset(language));
   const session = await ort.InferenceSession.create(model, {
     executionProviders: ["wasm"],
     enableCpuMemArena: false,
