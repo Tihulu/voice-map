@@ -60,7 +60,7 @@ jobs:
           assert request["lm_model"] == "acestep-5Hz-lm-0.6B-Q8_0.gguf"
           assert [p.name for p in pathlib.Path("models").iterdir()] == [request["lm_model"]]
           # Keep only this test run repeatable, without changing application defaults.
-          request["lm_seed"] = 42
+          request["lm_seed"] = 43 if (here/"request-ok").exists() else 42
           request_path.write_text(json.dumps(request,ensure_ascii=False),encoding="utf-8")
           (here/"request-ok").touch()
           run = subprocess.run([here/"native-lm", *sys.argv[1:]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -85,6 +85,7 @@ jobs:
           assert result["language"] == "tr" and result["plannerModel"] == "acestep-5Hz-lm-0.6B-Q8_0"
           text = result["lyrics"].strip()
           assert text and "\ufffd" not in text and "\x00" not in text
+          assert sum(c in "çÇğĞıİöÖşŞüÜ" for c in text) >= 2, "Insufficient Turkish language evidence"
           assert len(list((folder/"models").rglob("*.gguf"))) == 1
           print("PASS · Turkish prompt reached the local text model. Draft characters:",len(text),
                 "lines:",len(text.splitlines()),"Turkish letters:",sum(c in "çÇğĞıİöÖşŞüÜ" for c in text))

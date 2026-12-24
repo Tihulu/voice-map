@@ -32,7 +32,7 @@ class Lyrics(unittest.TestCase):
             self.assertEqual(data["lm_temperature"], 1.2)
             self.assertEqual(data["vocal_language"], "tr")
             self.assertIn("İzmir", data["caption"])
-            self.assertIn("Turkish", data["caption"])
+            self.assertIn("Türkçe", data["caption"])
 
     def test_invalid_requests(self):
         for override in [
@@ -87,6 +87,34 @@ class Lyrics(unittest.TestCase):
             send.assert_called_once_with(lyrics="fixture text", language="de", plannerModel=PLANNER)
         self.assertEqual(len(folders), 1)
         self.assertFalse(folders[0].exists())
+
+    def test_turkish_retry(self):
+        self.assertFalse(lyrics.turkish_signals("[Chorus] The train to İzmir leaves at noon."))
+        self.assertTrue(lyrics.turkish_signals("ben sen biz"))
+        self.assertTrue(lyrics.turkish_signals("İzmir'de bugün yağmur yağıyor."))
+        binary = root / "ace-lm"
+        binary.touch()
+        weight = root / (PLANNER + ".gguf")
+        weight.touch()
+        attempts = []
+        def complete(exe, folder, context):
+            req = json.loads((folder / "draft.json").read_text())
+            self.assertEqual(req["vocal_language"], "tr")
+            self.assertEqual(req["lm_mode"], "inspire")
+            self.assertFalse((folder / "draft0.json").exists())
+            attempts.append(req)
+            text = "İzmir'de bugün yağmur yağıyor." if len(attempts)==2 else "Wrong language"
+            (folder / "draft0.json").write_text(json.dumps({"lm_mode":"inspire", "lyrics":text}))
+        with patch.dict(os.environ, VM_MUSIC_BIN=str(binary)), patch.object(lyrics,"fetch_music",return_value=weight), \
+                patch.object(lyrics, "run_planner",side_effect=complete), patch.object(lyrics,"result") as send:
+            lyrics.draft(dict(topic="İzmir", language="tr"))
+            self.assertEqual(len(attempts),2)
+            self.assertNotEqual(attempts[0]["caption"],attempts[1]["caption"])
+            self.assertIn("yağmur",send.call_args.kwargs["lyrics"])
+            with self.assertRaisesRegex(ValueError,"Turkish"):
+                lyrics.draft(dict(topic="İzmir", language="tr"))
+            self.assertEqual(len(attempts),4)
+            self.assertEqual(send.call_count,1)
 
     def test_device_routes(self):
         for platform, route, codes in [

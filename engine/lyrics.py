@@ -48,7 +48,8 @@ def request_for(args):
     return dict(
         lm_mode="inspire", lm_model=planner + ".gguf",
         lm_temperature=temperature, lm_seed=secrets.randbelow(2**31),
-        caption=f"Write original lyrics in {name} about: {topic.strip()}",
+        caption=(f"{topic.strip()} konulu, tamamı Türkçe, kıtaları ve nakaratı olan özgün bir şarkı."
+                 if code == "tr" else f"Write original lyrics in {name} about: {topic.strip()}"),
         vocal_language=code,
     )
 
@@ -95,6 +96,19 @@ def run_planner(binary, folder, context):
         cpu = True
 
 
+def turkish_signals(text):
+    """Retry obvious language mismatches without requiring accents on every line."""
+    body = re.sub(r"\[[^\]\n]*\]", " ", text).replace("İ", "i").lower()
+    words = re.findall(r"[^\W\d_]+", body)
+    accented = sum(any(c in word for c in "çğıöşü") for word in words)
+    common = set(words) & {
+        "ben", "sen", "o", "biz", "seni", "beni", "benim", "senin", "bana", "sana",
+        "bir", "bu", "ve", "de", "da", "ne", "gibi", "hep", "var", "yok", "ile",
+        "kalbim", "gece", "her", "zaman", "yine", "yol", "ama", "bile", "kadar",
+    }
+    return accented >= max(2, len(words) // 25) or len(common) >= 3
+
+
 def draft(args):
     request = request_for(args)
     planner = request["lm_model"].removesuffix(".gguf")
@@ -109,12 +123,22 @@ def draft(args):
         # render model or decoder is needed for an inspire request.
         (folder / "models").mkdir()
         (folder / "models" / request["lm_model"]).symlink_to(weight.absolute())
-        (folder / "draft.json").write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
-        # Allow 2048 response tokens plus input and instruction overhead.
-        context = min(8192, max(4096, 2560 + len(request["caption"].encode())))
-        run_planner(binary, folder, context)
         out = folder / "draft0.json"
-        if not out.is_file() or out.stat().st_size > 512 * 1024:
-            raise ValueError("The local planner returned no readable lyric draft.")
-        lyrics = text_from(json.loads(out.read_text(encoding="utf-8")))
+        for attempt in range(2):
+            (folder / "draft.json").write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
+            context = min(8192, max(4096, 2560 + len(request["caption"].encode())))
+            run_planner(binary, folder, context)
+            if not out.is_file() or out.stat().st_size > 512 * 1024:
+                raise ValueError("The local planner returned no readable lyric draft.")
+            lyrics = text_from(json.loads(out.read_text(encoding="utf-8")))
+            if request["vocal_language"] != "tr" or turkish_signals(lyrics):
+                break
+            if attempt:
+                raise ValueError("The draft may not be in Turkish. Try a topic in Turkish or select a larger lyric planner in AI Market.")
+            status("The draft may be in another language. Retrying once in Turkish.")
+            out.unlink()
+            request.update(
+                caption=f"Türkçe şarkı sözü yaz. Konu: {args['topic'].strip()}. Her dize Türkçe olsun.",
+                lm_seed=secrets.randbelow(2**31), lm_temperature=min(request["lm_temperature"], 0.7),
+            )
     result(lyrics=lyrics, language=request["vocal_language"], plannerModel=planner)

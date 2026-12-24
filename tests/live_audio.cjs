@@ -24,6 +24,7 @@ async function run(){
   page.setDefaultTimeout(75000);
   await page.goto(site+"?v=0.7.12");
   await page.waitForFunction(()=>window.studioReady);
+  if (process.env.VM_LOCAL_CHECK) await page.evaluate(async()=>{ await navigator.serviceWorker.register("./sw.js"); });
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
   const click=name=>page.getByRole("button",{name,exact:true}).click();
   await page.locator("#engine").click();
