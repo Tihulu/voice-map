@@ -170,6 +170,13 @@ export function createTrackMenu(root, enabled, perform) {
     title.textContent = track.name;
     menu.style.setProperty("--color",palette[track.color]);
     for (const b of actions) b.disabled = !enabled(track,b.dataset.trackAction);
+    place(anchor);
+    const focus = actions.filter(b=>!b.disabled).at(last ? -1 : 0);
+    if (!focus) return close(true);
+    focus.focus({preventScroll:true});
+    menu.scrollTop = last ? menu.scrollHeight : 0;
+  }
+  function place(anchor) {
     const bounds = root.getBoundingClientRect(), at = anchor.getBoundingClientRect();
     const top = Math.max(0,-bounds.top) + 4;
     const bottom = Math.min(innerHeight,bounds.bottom) - bounds.top - 4;
@@ -177,10 +184,12 @@ export function createTrackMenu(root, enabled, perform) {
     menu.hidden = false;
     menu.style.left = clamp(at.right - bounds.left + 5,4,bounds.width - menu.offsetWidth - 4) + "px";
     menu.style.top = clamp(at.top - bounds.top - 5,top,bottom - menu.offsetHeight) + "px";
-    const focus = actions.filter(b=>!b.disabled).at(last ? -1 : 0);
-    if (!focus) return close(true);
-    focus.focus({preventScroll:true});
-    menu.scrollTop = last ? menu.scrollHeight : 0;
+  }
+  function scroll(view) {
+    if (!current) return;
+    const r = current.anchor.getBoundingClientRect(), box = view.getBoundingClientRect();
+    if (r.bottom<=box.top || r.top>=box.bottom) return close();
+    place(current.anchor);
   }
   function attach(strip,track) {
     const anchor = document.createElement("button");
@@ -229,7 +238,7 @@ export function createTrackMenu(root, enabled, perform) {
   document.addEventListener("focusin",outside,true);
   window.addEventListener("blur",()=>close());
   window.addEventListener("resize",()=>close());
-  return { close, attach };
+  return { close, attach, scroll };
 }
 
 export const span = c => (c.last - c.first) / c.meta.rate;

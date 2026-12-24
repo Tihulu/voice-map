@@ -348,7 +348,7 @@ export function createArranger(root, options) {
     });
   }
   new ResizeObserver(queue).observe(scroll);
-  scroll.addEventListener("scroll",()=>{ trackMenu.close(); queue(); },{passive:true});
+  scroll.addEventListener("scroll",()=>{ trackMenu.scroll(scroll); queue(); },{passive:true});
 
   function cancelDrag() {
     if (!drag) return;

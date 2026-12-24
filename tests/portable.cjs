@@ -325,6 +325,8 @@ async function run(){
  const source=page.locator(".lane").last();
  const sourceId=await source.getAttribute("data-id");
  await source.locator(".laneSelect").click();
+ await page.locator("#timeline").evaluate(el=>el.dispatchEvent(new Event("scroll")));
+ assert.equal(await page.locator("#channelMenu").isVisible(),true,"Channel menu closed on a delayed scroll");
  await page.locator('[data-channel-action="stems"]').click();
  const pane=page.locator("#panel");
  assert.equal(await pane.locator('[data-stem-mode="pair"]').getAttribute("aria-pressed"),"true");

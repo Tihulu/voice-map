@@ -1871,12 +1871,15 @@ function showChannelMenu(t, trigger, rack) {
   updateChannelMenu(t);
   channelMenu.hidden = false;
   channelMenu.scrollTop = 0;
+  placeChannelMenu(trigger);
+  channelMenu.querySelector("button:enabled").focus({preventScroll:true});
+}
+function placeChannelMenu(trigger) {
   const rect = trigger.getBoundingClientRect();
   const left = Math.min(rect.right + 6, document.documentElement.clientWidth - channelMenu.offsetWidth - 8);
   const top = Math.min(rect.top - 8, innerHeight - channelMenu.offsetHeight - 8);
   channelMenu.style.left = Math.max(8, left) + "px";
   channelMenu.style.top = Math.max(8, top) + "px";
-  channelMenu.querySelector("button:enabled").focus({preventScroll:true});
 }
 for (const event of ["pointerdown", "focusin"]) {
   document.addEventListener(event, e => {
@@ -1886,7 +1889,18 @@ for (const event of ["pointerdown", "focusin"]) {
 }
 window.addEventListener("resize", () => closeChannelMenu());
 document.addEventListener("scroll", e => {
-  if (activeMenu && !channelMenu.contains(e.target)) closeChannelMenu();
+  // Focusing a channel near the fold can deliver a delayed scroll event.
+  // Keep the popup anchored until the actual channel has left its viewport.
+  if (!activeMenu || channelMenu.contains(e.target)) return;
+  const {trigger} = activeMenu;
+  if (!trigger.isConnected) return closeChannelMenu();
+  const r = trigger.getBoundingClientRect();
+  const parent = e.target === document ? null : e.target;
+  if (parent && !parent.contains(trigger)) return;
+  const box = parent?.getBoundingClientRect() ?? {top:0,left:0,right:innerWidth,bottom:innerHeight};
+  if (r.bottom<=box.top || r.top>=box.bottom || r.left>=box.right || r.right<=box.left)
+    return closeChannelMenu();
+  placeChannelMenu(trigger);
 }, true);
 channelMenu.onkeydown = e => {
   e.stopPropagation();
