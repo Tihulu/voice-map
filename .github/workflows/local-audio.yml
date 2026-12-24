@@ -2,7 +2,7 @@ name: Check local transcription and separation
 on:
   push:
     branches: [studio-0.7]
-    paths-ignore: ['tests/live_audio.cjs', '.github/workflows/verify-pages.yml', '.github/workflows/local-audio.yml']
+    paths-ignore: ['tests/live_audio.cjs', 'tests/portable.cjs', '.github/workflows/verify-pages.yml', '.github/workflows/local-audio.yml']
   workflow_dispatch:
 permissions:
   contents: read

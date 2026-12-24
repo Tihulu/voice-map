@@ -1,0 +1,74 @@
+// Run only against an isolated test profile in a temporary directory.
+const {chromium} = require("playwright-core");
+const {spawn} = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const assert = require("node:assert/strict");
+const dir=fs.realpathSync(fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,"voice-map-")));
+const profile=path.join(dir,"profile"), drive=path.join(dir,"Portable SSD");
+const models=path.join(drive,"Voice Map Models"), exportsDir=path.join(drive,"Exports");
+const settings={};
+fs.mkdirSync(profile);
+for(const [kind,folder] of [["models",models],["exports",exportsDir]]) {
+  fs.mkdirSync(folder,{recursive:true});
+  settings[kind]={folder,id:crypto.randomUUID()};
+  fs.writeFileSync(path.join(folder,".voice-map-folder-id"),settings[kind].id);
+}
+fs.writeFileSync(path.join(profile,"storage-v1.json"),JSON.stringify(settings));
+const hash="e77603ac0c23dac3227dd2d7135b3a585cbee2679048aecfa886657d3ae1b534";
+const child=spawn(process.env.BROWSER,["--user-data-dir="+profile,"--remote-debugging-address=127.0.0.1",
+   "--remote-debugging-port=9361","--disable-gpu","--mute-audio",...(process.platform==="linux"?["--no-sandbox"]:[])],
+  {env:{...process.env,VM_DATA:path.join(dir,"data")},stdio:["ignore","inherit","pipe"],detached:true});
+const sleep=n=>new Promise(r=>setTimeout(r,n));
+async function run(){
+ const addr=await new Promise((ok,no)=>{
+   let line="";
+   const timeout=setTimeout(()=>no(Error("Electron did not start")),30000);
+   child.stderr.on("data",c=>{
+     process.stderr.write(c);
+     line=(line+c).slice(-2000);
+     const m=line.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[0-9a-f-]{36})/);
+     if(m) {clearTimeout(timeout);ok(m[1]);}
+   });
+ });
+ const browser=await chromium.connectOverCDP(addr);
+ const context=browser.contexts()[0];
+ let page;
+ for(let i=0;i<200&&!page;i++){
+    page=context.pages().find(p=>p.url().startsWith("studio://local/"));
+    if(!page)await sleep(100);
+ }
+ assert(page);
+ await page.waitForFunction(()=>window.studioReady);
+ const api=await page.evaluate(async()=>[await voiceMapDesktop.storageInfo(),await voiceMapDesktop.listVoices()]);
+ console.log(api);
+ assert(api[0].models?.available&&api[0].exports?.available&&Array.isArray(api[1]));
+ await page.locator("#audioFiles").setInputFiles("/tmp/spoken.wav");
+ await page.waitForFunction(()=>document.querySelectorAll(".lane").length===1 && !document.querySelector("#panel").inert);
+ const click=async locator=>{
+   await locator.click();await sleep(100);
+   await page.waitForFunction(()=>!document.querySelector("#panel").inert,null,{timeout:120000});
+   const message=await page.locator("#activityText").innerText();
+   console.log(message);
+   assert.equal(await page.locator("#activity.error").count(),0,message);
+ };
+ await page.locator('[data-tab="studioVoice"]').click();
+ await click(page.getByRole("button",{name:"Preview 6 s",exact:true}));
+ const file=path.join(models,hash+".bin");
+ assert.equal(crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex"),hash);
+ await context.setOffline(true);
+ await click(page.getByRole("button",{name:"Enhance voice",exact:true}));
+ assert.equal(await page.locator(".lane").count(),2);
+ for(let i=0;i<2;i++)await click(page.locator("#saveProject"));
+ const files=fs.readdirSync(exportsDir).filter(x=>x.endsWith(".vmap"));
+ assert.equal(files.length,2);
+ for(const name of files)assert(fs.statSync(path.join(exportsDir,name)).size>500000);
+ fs.renameSync(drive,drive+" unplugged");
+ const info=await page.evaluate(()=>voiceMapDesktop.storageInfo());
+ assert(!info.models.available&&!info.exports.available);
+ assert(!fs.existsSync(drive));
+ console.log("PASS · Electron, native library, real model download and offline reuse, two project saves, missing disk");
+}
+run().then(()=>{process.exitCode=0;},err=>{console.error(err);process.exitCode=1;})
+ .finally(()=>{try{process.kill(-child.pid,"SIGKILL")}catch{}setTimeout(()=>process.exit(process.exitCode),1000)});

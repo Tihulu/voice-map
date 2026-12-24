@@ -1,7 +1,6 @@
 // Read-only check of the public studio, with a temporary local speech fixture.
 const { chromium }=require("playwright-core");
 const assert=require("node:assert/strict");
-const { pathToFileURL }=require("node:url");
 const fs=require("node:fs");
 const path=require("node:path");
 async function run(){
@@ -18,11 +17,28 @@ async function run(){
     if(r.method()!=="GET" || r.postDataBuffer()) failures.push([url.hostname,r.method()]);
     requests.push(url.hostname);
   });
-  page.on("pageerror",e=>console.log("Page error",e.message));
+  const pageErrors=[];
+  page.on("pageerror",e=>{pageErrors.push(e.message);console.log("Page error",e.message);});
   page.setDefaultTimeout(75000);
-  await page.goto(site+"?v=0.7.2");
+  await page.goto(site+"?v=0.7.3");
   await page.waitForFunction(()=>window.studioReady);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
+  const click=name=>page.getByRole("button",{name,exact:true}).click();
+  await page.locator("#engine").click();
+  const storage=page.locator("#storageFolders");
+  await page.waitForFunction(()=>document.querySelector("#storageFolders > *") || document.querySelector("#storageMessage").textContent);
+  assert.equal(await page.locator("#storageMessage").innerText(),"");
+  if(await page.evaluate(()=>typeof showDirectoryPicker==="function" && !!window.indexedDB)) {
+    assert.deepEqual(await storage.locator("section strong").allTextContents(),["Projects and exports","Models"]);
+    assert.match(await storage.innerText(),/Default downloads/);
+    assert.match(await storage.innerText(),/Internal storage/);
+    assert.equal(await storage.getByRole("button",{name:"Choose folder",exact:true}).count(),2);
+    console.log("PASS · independent storage choices and defaults");
+  } else {
+    assert.match(await storage.innerText(),/directory picker/);
+    console.log("PASS · storage fallback on a browser without folder access");
+  }
+  await click("Close settings");
   const localFile=path.resolve(process.argv[2]);
   const start=Date.now();
   await page.locator("#audioFiles").setInputFiles(localFile);
@@ -35,7 +51,6 @@ async function run(){
   console.log("Imported mono AIFF",fs.statSync(localFile).size,"bytes",length,(Date.now()-start)/1000,"s");
   assert.equal(length,"200:56.1");
   // Four distinct speech excerpts share the same 3 seconds of a mono AIFF.
-  const click=name=>page.getByRole("button",{name,exact:true}).click();
   const times=async (id,value)=>{
     await page.locator("#"+id).fill(String(value));
     await page.locator("#"+id).press("Tab");
@@ -46,8 +61,10 @@ async function run(){
   assert.deepEqual(await page.locator(".voiceCount button").allTextContents(),["2 voices","3 voices","4 voices"]);
   await click("4 voices");
   async function processAudio(button) {
+    const previous=await page.locator("#activityText").textContent();
     await click(button);
-    await page.waitForFunction(()=>document.querySelector("#panel").inert || document.querySelector("#activity.error"));
+    await page.waitForFunction(old=>document.querySelector("#panel").inert ||
+      document.querySelector("#activity.error") || document.querySelector("#activityText").textContent!==old,previous);
     await page.waitForFunction(()=>!document.querySelector("#panel").inert,null,{timeout:160000});
     console.log(button,await page.locator("#activityText").innerText());
     assert.equal(await page.locator("#activity.error").count(),0);
@@ -65,9 +82,63 @@ async function run(){
     await page.locator("#clearRange").click();
     console.log("PASS · four simultaneous voices, online preview and offline render from 12038s to 12041s with undo");
   } finally { await context.setOffline(false); }
+
+  // Compare only the six-second selection. No full-session export or file upload.
+  await page.locator('[data-tab="studioVoice"]').click();
+  await times("inTime",12044);
+  await times("outTime",12050);
+  const profiles=page.locator(".micProfiles button");
+  assert.deepEqual(await profiles.locator("strong").allTextContents(),["Natural","Bright","Full","Warm"]);
+  assert.equal(await profiles.first().getAttribute("aria-pressed"),"true");
+  await profiles.filter({hasText:"Warm"}).click();
+  assert.equal(await profiles.last().getAttribute("aria-pressed"),"true");
+  assert.ok(Number(await page.getByLabel("Studio mix",{exact:true}).inputValue())>0);
+  assert.ok(Number(await page.getByLabel("Noise reduction",{exact:true}).inputValue())>0);
+  async function selectedSpeech(){
+    assert.equal(await page.locator("#inTime").inputValue(),"12044");
+    assert.equal(await page.locator("#outTime").inputValue(),"12050");
+    const [download]=await Promise.all([
+      page.waitForEvent("download"),click("Export selected channel range"),
+    ]);
+    const wav=fs.readFileSync(await download.path());
+    await download.delete();
+    assert.equal(wav.toString("ascii",0,4),"RIFF");
+    assert.equal(wav.readUInt16LE(22),1);
+    assert.equal(wav.readUInt32LE(24),44100);
+    assert.equal(wav.readUInt16LE(34),24);
+    assert.equal(wav.length,44+6*44100*3);
+    return wav.subarray(44);
+  }
+  const original=await selectedSpeech();
+  await processAudio("Preview 6 s");
+  assert.deepEqual((await page.locator(".audition button").allTextContents()).slice(1),["Original","Studio Voice"]);
+  assert.ok(await page.evaluate(async()=>{
+    const cache=await caches.open("voice-map-verified-models-v1");
+    return (await cache.keys()).some(key=>key.url.endsWith("/e77603ac0c23dac3227dd2d7135b3a585cbee2679048aecfa886657d3ae1b534"));
+  }),"GTCRN model is missing from the offline cache");
+  await context.setOffline(true);
+  try {
+    await processAudio("Apply to selection");
+    assert.match(await page.locator("#activityText").innerText(),/Applied to the selected passage/);
+    assert.equal(await page.locator(".lane").count(),1);
+    assert.equal(await page.locator("#end").innerText(),length);
+    const enhanced=await selectedSpeech();
+    let peak=0,change=0;
+    for(let i=0;i<enhanced.length;i+=3){
+      const sample=enhanced.readIntLE(i,3);
+      peak=Math.max(peak,Math.abs(sample));
+      change=Math.max(change,Math.abs(sample-original.readIntLE(i,3)));
+    }
+    assert.ok(peak/8388608>0.01,"The selection became silent");
+    assert.ok(change/8388608>0.01,"The selection did not change enough");
+    await page.locator("#undo").click();
+    assert.ok(await page.locator("#redo").isEnabled());
+    assert.ok(original.equals(await selectedSpeech()),"Undo did not restore the original samples");
+    await page.locator("#clearRange").click();
+    console.log("PASS · Studio Voice preview, offline selection enhancement and sample-exact undo");
+  } finally { await context.setOffline(false); }
   await page.locator('[data-tab="transcript"]').click();
-  await page.locator("#inTime").fill("12044");
-  await page.locator("#inTime").press("Tab");
+  await times("inTime",12044);
   await page.locator("#panel select").first().selectOption("en");
   for(const offline of [false,true]){
     if(offline)await context.setOffline(true);
@@ -85,6 +156,7 @@ async function run(){
   }
   console.log("Network hosts",Array.from(new Set(requests)),"non-GET or body requests",failures);
   assert.deepEqual(failures,[]);
+  assert.deepEqual(pageErrors,[]);
   console.log("PASS · published studio, long mono AIFF, web transcription online and offline, timed seek");
  }finally{await browser.close();}
 }

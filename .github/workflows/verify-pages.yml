@@ -1,21 +1,21 @@
-name: Check deployed studio on a long local recording
+name: Check deployed studio on a 200-minute recording
 on:
   push:
     branches: [studio-0.7]
-    paths: ['tests/live_audio.cjs', '.github/workflows/verify-pages.yml']
+    paths: ['tests/live_audio.cjs', 'tests/portable.cjs', '.github/workflows/verify-pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Check that the release has reached GitHub Pages
         run: |
           for i in {1..25}; do
-            if curl -fsSL "https://tihulu.github.io/voice-map/sw.js?v=0.7.2-$i" -o "$RUNNER_TEMP/live-sw.js" && cmp -s web/sw.js "$RUNNER_TEMP/live-sw.js"; then exit 0; fi
+            if curl -fsSL "https://tihulu.github.io/voice-map/sw.js?v=0.7.3-$i" -o "$RUNNER_TEMP/live-sw.js" && cmp -s web/sw.js "$RUNNER_TEMP/live-sw.js"; then exit 0; fi
             sleep 10
           done
           exit 1
@@ -54,7 +54,40 @@ jobs:
                   f.write((samples[i*hz//44100]*256).to_bytes(3,'big',signed=True))
               f.truncate(len(header)+data)
           PY
-      - name: Check time navigation and repeat transcription without a network
+      - name: Check storage, four voices, Studio Voice and offline transcription
         run: |
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
           CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/qa/node_modules" node tests/live_audio.cjs /tmp/spoken.aiff
+  portable:
+    name: Electron on ${{ matrix.os }} with portable model storage
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the release UI and native application for isolated testing
+        env:
+          RUSTUP_TOOLCHAIN: 1.91.1
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown
+          cargo build --locked
+          python3 packaging/build-web.py
+          bash packaging/build-electron.sh "$RUNNER_TEMP/Voice Map.app"
+          npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+      - name: Exercise model writes and offline reuse through desktop IPC with a temporary profile
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.7.6/samples/jfk.wav -o /tmp/spoken.wav
+          export VM_NATIVE_EXE="$PWD/target/debug/voice-map"
+          export VM_ENGINE="$PWD/engine"
+          export NODE_PATH="$RUNNER_TEMP/qa/node_modules"
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            BROWSER="$RUNNER_TEMP/Voice Map.app/Contents/MacOS/Electron" node tests/portable.cjs
+          else
+            BROWSER="$RUNNER_TEMP/Voice Map.app/electron" xvfb-run -a node tests/portable.cjs
+          fi
