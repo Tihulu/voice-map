@@ -177,7 +177,7 @@ async function openProduction(view) {
       height: 850,
       minWidth: 690,
       minHeight: 480,
-      title: "Voice Map · Production",
+      title: "Voice Map · Production Studio",
       webPreferences: {
         sandbox: true,
         contextIsolation: true,
@@ -189,7 +189,7 @@ async function openProduction(view) {
       if (quitting || dialog.showMessageBoxSync(production, {
         type:"warning", buttons:["Keep working","Close Production"],
         defaultId:0, cancelId:0, message:"Close Production with work in progress?",
-        detail:"This discards the waiting queue and any unsaved recording. A running native job can finish in the background.",
+        detail:"Closing discards unsaved arrangements, recordings and queued work. A running native job can finish in the background.",
       })===1) event.preventDefault();
     });
     production.on("closed", () => {
@@ -681,7 +681,7 @@ if (!smoke && !app.requestSingleInstanceLock()) {
           buttons: ["Keep working", "Stop and quit"],
           defaultId: 0,
           cancelId: 0,
-          message: "A local task is active. Stop it and quit Voice Map?",
+          message: "Quit Voice Map and discard unsaved work or stop active tasks?",
         });
         if (response !== 1) {
           if (!mixer) createMixer();

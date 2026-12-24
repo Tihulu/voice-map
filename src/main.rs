@@ -553,6 +553,62 @@ fn record(req: &mut Request, app: &App, extension: &str) -> Res<Value> {
     }
     Ok(json!({"path":target}))
 }
+// Stream large music sessions directly to the chosen project directory.
+// Never recreate a disconnected volume or truncate an existing project.
+fn save_arrangement(req: &mut Request, app: &App) -> Res<Value> {
+    let dir = PathBuf::from(
+        request_header(req, "X-Project")
+            .and_then(decode_component)
+            .ok_or("Select a project folder.")?,
+    );
+    if dir == app.home.join("Projects").join("VoiceMap") {
+        fs::create_dir_all(&dir)?;
+    }
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err("The project folder is unavailable. Reconnect the drive or select another folder.".into());
+    }
+    let name = request_header(req, "X-Project-File")
+        .and_then(decode_component)
+        .ok_or("Missing project name.")?;
+    let (stem, ext) = name.rsplit_once('.').ok_or("Missing file extension.")?;
+    if stem.is_empty() || name.len() > 235 || name.starts_with('.')
+        || name.contains(['/', '\\']) || name.chars().any(char::is_control)
+        || !matches!(ext, "wav" | "vmap")
+    {
+        return Err("Invalid project filename.".into());
+    }
+    let length = req.body_length().ok_or("Missing file size.")? as u64;
+    let magic: &[u8] = if ext == "wav" { b"RIFF" } else { b"VMSTUDIO1\n" };
+    let mut head = vec![0; magic.len()];
+    let mut reader = req.as_reader();
+    reader.read_exact(&mut head)?;
+    if head != magic || length <= magic.len() as u64 {
+        return Err("Incomplete audio or project file.".into());
+    }
+    for i in 1..=9999 {
+        let path = dir.join(if i == 1 { name.clone() } else { format!("{stem} ({i}).{ext}") });
+        let mut file = match OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        };
+        let write: Res<()> = (|| {
+            file.write_all(&head)?;
+            let n = std::io::copy(&mut (&mut reader).take(length - head.len() as u64), &mut file)?;
+            if n + head.len() as u64 != length {
+                return Err("The transfer stopped before the file was complete.".into());
+            }
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = write {
+            let _ = fs::remove_file(&path);
+            return Err(e);
+        }
+        return Ok(json!({"path":path}));
+    }
+    Err("Choose a different project name.".into())
+}
 fn handle(app: Arc<App>, mut req: Request) {
     let url = req.url().to_owned();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
@@ -581,6 +637,58 @@ fn handle(app: Arc<App>, mut req: Request) {
                 include_bytes!("../ui/production.js"),
             )),
             "/app.css" => Some(("text/css; charset=utf-8", include_bytes!("../ui/app.css"))),
+            "/arranger.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/arranger.js"),
+            )),
+            "/arranger-view.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/arranger-view.js"),
+            )),
+            "/arrangement.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/arrangement.js"),
+            )),
+            "/media.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/media.js"),
+            )),
+            "/aiff.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/aiff.js"),
+            )),
+            "/media-worker.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/media-worker.js"),
+            )),
+            "/edits.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/edits.js"),
+            )),
+            "/project.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/project.js"),
+            )),
+            "/words.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/words.js"),
+            )),
+            "/transport.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/transport.js"),
+            )),
+            "/timeline-zoom.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/timeline-zoom.js"),
+            )),
+            "/recorder.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/recorder.js"),
+            )),
+            "/arranger.css" => Some((
+                "text/css; charset=utf-8",
+                include_bytes!("../web/arranger.css"),
+            )),
             _ => None,
         };
         if let Some((mime, bytes)) = asset {
@@ -653,8 +761,12 @@ fn handle(app: Arc<App>, mut req: Request) {
         answer(req, 404, "text/plain", vec![]);
         return;
     }
-    if path == "/api/microphone" {
-        let response = record(&mut req, &app, query.strip_prefix("ext=").unwrap_or(""));
+    if path == "/api/microphone" || path == "/api/arrangement" {
+        let response = if path == "/api/arrangement" {
+            save_arrangement(&mut req, &app)
+        } else {
+            record(&mut req, &app, query.strip_prefix("ext=").unwrap_or(""))
+        };
         match response {
             Ok(v) => json_resp(req, v),
             Err(e) => answer(

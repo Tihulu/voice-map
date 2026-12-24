@@ -103,6 +103,14 @@ async function save() {
   });
 }
 function go(name) {
+  if (name !== "production" || goal !== "music") {
+    if (musicDesk?.recording()) {
+      note("Finish the recording in Music production before switching tools.", true);
+      return false;
+    }
+    musicDesk?.pause();
+  }
+  window.scrollTo(0,0);
   if (name !== page) $("msg").hidden = true;
   page = name;
   for (const b of document.querySelectorAll("nav [data-goal]"))
@@ -486,7 +494,7 @@ function uniqueSamples(add) {
 const waiting = [];
 let current = null, polling = false, pollAgain = false, otherActive = false;
 window.productionBusy = () =>
-  !!(recording || savingRecording || current || waiting.length);
+  !!(recording || savingRecording || current || waiting.length || musicDesk?.busy());
 function jobName(action, args = {}) {
   const name = {
     split: "Separate speakers", pixit: "Separate overlap", map: "Voice mapping",
@@ -876,6 +884,8 @@ window.addEventListener("DOMContentLoaded", () =>
       if (current || waiting.length)
         throw Error("Finish or cancel the remaining jobs in Activity first.");
       await save();
+      if (musicDesk?.busy())
+        throw Error("Save the music arrangement and finish any recording or export first.");
       await api("quit", {});
       clearTimeout(timer);
       document.body.replaceChildren(

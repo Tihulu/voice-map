@@ -21,7 +21,7 @@ const simple = (t) => ({
   studioVoice: t.studioVoice,
   tune: t.tune,
 });
-export function packProject(title, tracks, references = new Map()) {
+export function packProject(title, tracks, references = new Map(), arrangement) {
   const assets = [],
     ids = new Map();
   const id = (b) => {
@@ -35,6 +35,9 @@ export function packProject(title, tracks, references = new Map()) {
     ...simple(t),
     source: id(t.original),
     render: id(t.blob),
+    // Older editors see an ordinary playable clip. Only the arranger needs
+    // access to samples beyond its trim handles.
+    ...(arrangement ? { untrimmed: id(t.untrimmed) } : {}),
     ...(references.has(t.id)
       ? {
           reference: id(references.get(t.id).blob),
@@ -46,6 +49,7 @@ export function packProject(title, tracks, references = new Map()) {
     JSON.stringify({
       version: 1,
       title,
+      arrangement,
       tracks: rows,
       bytes: assets.map((b) => b.size),
     }),
@@ -57,7 +61,8 @@ export function packProject(title, tracks, references = new Map()) {
     type: "application/octet-stream",
   });
 }
-export async function unpackProject(file) {
+export async function unpackProject(file, { arrange = false, signal } = {}) {
+  signal?.throwIfAborted();
   const header = await file.slice(0, 14).arrayBuffer();
   if (
     header.byteLength < 14 ||
@@ -84,7 +89,12 @@ export async function unpackProject(file) {
     return blob;
   });
   if (offset !== file.size) throw Error("Invalid project size.");
-  const meta = await Promise.all(blobs.map(inspectWave));
+  const meta = [];
+  for (let i = 0; i < blobs.length; i += 8) {
+    signal?.throwIfAborted();
+    meta.push(...await Promise.all(blobs.slice(i, i + 8).map(inspectWave)));
+  }
+  signal?.throwIfAborted();
   for (let i = 0; i < meta.length; i++)
     if (meta[i]?.container)
       blobs[i] = blobs[i].slice(0, blobs[i].size, "audio/aiff");
@@ -95,8 +105,11 @@ export async function unpackProject(file) {
       throw Error("Invalid project channel setting.");
     return v;
   };
+  const arrangement = arrange ? json.arrangement : undefined;
   const tracks = json.tracks.map((t) => {
     if (
+      !t ||
+      (arrangement && (!Number.isInteger(t.untrimmed) || !blobs[t.untrimmed])) ||
       !Number.isInteger(t.source) ||
       !blobs[t.source] ||
       !Number.isInteger(t.render) ||
@@ -136,8 +149,8 @@ export async function unpackProject(file) {
       studioVoice: t.studioVoice && typeof t.studioVoice === "object" ? t.studioVoice : undefined,
       tune: t.tune && typeof t.tune === "object" ? t.tune : undefined,
       transcript: restoreTranscript(t.transcript,meta[t.render].frames/meta[t.render].rate),
-      original: blobs[t.source],
-      originalMeta: meta[t.source],
+      original: blobs[arrangement ? t.untrimmed : t.source],
+      originalMeta: meta[arrangement ? t.untrimmed : t.source],
       blob: blobs[t.render],
       meta: meta[t.render],
     };
@@ -145,5 +158,6 @@ export async function unpackProject(file) {
   return {
     title: String(json.title || "Untitled session").slice(0, 100),
     tracks,
+    ...(arrange ? { arrangement } : {}),
   };
 }

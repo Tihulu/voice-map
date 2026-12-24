@@ -28,6 +28,7 @@ jobs:
         run: |
           cargo +1.91.1 build --locked
           python3 tests/model_home.py target/debug/voice-map
+          node tests/arrangement.mjs target/web
           node tests/jobs.mjs target/web
           node tests/responsive.mjs target/web
           node tests/storage.cjs
@@ -38,7 +39,14 @@ jobs:
           node tests/bridge.cjs
           node tests/stems.mjs target/web
       - name: Exercise the Production queue with the local server
-        run: node tests/ui_smoke.cjs target/debug/voice-map
+        run: VM_DAW_SCREENSHOT=/tmp/vm node tests/ui_smoke.cjs target/debug/voice-map
+      - name: Review the synthetic session at full and narrow widths
+        if: always()
+        run: |
+          for f in /tmp/vm-*.jpg; do
+            test -f "$f" || continue
+            base64 -w 4000 "$f" | sed "s,^,QA_$(basename "$f") ,"
+          done
       - name: Check media and align the words to the playhead
         if: success() || failure()
         run: |

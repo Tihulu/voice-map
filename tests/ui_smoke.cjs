@@ -40,6 +40,165 @@ function firstLine(stream) {
 function delay(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
+
+async function exerciseArranger(cmd, evaluate, waitFor) {
+  const q = (selector) => `document.querySelector('.vm-daw ${selector}')`;
+  const control = (key) => q("[data-" + key + "]");
+  const click = (key) => evaluate(`${control(key)}.click()`, true);
+  const count = (n) => waitFor(`document.querySelectorAll('.vm-daw .daw-clip').length === ${n}`);
+  const shot = async (label) => {
+    await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))");
+    if (!process.env.VM_DAW_SCREENSHOT) return;
+    const result = await cmd("Page.captureScreenshot", {format: "jpeg", quality: 75});
+    fs.writeFileSync(process.env.VM_DAW_SCREENSHOT + "-" + label + ".jpg", Buffer.from(result.data, "base64"));
+  };
+  const layout = async () => {
+    assert(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"),
+      "Production studio exceeds viewport width");
+    for (const selector of [".daw-scroll", "[data-play]", "[data-zoom]", "[data-tools]"]) {
+      const {left, right, width} = await evaluate(`${q(selector)}.getBoundingClientRect().toJSON()`);
+      assert(width > 0 && left >= -1 && right <= (await evaluate("innerWidth")) + 1,
+        `Clipped ${selector} (${left}–${right})`);
+    }
+  };
+  await evaluate("window.navigateProduction('home')");
+  await shot("home");
+  await evaluate("document.querySelector('nav [data-goal=music]').click()");
+  await waitFor("document.querySelector('#production.music-open .vm-daw [data-files]') !== null");
+  const hidden = "document.getElementById('prodForm').hidden";
+  if (!(await evaluate(hidden))) await click("tools");
+  await waitFor(hidden);
+  await shot("empty");
+
+  // Seven seconds of silent PCM crosses the media-worker threshold. Keep
+  // fixture data in the browser so the test also covers FileList import.
+  const {pcmHeader, inspectWave} = await import("../web/media.js");
+  const frames = 7 * 44100;
+  const header = [...new Uint8Array(pcmHeader(44100, 1, frames, 16))];
+  await evaluate(`(() => {
+    const data = new DataTransfer(), input = ${q("input[data-files]")};
+    for (const name of ["Room tone.wav", "Second take.wav"]) {
+      data.items.add(new File([new Uint8Array([${header}]), new Int16Array(${frames})],
+        name, {type:"audio/wav"}));
+    }
+    input.files = data.files;
+    input.dispatchEvent(new Event('change', {bubbles:true}));
+  })()`);
+  await waitFor("document.querySelectorAll('.vm-daw .daw-track').length === 2");
+  await count(2);
+  await waitFor("document.querySelectorAll('.vm-daw .daw-clip canvas').length === 2");
+  await shot("tracks");
+  await layout();
+  for (const key of ["mute", "solo", "loop", "play"]) {
+    const state = `${control(key)}.getAttribute('aria-pressed')`;
+    await click(key);
+    await waitFor(`${state} === 'true'`);
+    await click(key);
+    await waitFor(`${state} === 'false'`);
+  }
+  await evaluate(`(() => {
+    const [gain, pan] = ${q(".daw-track")}.querySelectorAll('input[type=range]');
+    for (const [slider, value] of [[gain, -3], [pan, .25]]) {
+      slider.value = value;
+      slider.dispatchEvent(new Event('input'));
+      slider.dispatchEvent(new Event('change'));
+    }
+  })()`);
+
+  // Drive the browser's input path. Zoom must change only the timeline and
+  // keep the same point of the recording underneath the pointer.
+  const rect = (selector) => evaluate(`${q(selector)}.getBoundingClientRect().toJSON()`);
+  const zoom = `+${q("[data-zoom]")}.value`;
+  const scroll = `${q(".daw-scroll")}.scrollLeft`;
+  await evaluate(`${q(".daw-scroll")}.scrollIntoView({block:'center', behavior:'instant'})`);
+  const wave = await rect(".daw-clip"), ruler = await rect(".daw-ruler");
+  const x = Math.round(wave.x + wave.width * 0.4), y = Math.round(wave.y + wave.height / 2);
+  const fraction = (x - ruler.x) / ruler.width;
+  const scale = await evaluate("visualViewport.scale");
+  const clock = await evaluate(`${control("clock")}.textContent`);
+  const wheel = (deltaY) => cmd("Input.dispatchMouseEvent", {
+    type:"mouseWheel", x, y, modifiers:2, deltaX:0, deltaY,
+  });
+  await cmd("Input.dispatchMouseEvent", {type:"mouseMoved", x, y});
+  await wheel(-70);
+  await waitFor(`${zoom} > 1 && ${scroll} > 0`);
+  const expanded = await rect(".daw-ruler");
+  assert(expanded.width > ruler.width && Math.abs(expanded.x + expanded.width * fraction - x) <= 2,
+    "Production timeline zoom lost the pointer anchor");
+  await wheel(150);
+  await waitFor(`${zoom} === 1 && ${scroll} === 0`);
+  await cmd("Emulation.setTouchEmulationEnabled", {enabled:true, maxTouchPoints:2});
+  const touch = (type, gap) => cmd("Input.dispatchTouchEvent", {type,
+    touchPoints:gap ? [{id:1, x:x-gap, y}, {id:2, x:x+gap, y}] : []});
+  await touch("touchStart", 25);
+  await touch("touchMove", 40);
+  await touch("touchMove", 55);
+  await touch("touchEnd", 0);
+  await waitFor(`${zoom} > 1.5`);
+  await cmd("Emulation.setTouchEmulationEnabled", {enabled:false});
+  assert.equal(await evaluate("visualViewport.scale"), scale, "Pinch zoomed the page");
+  await wheel(200);
+  await waitFor(`${zoom} === 1 && ${scroll} === 0`);
+  assert(Math.abs((await rect(".daw-clip")).x - wave.x) <= 1, "Pinch moved the clip");
+  assert.equal(await evaluate(`${control("clock")}.textContent`), clock, "Pinch moved the playhead");
+
+  const point = {x, y:Math.round(ruler.y + ruler.height / 2), button:"left", clickCount:1};
+  await cmd("Input.dispatchMouseEvent", {...point, type:"mousePressed", buttons:1});
+  await cmd("Input.dispatchMouseEvent", {...point, type:"mouseReleased", buttons:0});
+  await waitFor(`!${q("[data-split]")}.disabled`);
+  await click("split");
+  await count(3);
+  await click("undo");
+  await count(2);
+  await click("redo");
+  await count(3);
+  await click("duplicate");
+  await count(4);
+  await click("delete");
+  await count(3);
+  await evaluate("window.navigateProduction('models'); window.navigateProduction('music')");
+  await count(3);
+  if (await evaluate(hidden)) await click("tools");
+  await waitFor("!" + hidden);
+  await shot("tools");
+  await click("tools");
+  await waitFor(hidden);
+  await cmd("Emulation.setDeviceMetricsOverride", {width:720, height:640, deviceScaleFactor:1, mobile:false});
+  await shot("narrow");
+  await layout();
+  await cmd("Emulation.clearDeviceMetricsOverride");
+
+  const projectDir = await evaluate("project");
+  assert.equal(path.resolve(projectDir), path.join(dataDir, "Projects", "VoiceMap"));
+  for (const [action, ext] of [["save", ".vmap"], ["export", ".wav"]]) {
+    await click(action);
+    let file;
+    for (let i = 0; i < 150 && !file; i++) {
+      if (fs.existsSync(projectDir))
+        file = fs.readdirSync(projectDir, {recursive:true}).find(f => f.endsWith(ext));
+      if (!file) await delay(50);
+    }
+    const status = await evaluate(`${q(".daw-status")}.textContent`);
+    assert(file, `Missing ${ext} in project folder (${status})`);
+    await waitFor(`${q(".daw-status")}.textContent.includes("Saved")`);
+    const saved = new Blob([fs.readFileSync(path.join(projectDir, file))]);
+    if (ext === ".wav") {
+      const meta = await inspectWave(saved);
+      assert.deepEqual([meta.rate, meta.channels, meta.bits, meta.frames], [44100, 2, 24, frames]);
+    } else {
+      const {unpackArrangement} = await import("../web/arrangement.js");
+      const {tracks} = await unpackArrangement(saved);
+      assert.deepEqual(tracks.map(t => t.clips.length).sort(), [1, 2], "Saved clip grouping");
+      assert.deepEqual([tracks[0].gain, tracks[0].pan], [-3, .25], "Saved mixer state");
+      for (const t of tracks) {
+        assert.equal(t.clips[0].start, 0, "Pinch moved the track");
+        assert.equal(t.clips.reduce((n, c) => n + c.last - c.first, 0), frames);
+      }
+    }
+  }
+  console.log("PASS · Production DAW import, mixer, playback, wheel and touch zoom, split history, narrow layout, project and WAV export.");
+}
+
 async function run() {
   const appURL = await firstLine(app.stdout);
   browser = spawn(
@@ -107,9 +266,10 @@ async function run() {
       ws.send(JSON.stringify({ id, method, params }));
     });
   }
-  async function evaluate(expression) {
+  async function evaluate(expression, userGesture = false) {
     const r = await cmd("Runtime.evaluate", {
       expression,
+      userGesture,
       returnByValue: true,
       awaitPromise: true,
     });
@@ -308,7 +468,9 @@ async function run() {
       if (await evaluate(expr)) return;
       await delay(50);
     }
-    throw Error("Timeout " + expr + " · " + await evaluate("document.getElementById('msg').textContent"));
+    const status = await evaluate(`[document.getElementById('msg').textContent,
+      document.querySelector('.vm-daw .daw-status')?.textContent].filter(Boolean).join(" · ")`);
+    throw Error("Timeout " + expr + " · " + status);
   }
   await evaluate(`window.navigateProduction('studio');
     document.getElementById('source').value='/take.wav';
@@ -343,6 +505,7 @@ async function run() {
   await waitFor("!window.productionBusy() && document.getElementById('recentJobs').textContent.includes('Stopped')");
   await evaluate("document.getElementById('closeJobs').click()");
   console.log("PASS · Production navigation, immutable queue, scoped stop, job history and pending cancellation.");
+  await exerciseArranger(cmd, evaluate, waitFor);
   await evaluate("document.querySelector('nav [data-page=home]').click()");
   assert.equal(errors.length, 0);
   if (process.env.VM_SCREENSHOT) {
