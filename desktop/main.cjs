@@ -296,6 +296,12 @@ for (const name of [
   "storageInfo", "readModel", "writeModel",
   "startExport", "appendExport", "finishExport", "cancelExport",
 ]) register(name, storage[name], true);
+// Let the OS throttle idle windows, but keep the job scheduler responsive
+// while an audio task is running under a different foreground application.
+register("render-activity", busy => {
+  if (typeof busy !== "boolean") throw Error("Invalid mixer state.");
+  mixer.webContents.setBackgroundThrottling(!busy);
+}, true);
 const studioOwner = Symbol("Electron transcription");
 register("hex-status", () => hex.status());
 register("hex-transcribe", (bytes, language) =>

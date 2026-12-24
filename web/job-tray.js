@@ -77,6 +77,8 @@ export function jobTray(queue, $) {
     const first = jobs.find(j=>j.state !== "queued");
     $("progress").hidden = !first;
     $("cancel").hidden = !first || count > 1;
+    // A previous handler can otherwise retain an entire completed session.
+    $("cancel").onclick = $("pauseJob").onclick = null;
     $("pauseJob").hidden = true;
     $("dismiss").hidden = !!count;
     $("showJobs").hidden = count < 2;

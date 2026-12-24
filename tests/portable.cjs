@@ -45,10 +45,10 @@ async function run(){
  console.log(api);
  assert(api[0].models?.available&&api[0].exports?.available&&Array.isArray(api[1]));
  await page.locator("#audioFiles").setInputFiles("/tmp/spoken.wav");
- await page.waitForFunction(()=>document.querySelectorAll(".lane").length===1 && !document.querySelector("#panel").inert);
+ await page.waitForFunction(()=>document.querySelectorAll(".lane").length===1 && !window.studioBusy());
  const click=async locator=>{
    await locator.click();await sleep(100);
-   await page.waitForFunction(()=>!document.querySelector("#panel").inert,null,{timeout:120000});
+   await page.waitForFunction(()=>!window.studioBusy(),null,{timeout:120000});
    const message=await page.locator("#activityText").innerText();
    console.log(message);
    assert.equal(await page.locator("#activity.error").count(),0,message);
@@ -64,6 +64,36 @@ async function run(){
  const files=fs.readdirSync(exportsDir).filter(x=>x.endsWith(".vmap"));
  assert.equal(files.length,2);
  for(const name of files)assert(fs.statSync(path.join(exportsDir,name)).size>500000);
+ // Two offline model renders and a project save must overlap. Switch to
+ // Mixer before either render can complete and adjust an unrelated control.
+ const infoCount = await page.evaluate(async () => {
+    const ids=[...document.querySelectorAll(".lane")].map(x=>x.dataset.id);
+    for(const id of ids) {
+      document.querySelector('.lane[data-id="'+id+'"] .laneTitle').click();
+      await Promise.resolve();
+      const enhance=[...document.querySelectorAll("#panel button")].find(b=>b.textContent==="Enhance voice");
+      if (!enhance) throw Error("Missing speech panel");
+      enhance.click();
+      await Promise.resolve();
+    }
+    document.querySelector('[data-tab="mixer"]').click();
+    document.querySelector("#jobToggle").click();
+    document.querySelector("#saveProject").click();
+    const slider=document.querySelector('#console [data-fader="gain"] input');
+    slider.value="-6";
+    slider.dispatchEvent(new Event("input"));
+    return [document.querySelectorAll('.jobRow[data-state="running"]').length,
+      document.querySelector("#console").inert,document.querySelector("#play").disabled,
+      document.querySelector("#jobDrawer").hidden];
+ });
+ assert.deepEqual(infoCount,[3,false,false,false]);
+ await page.waitForFunction(()=>!window.studioBusy(),null,{timeout:120000});
+ assert.equal(await page.locator(".lane").count(),4);
+ assert.equal(await page.locator(".jobReceipt.failed").count(),0);
+ assert.equal(await page.locator("#workspaceName").innerText(),"Mixer");
+ assert.equal(await page.locator('#console [data-fader="gain"] input').first().inputValue(),"-6");
+ assert.equal(fs.readdirSync(exportsDir).filter(x=>x.endsWith(".vmap")).length,3);
+ console.log("PASS · Electron with two offline speech jobs, a concurrent project save and live faders");
  fs.renameSync(drive,drive+" unplugged");
  const info=await page.evaluate(()=>voiceMapDesktop.storageInfo());
  assert(!info.models.available&&!info.exports.available);

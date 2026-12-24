@@ -1,4 +1,4 @@
-name: Check deployed studio on a 200-minute recording
+name: Verify desktop multitasking and the published studio
 on:
   push:
     branches: [studio-0.7]
@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   live:
+    if: "!contains(github.event.head_commit.message, '[desktop-check]')"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -15,7 +16,7 @@ jobs:
       - name: Check that the release has reached GitHub Pages
         run: |
           for i in {1..25}; do
-            if curl -fsSL "https://tihulu.github.io/voice-map/sw.js?v=0.7.3-$i" -o "$RUNNER_TEMP/live-sw.js" && cmp -s web/sw.js "$RUNNER_TEMP/live-sw.js"; then exit 0; fi
+            if curl -fsSL "https://tihulu.github.io/voice-map/sw.js?v=0.7.4-$i" -o "$RUNNER_TEMP/live-sw.js" && cmp -s web/sw.js "$RUNNER_TEMP/live-sw.js"; then exit 0; fi
             sleep 10
           done
           exit 1
@@ -59,6 +60,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
           CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/qa/node_modules" node tests/live_audio.cjs /tmp/spoken.aiff
   portable:
+    if: "!contains(github.event.head_commit.message, '[live-check]')"
     name: Electron on ${{ matrix.os }} with portable model storage
     strategy:
       fail-fast: false

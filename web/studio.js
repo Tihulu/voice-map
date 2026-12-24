@@ -1459,6 +1459,8 @@ const jobs = new JobQueue(receipt => {
   tray(receipt);
   if (receipt && !jobs.busy) status(receipt.message, undefined, receipt.failed);
   if (lastCount !== jobs.pending.length) {
+    if (!lastCount || !jobs.busy)
+      window.voiceMapDesktop?.renderActivity?.(jobs.busy).catch(()=>{});
     lastCount = jobs.pending.length;
     lock();
   }

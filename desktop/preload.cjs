@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 const invoke = (name, ...args) => ipcRenderer.invoke("studio:" + name, ...args);
 contextBridge.exposeInMainWorld("voiceMapDesktop", {
+  renderActivity: busy => invoke("render-activity", busy),
   storageInfo: () => invoke("storageInfo"),
   pickStorage: (kind) => invoke("pickStorage", kind),
   resetStorage: (kind) => invoke("resetStorage", kind),
