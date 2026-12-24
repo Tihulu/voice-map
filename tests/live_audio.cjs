@@ -7,20 +7,22 @@ async function run(){
  const browser=await chromium.launch({executablePath:process.env.CHROME,headless:true,
    args:["--disable-gpu","--autoplay-policy=no-user-gesture-required"]});
  try {
-  const site="https://tihulu.github.io/voice-map/";
+  const site=process.env.VM_LOCAL_CHECK ? "http://127.0.0.1:8830/" : "https://tihulu.github.io/voice-map/";
   const context=await browser.newContext({viewport:{width:1440,height:900}});
   const page=await context.newPage();
-  const requests=[],failures=[];
+  const requests=[],failures=[],hubQueries=[];
   context.on("request",r=>{
     const url=new URL(r.url());
     if(!/^https?:$/.test(url.protocol)) return;
     if(r.method()!=="GET" || r.postDataBuffer()) failures.push([url.hostname,r.method()]);
+    if(url.hostname==="huggingface.co" && url.pathname==="/api/models")
+      hubQueries.push(url.searchParams.get("search"));
     requests.push(url.hostname);
   });
   const pageErrors=[];
   page.on("pageerror",e=>{pageErrors.push(e.message);console.log("Page error",e.message);});
   page.setDefaultTimeout(75000);
-  await page.goto(site+"?v=0.7.11");
+  await page.goto(site+"?v=0.7.12");
   await page.waitForFunction(()=>window.studioReady);
   await page.waitForFunction(()=>navigator.serviceWorker.controller);
   const click=name=>page.getByRole("button",{name,exact:true}).click();
@@ -246,7 +248,50 @@ async function run(){
     assert.equal(await rows.nth(1).locator("[data-mute]").getAttribute("aria-pressed"),"false");
     console.log("PASS · Published channel split and undo",offline?"offline":"online",names);
   }
-  await production.locator("[data-close]").click();
+  // Only the short speech take crosses the first time. The long source
+  // stays muted in Production, and the original editor row is untouched.
+  const lanes=page.locator("#lanes .lane");
+  const originalId=await lanes.first().getAttribute("data-id");
+  const clipName="Speech · QA take";
+  const speech=rows.nth(1);
+  await speech.locator("[data-track-menu]").click();
+  await production.locator('[data-track-action="rename"]').click();
+  await speech.locator(".daw-name").fill(clipName);
+  await speech.locator(".daw-name").press("Enter");
+  const gain='input[title="Channel gain"]';
+  await speech.locator(gain).evaluate(el=>{
+    el.value="-6.5";
+    for (const type of ["input","change"]) el.dispatchEvent(new Event(type,{bubbles:true}));
+  });
+  await speech.locator("[data-track-menu]").click();
+  await production.locator('[data-track-action="send"]').click();
+  await page.waitForFunction(()=>!document.querySelector("#musicDesk[open]") && !window.studioBusy(),null,{timeout:30000});
+  assert.equal(await lanes.count(),2);
+  assert.equal(await lanes.first().getAttribute("data-id"),originalId);
+  assert.equal(await lanes.last().locator(".laneTitle").textContent(),clipName);
+  assert.equal(await page.locator('#strips .strip').last().locator('[data-fader="gain"] input').inputValue(),"-6.5");
+  await page.locator('[data-tab="channel"]').click();
+  const sourceNames=await lanes.locator(".laneTitle").allTextContents();
+  for (const action of ["send","send-all"]) {
+    await lanes.last().locator(".channelMore").click();
+    await page.locator('#channelMenu [data-channel-action="'+action+'"]').click();
+    const sent=action==="send" ? [clipName] : sourceNames;
+    await page.waitForFunction(n=>document.querySelectorAll("#musicDesk[open] .daw-track").length===2+n &&
+      document.querySelector("#musicDesk [data-cancel]").hidden && !window.studioBusy(),sent.length,{timeout:30000});
+    assert.deepEqual(await rows.locator(".daw-name").evaluateAll(all=>all.slice(2).map(el=>el.value)),sent);
+    assert.equal(await rows.last().locator(gain).inputValue(),"-6.5");
+    assert.equal(await rows.first().locator("[data-mute]").getAttribute("aria-pressed"),"true");
+    await production.locator("[data-undo]").click();
+    assert.equal(await rows.count(),2,"One undo should restore the entire arrangement");
+    assert.equal(await speech.locator(".daw-name").inputValue(),clipName);
+    assert.equal(await speech.locator(gain).inputValue(),"-6.5");
+    await production.locator("[data-close]").click();
+  }
+  await page.locator("#undo").click();
+  assert.equal(await lanes.count(),1);
+  assert.equal(await lanes.first().getAttribute("data-id"),originalId);
+  assert.equal(await page.locator("#end").innerText(),length);
+  console.log("PASS · Offline web channel transfer both ways, one or all, names, gain and single-step undo");
   assert.equal(await page.locator(".lane.muted").count(),0);
   console.log("PASS · Offline Music production, 200-minute editor copy, 2048x bounded waveform, isolated mute");
   await page.locator('[data-tab="channel"]').click();
@@ -262,9 +307,29 @@ async function run(){
   await page.locator('[data-channel-action="stems"]').click();
   assert.equal(await page.locator('#panel [data-stem-mode="pair"]').getAttribute("aria-pressed"),"true");
   assert.equal(await page.locator('#panel .stemSummary').innerText(),"2 aligned tracks");
-  await page.locator('[data-tab="narrate"]').click();
+  // The models used above must appear without a new download. Typing in
+  // the local filter must not submit the search string to an external site.
+  await page.locator("#aiMarket").click();
+  const market=page.locator("#modelMarket[open]");
+  const search=market.getByRole("searchbox",{name:"Search models"});
+  const pack=id=>market.locator('[data-model="'+id+'"]');
+  await pack("spleeter").locator("[data-use]").waitFor();
+  await market.locator('[data-category="Installed"]').click();
+  for (const id of ["gtcrn","whisper","spleeter"])
+    assert.ok(await pack(id).locator("[data-use]").isVisible(),id+" should be cached");
+  await search.fill("Türkçe");
+  assert.equal(await market.locator("[data-model]").count(),3);
+  assert.deepEqual(hubQueries,[]);
+  await pack("tr-cem").locator("[data-install]").click();
+  await page.waitForFunction(()=>document.querySelector('#modelMarket [data-model="tr-cem"] [data-use]') ||
+    document.querySelector("#modelMarket .marketTask .warning"),null,{timeout:150000});
+  assert.ok(await pack("tr-cem").locator("[data-use]").isVisible(),await market.locator(".marketTask").innerText());
+  await pack("tr-cem").locator("[data-use]").click();
+  assert.ok(await market.isHidden());
+  assert.equal(await page.locator("#panel select").first().inputValue(),"tr-cem");
+  assert.equal(await page.locator(".lane").count(),laneCount);
+  console.log("PASS · AI Market local search, installed models, verified Cem installation and narrator selection");
   await page.getByLabel("Narration script").fill("İzmir'de bugün saat 15:30. Hoş geldiniz.");
-  await page.locator("#panel select").first().selectOption("tr-cem");
   await page.locator("#narratorReadings").fill("DAW = dav");
   await page.locator('#panel [data-delivery="steady"]').click();
   for (const offline of [false,true]) {
@@ -274,7 +339,7 @@ async function run(){
     await page.waitForFunction(()=>document.querySelector(".narratorAudition audio") || document.querySelector("#activity.error"), null,{timeout:120000});
     assert.equal(await page.locator(".lane").count(),laneCount);
     assert.ok((await page.locator(".narratorAudition").innerText()).includes("izmirde"), await page.locator("#activityText").innerText());
-    console.log("PASS · Selected narration without creating a track",offline ? "offline" : "with model download");
+    console.log("PASS · Selected narration without creating a track",offline ? "offline" : "with installed model");
     await click("Create narration");
     await page.waitForFunction(n=>document.querySelectorAll(".lane").length>n || document.querySelector("#activity.error"),laneCount,{timeout:120000});
     await page.waitForFunction(()=>!window.studioBusy());
@@ -282,8 +347,32 @@ async function run(){
     assert((await page.locator(".lane").last().innerText()).includes("Cem"));
     await page.locator("#undo").click();
     assert.equal(await page.locator(".lane").count(),laneCount);
-    console.log("PASS · Published Turkish narrator",offline ? "offline" : "with model download");
+    console.log("PASS · Published Turkish narrator",offline ? "offline" : "with installed model");
   }
+  await page.locator("#aiMarket").click();
+  await pack("tr-cem").locator("[data-use]").waitFor();
+  await market.locator('[data-category="Installed"]').click();
+  assert.ok(await pack("tr-cem").locator("[data-use]").isVisible());
+  await search.fill("Xenova/whisper-tiny");
+  assert.deepEqual(hubQueries,[]);
+  await context.setOffline(false);
+  await market.getByRole("button",{name:"Search Hugging Face"}).click();
+  await market.locator(".marketMatches, .marketResults .warning").waitFor({timeout:30000});
+  assert.deepEqual(hubQueries,["Xenova/whisper-tiny"]);
+  if (await market.locator(".marketMatches").count()) {
+    assert.ok(await pack("whisper").locator("[data-use]").isVisible());
+    assert.equal(await market.locator("[data-model]").count(),1);
+    assert.equal(await market.locator(".marketListing button").count(),0);
+    console.log("PASS · Hugging Face query resolves only the compatible local Whisper pack");
+  } else {
+    assert.match(await market.locator(".marketResults").innerText(),/Online search unavailable/);
+    console.log("Hugging Face unavailable · checking fallback to the installed catalog");
+  }
+  await context.setOffline(true);
+  await pack("whisper").locator("[data-use]").click();
+  assert.equal(await page.locator('[data-tab="transcript"]').getAttribute("aria-selected"),"true");
+  assert.equal(await page.locator(".lane").count(),laneCount);
+  console.log("PASS · Installed AI Market models open offline without changing the session");
   assert.ok(interactionChecks>0);
   console.log("PASS · open Jobs and check playback, channel and mixer controls during processing",interactionChecks);
   console.log("Network hosts",Array.from(new Set(requests)),"non-GET or body requests",failures);

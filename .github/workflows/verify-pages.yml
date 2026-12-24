@@ -13,13 +13,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Check that the release has reached GitHub Pages
+      - name: Preflight the web bundle before publishing
+        env:
+          RUSTUP_TOOLCHAIN: 1.91.1
         run: |
-          for i in {1..25}; do
-            if curl -fsSL "https://tihulu.github.io/voice-map/sw.js?v=0.7.11-$i" -o "$RUNNER_TEMP/live-sw.js" && cmp -s web/sw.js "$RUNNER_TEMP/live-sw.js"; then exit 0; fi
-            sleep 10
-          done
-          exit 1
+          rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown
+          python3 packaging/build-web.py
       - name: Put overlapping and solo speech near the end of a 200-minute AIFF
         run: |
           curl -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.7.6/samples/jfk.wav -o /tmp/spoken.wav
@@ -58,7 +57,11 @@ jobs:
       - name: Check storage, four voices, Studio Voice and offline transcription
         run: |
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
-          CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/qa/node_modules" node tests/live_audio.cjs /tmp/spoken.aiff
+          python3 -m http.server 8830 --bind 127.0.0.1 --directory target/web > "$RUNNER_TEMP/localserver" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 4 --retry-connrefused -fsS http://127.0.0.1:8830/ -o /dev/null
+          VM_LOCAL_CHECK=1 CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/qa/node_modules" node tests/live_audio.cjs /tmp/spoken.aiff
   portable:
     if: "!contains(github.event.head_commit.message, '[live-check]')"
     name: Electron on ${{ matrix.os }} with portable model storage
