@@ -1,31 +1,69 @@
-name: Verify multi-block RVC on Linux CPU
+name: Verify public Singing controls on GitHub Pages
 on:
   push:
     branches: [studio-0.7.16-pitch-checks]
 permissions:
   contents: read
 jobs:
-  linux-rvc:
+  public:
     runs-on: ubuntu-22.04
-    timeout-minutes: 18
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install 1.91.1 --profile minimal
-      - run: cargo +1.91.1 build --locked --release
-      - name: Exercise model conversion through the 6 and 12 second boundaries on existing test speech
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Confirm the updated public editor and its offline cache
         run: |
-          cat >> tests/rvc_smoke.py <<'PY'
-
-              paths = job("map", channels=[dict(neutral, path=str(source), method=method) for method in ("singing","rmvpe")])["tracks"]
-              for p in paths:
-                  with wave.open(p) as f:
-                      assert f.getframerate() == rate and f.getnframes() == 17 * rate
-                  audio = samples(p)
-                  assert max(map(abs, audio)) < 32767
-                  for sec in (6,12):
-                      region = audio[rate*sec-rate//10:rate*sec+rate//10]
-                      assert any(region)
-              print("PASS · multi-block RVC, 17 s, two crossfades, level and duration", flush=True)
-              subprocess.run([str(python), __file__, "--pitch-summary", str(source), *paths], env=env, check=True)
+          npm install --ignore-scripts --no-save playwright-core@1.55.0
+          export CHROME="$(command -v google-chrome)"
+          for i in $(seq 1 36); do
+            if curl -sfSL "https://tihulu.github.io/voice-map/sw.js?release=0.7.16-$i" | cmp -s - web/sw.js &&
+               curl -sfSL "https://tihulu.github.io/voice-map/studio.js?release=0.7.16-$i" | cmp -s - web/studio.js; then
+              echo "PASS · Published studio code and cache version"
+              break
+            fi
+            test "$i" -lt 36 || exit 1
+            sleep 10
+          done
+          python3 - <<'PY'
+          import wave
+          with wave.open('/tmp/blank.wav','wb') as f:
+              f.setparams((1,2,16000,0,"NONE","NONE"))
+              f.writeframes(bytes(64000))
           PY
-          python3 tests/rvc_smoke.py target/release/voice-map engine
+          node <<'JS'
+          const {chromium} = require("playwright-core");
+          const assert = require("node:assert/strict");
+          (async() => {
+            const b=await chromium.launch({executablePath:process.env.CHROME});
+            try {
+              const page=await b.newPage({viewport:{width:1360,height:850}});
+              page.setDefaultTimeout(75000);
+              const errors=[];
+              page.on("pageerror", e=>errors.push(e.message));
+              await page.goto("https://tihulu.github.io/voice-map/?v=0.7.16",{waitUntil:"domcontentloaded"});
+              await page.waitForFunction(()=>window.studioReady && navigator.serviceWorker.controller);
+              await page.waitForFunction(async()=>await caches.has("voice-map-shell-0.7.16"));
+              await page.locator("#audioFiles").setInputFiles("/tmp/blank.wav");
+              await page.waitForFunction(()=>document.querySelector(".lane") && !window.studioBusy());
+              await page.locator("[data-tab=voice]").first().click();
+              const panel = page.locator("#panel");
+              const select = title => panel.getByLabel(title,{exact:true});
+              const press = name => panel.getByRole("button",{name,exact:true}).click();
+              await select("Voice engine").selectOption("rvc");
+              const tracker = select("Pitch tracker");
+              assert.equal(await tracker.inputValue(),"rmvpe");
+              await press("Full song");
+              assert.equal(await tracker.inputValue(),"singing");
+              assert.match(await panel.innerText(),/F0-guided/);
+              await press("Speech");
+              assert.equal(await tracker.inputValue(),"rmvpe");
+              await press("Singing");
+              assert.equal(await tracker.inputValue(),"singing");
+              assert.equal(await panel.getByRole("button",{name:"Preview 6 s", exact:true}).count(),1);
+              assert.deepEqual(errors,[]);
+              console.log("PASS · Public Chrome solo and song defaults, Speech, Singing, preview and offline cache");
+            } finally {await b.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
