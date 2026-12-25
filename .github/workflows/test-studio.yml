@@ -1,19 +1,45 @@
-name: Verify incremental instrument routing in the native studio
+name: Verify master volume, track batches, song sections and singer replacement
 on:
   push:
     branches: [studio-0.7.15-checks]
 permissions:
   contents: read
 jobs:
-  native:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 8
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: rustup toolchain install 1.91.1 --profile minimal
-      - run: cargo +1.91.1 build --locked
-      - name: Verify native interactive editor, incremental tracks and undo
-        run: node tests/ui_smoke.cjs target/debug/voice-map
+      - name: Confirm the updated site is live
+        run: |
+          for i in {1..30}; do
+            if curl -fsSL "https://tihulu.github.io/voice-map/sw.js?v=0.7.15-$i" -o "$RUNNER_TEMP/web-sw.js" && cmp -s web/sw.js "$RUNNER_TEMP/web-sw.js"; then exit 0; fi
+            sleep 10
+          done
+          exit 1
+      - name: Select two excerpts from the existing speaker test fixture
+        run: |
+          curl -fsSL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav -o /tmp/four.wav
+          python3 - <<'PY'
+          import wave
+          with wave.open('/tmp/four.wav') as src:
+              rate = src.getframerate()
+              assert src.getnchannels()==1 and src.getsampwidth()==2
+              for name,start,seconds in [('source',0,7),('target',32.2,3)]:
+                  src.setpos(round(start*rate))
+                  pcm=src.readframes(seconds*rate)
+                  assert len(pcm)==seconds*rate*2
+                  with wave.open('/tmp/'+name+'.wav','wb') as out:
+                      out.setparams(src.getparams())
+                      out.writeframes(pcm)
+          PY
+      - name: Check editing, monitoring and offline exports in Chrome
+        run: |
+          npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          export CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/qa/node_modules"
+          failed=0
+          for suite in master batch sections singer; do
+            echo "Testing $suite"
+            node "tests/${suite}_live.cjs" || failed=1
+          done
+          exit "$failed"
