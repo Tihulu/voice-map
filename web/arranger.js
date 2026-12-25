@@ -1,7 +1,7 @@
 import { arrangementTransfer, readTransfer } from "./transfer.js";
 import { stemPicker, splitChannel, stemTracks, takeTracks, takeWidth, sameMedia } from "./channel-stems.js";
 import { regionPanel } from "./region-panel.js";
-import { importAudio, peakEnvelope, mixdown, endTime, clamp } from "./media.js";
+import { importAudio, peakEnvelope, mixdown, endTime, clamp, takeTrim } from "./media.js";
 import { Transport, mountMaster } from "./transport.js";
 import { recorder } from "./recorder.js";
 import { bindTimelineZoom } from "./timeline-zoom.js";
@@ -605,6 +605,15 @@ export function createArranger(root, options) {
                 group.push(channel);
               }
             } else group = await takeTracks(t,item.outputMode,options,progress,signal);
+            // Check each take before alternatives are muted. A guide that is
+            // already muted contributes neither audio nor gain to the group.
+            const trim = await takeTrim(flatten(group), n=>progress("Checking levels",n), signal);
+            if (trim < 0) for (const channel of group) {
+              if (channel.mute) continue;
+              if (channel.gain + trim < -60)
+                throw Error("This take is too loud for the available fader range.");
+              channel.gain += trim;
+            }
             ready.push(group);
             color += group.length;
           } catch (error) {

@@ -7,6 +7,7 @@ const listeners = new Set();
 const valid = v => Number.isInteger(v?.level) && v.level >= 0 && v.level <= 100 &&
   typeof v.muted === "boolean";
 let master = { level: 100, muted: false };
+let lastAudible = 100;
 try {
   const saved = JSON.parse(localStorage.getItem(storageKey));
   if (valid(saved)) master = saved;
@@ -14,6 +15,7 @@ try {
 const bridge = globalThis.window?.voiceMapMaster;
 function setMaster(value, broadcast = true) {
   if (!valid(value) || (master.level === value.level && master.muted === value.muted)) return;
+  if (master.level) lastAudible = master.level;
   master = { level: value.level, muted: value.muted };
   try { localStorage.setItem(storageKey, JSON.stringify(master)); } catch {}
   for (const update of listeners) update();
@@ -56,11 +58,32 @@ export function mountMaster(before) {
     view.classList.toggle("silent", silent);
   };
   level.oninput = () => setMaster({level: level.valueAsNumber, muted: false});
-  mute.onclick = () => setMaster({level: master.level || 100, muted: !!amplitude()});
+  mute.onclick = () => setMaster({level: master.level || lastAudible, muted: !!amplitude()});
   level.ondblclick = reset.onclick = () => setMaster({level: 100, muted: false});
   listeners.add(update);
   update();
   before.before(view);
+}
+
+// Sum all monitors in this window before the hardware output. The meters
+// still show overloads upstream so the user can correct the channel mix.
+let sharedContext, destination, ready;
+function monitorOutput(ctx) {
+  if (!ctx.audioWorklet || typeof AudioWorkletNode === "undefined") return ctx.destination;
+  if (destination) return destination;
+  destination = ctx.createGain();
+  ready = ctx.audioWorklet.addModule(new URL("./monitor-limiter.js", import.meta.url)).then(() => {
+    const limiter = new AudioWorkletNode(ctx, "vm-monitor-limiter", {
+      channelCount:2, channelCountMode:"explicit", outputChannelCount:[2],
+    });
+    limiter.onprocessorerror = () => {
+      destination.disconnect();
+      destination.connect(ctx.destination);
+    };
+    destination.connect(limiter);
+    limiter.connect(ctx.destination);
+  }).catch(() => destination.connect(ctx.destination));
+  return destination;
 }
 
 // Keep only the immutable source data and clip placement in the playback plan.
@@ -78,7 +101,7 @@ export class Transport {
     this.buses = new Map();
   }
   context() {
-    return (this.ctx ??= new AudioContext({ sampleRate: MIX_RATE }));
+    return (this.ctx ??= sharedContext ??= new AudioContext({ sampleRate: MIX_RATE }));
   }
   masterBus() {
     if (this.output) return this.output;
@@ -86,7 +109,7 @@ export class Transport {
     this.output = c.createGain();
     const param = this.output.gain;
     param.value = amplitude();
-    this.output.connect(c.destination);
+    this.output.connect(monitorOutput(c));
     const splitter = c.createChannelSplitter(2);
     this.output.connect(splitter);
     this.meters = [this.meter(splitter, 0), this.meter(splitter, 1)];
@@ -100,9 +123,10 @@ export class Transport {
   // in some mobile browsers and native player controls can override it.
   monitor(player) {
     const ctx = this.context();
+    const bus = this.masterBus();
     const source = ctx.createMediaElementSource(player);
     const start = () => {
-      source.connect(this.masterBus());
+      source.connect(bus);
       if (ctx.state !== "running") ctx.resume().catch(this.error);
     };
     player.addEventListener("play", start);
@@ -287,7 +311,9 @@ export class Transport {
     if (this.playing || !this.all().length) return;
     const ctx = this.context();
     const resumeId = this.epoch;
-    await ctx.resume();
+    const resuming = ctx.resume();
+    this.masterBus();
+    await Promise.all([resuming, ready]);
     if (this.epoch !== resumeId || this.playing || !this.all().length) return;
     const total = endTime(this.all());
     const range = this.range;

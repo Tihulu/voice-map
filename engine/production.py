@@ -218,10 +218,7 @@ def narrate(tmp, args):
     return files
 
 
-def master(src, out, target):
-    status("FFmpeg · two-pass loudness measurement and true-peak limiting")
-    desk = "highpass=f=28,acompressor=threshold=0.25:ratio=1.6:attack=18:release=180"
-    ln = f"loudnorm=I={target}:TP=-1.2:LRA=11"
+def measure_loudness(src, filters):
     analysis = subprocess.run(
         [
             ffmpeg(),
@@ -234,7 +231,7 @@ def master(src, out, target):
             "0:a:0",
             "-vn",
             "-af",
-            desk + "," + ln + ":print_format=json",
+            filters + ":print_format=json",
             "-f",
             "null",
             "-",
@@ -243,9 +240,50 @@ def master(src, out, target):
         text=True,
         check=True,
     )
-    data = json.loads(
+    return json.loads(
         analysis.stderr[analysis.stderr.rfind("{") : analysis.stderr.rfind("}") + 1]
     )
+
+
+def protect_take(src, dest, wanted):
+    # Native integer output clips outliers before we can measure them. Keep
+    # floating point through analysis, then use a single gain for both sides.
+    # A quiet take stays quiet. No per-block normalization or limiter pumping.
+    info = sf.info(src)
+    if (not info.frames or info.samplerate != 48000 or info.channels != 2
+            or info.subtype != "FLOAT"):
+        raise RuntimeError("Expected a 48 kHz stereo float take from the music engine.")
+    status("Checking loudness and leaving headroom for playback…")
+    peak = 0.0
+    for block in sf.blocks(src, blocksize=65536, dtype="float32"):
+        if not np.isfinite(block).all():
+            raise RuntimeError("The engine returned invalid audio samples. Try another take.")
+        peak = max(peak, float(np.max(np.abs(block))))
+    data = measure_loudness(src, "loudnorm=I=-16:TP=-2:LRA=11")
+    tp, loudness = float(data["input_tp"]), float(data["input_i"])
+    if any(v != -math.inf and not math.isfinite(v) for v in (tp, loudness)):
+        raise RuntimeError("Unable to measure the level of this take.")
+    # Also guard single-sample transients and short/silent clips where the
+    # integrated meter returns -inf. Allow for meter rounding at the ceiling.
+    sample_db = 20 * math.log10(peak) if peak else -math.inf
+    gain = min(0.0, -2.05 - max(tp, sample_db), -16.1 - loudness)
+    filters = [f"volume={gain:.8f}dB:precision=double"]
+    if info.frames != wanted:
+        edge = min(info.frames, wanted)
+        ramp = min(edge, 720)
+        filters += [f"afade=t=out:ss={edge-ramp}:ns={ramp}",
+                    f"apad=whole_len={wanted}", f"atrim=end_sample={wanted}"]
+    convert(src, dest, 48000, 2, ",".join(filters))
+    if gain < -0.05:
+        status(f"Reduced both channels by {-gain:.1f} dB before 24-bit export.")
+    return gain
+
+
+def master(src, out, target):
+    status("FFmpeg · two-pass loudness measurement and true-peak limiting")
+    desk = "highpass=f=28,acompressor=threshold=0.25:ratio=1.6:attack=18:release=180"
+    ln = f"loudnorm=I={target}:TP=-1.2:LRA=11"
+    data = measure_loudness(src, desk + "," + ln)
     parts = {
         a: float(data[b])
         for a, b in [
@@ -266,7 +304,7 @@ def master(src, out, target):
 
 def mix_stereo(src, voice, out, gain):
     level = 10 ** (number(gain, -36, 12, "Layer gain") / 20)
-    filt = f"[0:a]aresample=48000,aformat=channel_layouts=stereo[a];[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={level}[b];[a][b]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.98:latency=1[out]"
+    filt = f"[0:a]aresample=48000,aformat=channel_layouts=stereo[a];[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={level}[b];[a][b]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.79:level=false:latency=1[out]"
     subprocess.run(
         [
             ffmpeg(),
@@ -385,7 +423,7 @@ def music(tmp, args, src):
         duration=length,
         seed=seed,
         inference_steps=steps,
-        output_format="wav24",
+        output_format="wav32",
         synth_model=synth + ".gguf",
         guidance_scale=number(args.get("guidance", 1), 1, 12, "Style guidance")
         if variant in ("base", "sft")
@@ -481,24 +519,6 @@ def music(tmp, args, src):
     status("ACE-Step 1.5 · native GGML · selecting available GPU or CPU")
     native_music(command, tmp)
     generated = tmp / "take0.wav"
-    info = sf.info(generated)
-    if not info.frames or info.samplerate != 48000:
-        raise RuntimeError("The music engine returned an empty or invalid take.")
-    wanted = round(length * 48000)
-    if info.frames != wanted:
-        # The planner works at five codes per second and can end a phrase early.
-        # Keep the requested timeline and tempo for DAW imports and source edits.
-        edge = min(info.frames, wanted)
-        ramp = min(edge, 720)
-        exact = tmp / "timed.wav"
-        convert(
-            generated,
-            exact,
-            48000,
-            2,
-            f"afade=t=out:ss={edge - ramp}:ns={ramp},apad=whole_len={wanted},atrim=end_sample={wanted}",
-        )
-        exact.replace(generated)
     name = {
         "compose": "song.wav",
         "layer": "instrument.wav",
@@ -507,7 +527,8 @@ def music(tmp, args, src):
         "restyle": "restyled.wav",
     }[mode]
     out = tmp / name
-    generated.rename(out)
+    protect_take(generated, out, round(length * 48000))
+    generated.unlink()
     files = [out]
     if mode == "extend":
         files = join_extension(original, out, tmp, cursor, tail, added)
@@ -558,6 +579,9 @@ def run(action, args):
     if action == "narrate" and str(args.get("language", "")).startswith("tr"):
         inputs["readingRevision"] = 3
     # Random takes are intentionally separate; fixed seeds and deterministic restoration can resume.
+    if action in ("music", "remix"):
+        # Older seeded results may have been clipped on their first PCM write.
+        inputs["headroomRevision"] = 1
     if action == "music" and int(args.get("seed", -1)) < 0:
         import secrets
 

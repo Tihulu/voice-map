@@ -61,6 +61,7 @@ async function check() {
     assert.equal(await editor.level.inputValue(),"100");
     console.log("PASS · bidirectional level sync, persistence after reload and reset");
 
+    await page.evaluate(()=>document.querySelector("#audioFiles").addEventListener("change",e=>{window.hotSpeech=e.target.files[0];},true));
     await page.locator("#audioFiles").setInputFiles("/tmp/source.wav");
     await page.locator("#lanes .lane").waitFor();
     await page.waitForFunction(()=>!window.studioBusy());
@@ -74,6 +75,26 @@ async function check() {
       return bytes;
     }
     const reference = await exportMix();
+    // Send an intentionally hot copy of the same speech to the actual worklet.
+    const levels = await page.evaluate(async () => {
+      const source = await window.hotSpeech.arrayBuffer();
+      const c = new OfflineAudioContext(2, 44100*7+128, 44100);
+      await c.audioWorklet.addModule("./monitor-limiter.js");
+      const input = c.createBufferSource();
+      input.buffer = await c.decodeAudioData(source);
+      const signal = c.createGain(), guard = new AudioWorkletNode(c, "vm-monitor-limiter", {
+        channelCount:2, channelCountMode:"explicit", outputChannelCount:[2],
+      });
+      const peak = data => data.reduce((m,v)=>Math.max(m, Math.abs(v)),0);
+      const original = peak(input.buffer.getChannelData(0));
+      signal.gain.value = 4/original;
+      input.connect(signal).connect(guard).connect(c.destination);
+      input.start();
+      const audio = await c.startRendering();
+      return [original,peak(audio.getChannelData(0)),peak(audio.getChannelData(1))];
+    });
+    assert.ok(levels[0]>0 && levels.slice(1).every(v=>v>0.70 && v<0.941), JSON.stringify(levels));
+    console.log("PASS · real Chrome worklet controlled 4x full-scale speech, stereo peaks",levels.slice(1));
     // Both output meters follow the first mono channel. Compare simultaneous
     // readings, so changing speech loudness doesn't affect the result.
     async function meter(gain) {

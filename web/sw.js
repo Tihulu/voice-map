@@ -33,6 +33,7 @@ const shell = [
   "./aiff.js",
   "./project.js",
   "./transport.js",
+  "./monitor-limiter.js",
   "./track-selection.js",
   "./models.js",
   "./browser-folders.js",

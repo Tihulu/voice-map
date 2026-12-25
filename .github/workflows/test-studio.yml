@@ -32,6 +32,7 @@ jobs:
           node tests/reference-recorder.mjs target/web
           node tests/track-selection.mjs target/web
           node tests/sections.mjs target/web
+          node tests/headroom.mjs target/web
           node tests/words.mjs target/web
           node tests/arrangement.mjs target/web
           node tests/bridge.cjs
@@ -51,6 +52,15 @@ jobs:
                       out.setparams(src.getparams())
                       out.writeframes(pcm)
           PY
+      - name: Verify native float safety, exact length and unmodified source intervals
+        env:
+          VM_DATA: ${{ runner.temp }}/headroom
+          VM_MUSIC_BIN: /usr/bin/true
+        run: |
+          python3 -m venv "$RUNNER_TEMP/leveltest"
+          . "$RUNNER_TEMP/leveltest/bin/activate"
+          python -m pip install -q numpy==2.2.6 soundfile==0.13.1 imageio-ffmpeg==0.6.0
+          python tests/timeline_smoke.py engine /tmp/source.wav
       - name: Check editing, monitoring and offline exports in Chrome
         run: |
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1

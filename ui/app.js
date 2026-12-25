@@ -132,10 +132,16 @@ function audioURL(path) {
     encodeURIComponent(path)
   );
 }
+// Local file previews, including Latest takes, share the arrangement's
+// listening level even when the editor and Production use separate windows.
+const monitorReady = import("/transport.js").then(({Transport}) =>
+  new Transport(() => [], () => {}, e => console.warn(e.message))
+);
 function audio(p) {
   const a = el("audio", undefined, "player");
   a.controls = true;
   a.preload = "none";
+  monitorReady.then(monitor => monitor.monitor(a)).catch(e => console.warn(e.message));
   a.src = audioURL(p);
   return a;
 }
