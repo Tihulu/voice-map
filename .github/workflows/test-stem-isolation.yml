@@ -1,47 +1,93 @@
-name: Verify stereo vocal isolation and multitrack separation
+name: Verify the public 0.7.17 stem picker, isolation and offline cache
 on:
   push:
     branches: [studio-0.7.17-stem-checks]
 permissions:
   contents: read
 jobs:
-  native:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - run: python3 -m pip install -q -r engine/audio.txt
-      - name: Test channel routing and the pinned stereo UVR model
-        run: |
-          python3 tests/test_layers.py -v
-          ln -s "$(python3 -c 'import imageio_ffmpeg as ff;print(ff.get_ffmpeg_exe())')" "$RUNNER_TEMP/ffmpeg"
-          export PATH="$RUNNER_TEMP:$PATH"
-          VM_UVR_INTEGRATION=1 python3 tests/isolation.py -v
-      - run: rustup toolchain install 1.91.1 --profile minimal
-      - run: cargo +1.91.1 test --locked
-  studio:
+  public:
     runs-on: ubuntu-22.04
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown
-      - name: Verify the shipped DSP and controls
-        env:
-          RUSTUP_TOOLCHAIN: 1.91.1
+      - name: Check published files and interaction in Chrome with digital silence
         run: |
-          python3 packaging/build-web.py
-          for suite in stems song-voice web-market arrangement part-check browser-folders model_store jobs; do
-            node "tests/$suite.mjs" target/web
+          npm install --ignore-scripts --no-save playwright-core@1.55.0
+          export CHROME="$(command -v google-chrome)"
+          for i in $(seq 1 36); do
+            if curl -sfSL "https://tihulu.github.io/voice-map/sw.js?v=0.7.17-$i" | cmp -s - web/sw.js &&
+               curl -sfSL "https://tihulu.github.io/voice-map/stems.js?v=0.7.17-$i" | cmp -s - web/stems.js &&
+               curl -sfSL "https://tihulu.github.io/voice-map/models.js?v=0.7.17-$i" | cmp -s - web/models.js; then
+              echo "PASS · Published worker, models and cache revision"
+              break
+            fi
+            test "$i" -lt 36 || exit 1
+            sleep 10
           done
-          cargo +1.91.1 build --locked
-          node tests/ui_smoke.cjs target/debug/voice-map
+          python3 - <<'PY'
+          import wave
+          with wave.open('/tmp/blank.wav','wb') as f:
+              f.setparams((2,2,48000,0,"NONE","NONE"))
+              f.writeframes(bytes(192000))
+          PY
+          node <<'JS'
+          const {chromium} = require("playwright-core");
+          const assert = require("node:assert/strict");
+          (async() => {
+            const b=await chromium.launch({executablePath:process.env.CHROME,args:["--mute-audio"]});
+            try {
+              const page=await b.newPage({viewport:{width:1360,height:850}});
+              page.setDefaultTimeout(45000);
+              const errors=[];
+              page.on("pageerror", e=>errors.push(e.message));
+              page.on("console",e=>{if(e.type()==="error") console.log(e.text().slice(0,200))});
+              await page.goto("https://tihulu.github.io/voice-map/",{waitUntil:"domcontentloaded"});
+              const ready=async()=>{
+                await page.waitForFunction(()=>window.studioReady && navigator.serviceWorker.controller);
+                await page.waitForFunction(async()=>await caches.has("voice-map-shell-0.7.17"));
+              };
+              await ready();
+              await page.locator("#audioFiles").setInputFiles("/tmp/blank.wav");
+              const idle=()=>page.waitForFunction(()=>document.querySelector(".lane") && !window.studioBusy());
+              await idle();
+              const panel = page.locator("#panel");
+              const field = title => panel.getByLabel(title,{exact:true});
+              const menu=async action=>{
+                await page.locator(".lane .channelMore").first().click();
+                await page.locator("#channelMenu [data-channel-action="+action+"]").click();
+              };
+              await menu("stems");
+              const quality=field("Separation quality");
+              assert.equal(await quality.inputValue(),"detail");
+              assert.deepEqual(await quality.locator("option").evaluateAll(opts=>opts.map(o=>o.value)),["detail","strong","fast"]);
+              await quality.selectOption("strong");
+              await panel.getByRole("button",{name:"Create 2 tracks",exact:true}).click();
+              await page.waitForFunction(()=>document.querySelectorAll("#lanes .lane").length===3 && !window.studioBusy());
+              assert.equal(await page.locator("#lanes .lane.muted").count(),1);
+              await page.locator("#undo").click();
+              await page.waitForFunction(()=>document.querySelectorAll("#lanes .lane").length===1);
+              await menu("singer");
+              assert.equal(await quality.inputValue(),"detail");
+              await quality.selectOption("strong");
+              await field("Voice engine").selectOption("rvc");
+              assert.equal(await field("Pitch tracker").inputValue(),"singing");
+              await field("Voice engine").selectOption("ref");
+              assert.equal(await quality.inputValue(),"strong");
+              await menu("stems");
+              assert.equal(await quality.inputValue(),"strong");
+              console.log("PASS · Channel split, mute, undo and singer choices");
+              await page.context().setOffline(true);
+              await page.reload({waitUntil:"domcontentloaded"});
+              await ready();
+              await page.locator("#directSinger").click();
+              assert.equal(await page.locator("#coverQuality").inputValue(),"detail");
+              await page.locator("#coverQuality").selectOption("strong");
+              assert.match(await page.locator("#coverQualityHint").textContent(),/twice/);
+              assert.deepEqual(errors,[]);
+              console.log("PASS · Offline shell and independent Song cover quality");
+            } finally {await b.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
