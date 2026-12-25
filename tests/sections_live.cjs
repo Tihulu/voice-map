@@ -215,10 +215,10 @@ async function check() {
     });
     assert.ok(playback);
     await page.locator("#checkTake").setInputFiles("/tmp/source.wav");
-    const [message,count,first,retry,voice,drums] = await page.evaluate(()=>window.testParts());
+    const [message,count,addedCount,retry,voice,drums] = await page.evaluate(()=>window.testParts());
     assert.match(message,/nearly identical/);
     assert.equal(count,0);
-    assert.equal(first,2);
+    assert.equal(addedCount,2);
     assert.match(retry,/nearly identical/);
     assert.ok(voice && !drums);
     assert.deepEqual(errors,[]);
