@@ -158,6 +158,7 @@ export function setupSongCover({ $, jobs, work, transport, processAudio, downloa
     return work("Saving cover…",async signal => {
       try {
         const path = await download(vocal ? current.vocal : current.mix, file, signal);
+        current.saved = true;
         if (output === current) report("Saved " + path);
         return "Saved " + path;
       } catch (e) {
@@ -169,5 +170,8 @@ export function setupSongCover({ $, jobs, work, transport, processAudio, downloa
   $("coverSave").onclick = () => save(false);
   $("coverSolo").onclick = () => save(true);
   refresh();
-  return { acceptTake: file => pick(file,false) };
+  return {
+    acceptTake: file => pick(file,false),
+    unsaved: () => !!output && !output.saved,
+  };
 }

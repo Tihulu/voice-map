@@ -663,13 +663,25 @@ export function createArranger(root, options) {
                 channel.takePath=part.path;
                 group.push(channel);
               }
-              if (group.length > 2) {
-                progress("Comparing the parts with the mix and each other");
-                const match = await findRepeatedPart(group,signal);
-                if (match) throw Error(group[match.second].name+" sounds nearly identical to "+
-                  group[match.first].name+". Use Split vocals + backing or Split into 4 stems in Latest takes.");
-              }
             } else group = await takeTracks(t,item.outputMode,options,progress,signal);
+            // A second pass can add just one more part to a fixed-seed
+            // take. Compare with the already imported parts as well.
+            const parts = group.slice(1);
+            if (item.outputMode==="layers") {
+              for (const part of item.layers) {
+                const prior = tracks.find(track=>track.takePath===part.path);
+                if (prior?.clips.length===1) parts.push(prior);
+              }
+            }
+            if (parts.length > 1) {
+              // A valid isolated voice can equal a speech-only source. For
+              // ordinary two/four-way splits compare only sibling stems.
+              if (item.outputMode==="layers") parts.unshift(group[0]);
+              progress("Comparing the separated parts");
+              const match = await findRepeatedPart(parts,signal);
+              if (match) throw Error(parts[match.second].name+" sounds nearly identical to "+
+                parts[match.first].name+". Choose a different separation in Latest takes.");
+            }
             for (const part of group) part.takeSource = item.path;
             // Check each take before alternatives are muted. A guide that is
             // already muted contributes neither audio nor gain to the group.

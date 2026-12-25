@@ -124,6 +124,11 @@ async function check() {
     // The standalone tool must work offline alongside an existing edit.
     const laneIds = () => page.locator("#lanes .lane").evaluateAll(rows=>rows.map(r=>r.dataset.id));
     const original = await laneIds();
+    const snapshot = page.waitForEvent("download");
+    await page.locator("#saveProject").click();
+    await snapshot;
+    await page.waitForFunction(()=>!window.studioBusy());
+    assert.equal(await page.evaluate(()=>window.hasStudioChanges()),false);
     const cover = page.locator("#coverDialog"), player = page.locator("#coverPlayer");
     await page.locator("#directSinger").click();
     await cover.waitFor();
@@ -143,6 +148,7 @@ async function check() {
     await page.locator("#coverRun").click();
     await page.waitForFunction(()=>!window.studioBusy());
     assert.ok(await player.isVisible(),await cover.innerText());
+    assert.equal(await page.evaluate(()=>window.hasStudioChanges()),true,"Unsaved cover needs a close warning");
     await player.evaluate(audio=>audio.play());
     await page.waitForFunction(()=>document.querySelector("#coverPlayer").currentTime>0.05,null,{timeout:6000});
     await player.evaluate(audio=>audio.pause());
@@ -172,6 +178,8 @@ async function check() {
       assert.equal(data.length,44+7*rate*channels*3);
       assert.ok(data.subarray(44).some(b=>b!==0),name+" is silent");
     }
+    await page.waitForFunction(()=>!window.studioBusy());
+    assert.equal(await page.evaluate(()=>window.hasStudioChanges()),false);
     await page.locator("#coverClear").click();
     await player.waitFor({state:"hidden",timeout:5000});
     await page.locator("#coverClose").click();

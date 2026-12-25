@@ -204,15 +204,23 @@ async function check() {
         let issue;
         try { await desk.addTakes([take],()=>true); }
         catch (e) { issue=e.message; }
-        return [issue,host.querySelectorAll(".daw-track").length];
+        const empty=host.querySelectorAll(".daw-track").length;
+        const first=await desk.addTakes([{...take,layers:take.layers.slice(0,1)}],()=>true);
+        let retry;
+        try { await desk.addTakes([take],()=>true); }
+        catch (e) { retry=e.message; }
+        return [issue,empty,first,retry,desk.hasTake("Voice.wav"),desk.hasTake("Drums.wav")];
       };
       return true;
     });
     assert.ok(playback);
     await page.locator("#checkTake").setInputFiles("/tmp/source.wav");
-    const [message,count] = await page.evaluate(()=>window.testParts());
+    const [message,count,first,retry,voice,drums] = await page.evaluate(()=>window.testParts());
     assert.match(message,/nearly identical/);
     assert.equal(count,0);
+    assert.equal(first,2);
+    assert.match(retry,/nearly identical/);
+    assert.ok(voice && !drums);
     assert.deepEqual(errors,[]);
     console.log("PASS · identical speech under distinct instrument paths rejected without altering the timeline");
   } catch (error) {

@@ -3364,7 +3364,7 @@ document.addEventListener("keydown", (e) => {
     $("play").click();
   }
 });
-window.hasStudioChanges = () => !!(dirty || recording() || jobs.busy || musicDesk?.busy());
+window.hasStudioChanges = () => !!(dirty || recording() || jobs.busy || musicDesk?.busy() || cover.unsaved());
 window.addEventListener("beforeunload", (e) => {
   if (window.hasStudioChanges()) {
     e.preventDefault();
