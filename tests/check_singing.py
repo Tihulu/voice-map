@@ -103,13 +103,19 @@ if len(sys.argv) > 1:
         calls.append(length)
         hz, strength = tracker._praat(x, length)
         reference.append(hz[60:-60].copy())
-        ok = (hz > 0) & (strength > 0.9)
-        candidates = np.flatnonzero(np.convolve(ok.astype(int), np.ones(7), mode="same") == 7)
+        # Choose reliable, locally steady frames at least 100 ms apart.
+        # Natural speech rarely stays stationary for a whole vowel.
+        ok = (hz > 0) & (strength >= 0.78)
+        candidates = np.flatnonzero(np.convolve(ok.astype(int), np.ones(5), mode="same") == 5)
         candidates = candidates[(candidates > 63) & (candidates < length - 63)]
         if candidates.size:
-            stable = hz[candidates[:,None] + np.arange(-3,4)]
+            stable = hz[candidates[:,None] + np.arange(-2,3)]
             same = np.ptp(np.log2(stable),axis=1) < 0.045
-            hz[candidates[same][::40]] *= 2
+            last = -10
+            for frame in candidates[same]:
+                if frame - last >= 10:
+                    hz[frame] *= 2
+                    last = frame
         damaged.append(hz[60:-60].copy())
         return np.pad(hz, (0, 1))  # RMVPE can include the rightmost endpoint.
 
@@ -120,7 +126,8 @@ if len(sys.argv) > 1:
     assert calls == [1320, 620], calls
     expected, altered = np.concatenate(reference), np.concatenate(damaged)
     probes = altered != expected
-    assert probes.sum() >= 3 and np.isfinite(contour).all()
+    assert probes.sum() >= 3, f"Only {probes.sum()} probe positions"
+    assert np.isfinite(contour).all()
     errors = 1200 * np.abs(np.log2(contour[probes] / expected[probes]))
     assert np.max(errors) < 60, errors
     assert not contour[expected == 0].any()
