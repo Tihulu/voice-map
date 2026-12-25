@@ -4,6 +4,8 @@ Voice Map is a local multitrack audio studio. **[Open Web Studio](https://tihulu
 
 The Electron desktop app includes a Rust engine for long recordings, production and RVC. It runs on Debian, Ubuntu and Pop!_OS on x86-64 and on Apple Silicon Macs with macOS 14 or newer. Models download on demand. Imported recordings, voice references and renders stay on your device.
 
+[Install](#install) · [Replace a singer](#change-the-voice-in-an-existing-song) · [Separate a channel](#separate-a-channel) · [External drives](#save-to-an-external-drive) · [Hex Helper](#transcript-and-hex-helper) · [Türkçe](#türkçe)
+
 ## Install
 
 Run this line on Debian, Ubuntu, Pop!_OS or Apple Silicon macOS. If the next version is still building, the installer selects the latest published package and prints its version.
@@ -22,7 +24,17 @@ The installer verifies the download and app signature, updates `~/Applications/V
 
 [Download the latest Apple Silicon DMG, Debian amd64 package or SHA256SUMS](https://github.com/Tihulu/voice-map/releases/latest)
 
-Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. **Project folder** selects where audio and exports are written, including external drives.
+Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. Use **Project folder** for Production Studio results and **Engine settings → Storage → Projects and exports** for [mixer exports](#save-to-an-external-drive).
+
+## Change the voice in an existing song
+
+| What you have | Where to start | Result |
+| --- | --- | --- |
+| A finished mix and an installed RVC voice | [Desktop Vocal studio](#replace-a-singer-or-create-a-voice-weight) | Separate the vocals, change the voice and remix the song in one job. |
+| A finished mix and a short reference recording | [Web or desktop editor](#use-a-reference-recording) | Split the mix, map the vocal and adjust the two tracks before exporting. |
+| An isolated vocal | **Voice map → Choose reference recording** | Map the vocal directly. Skip separation. |
+
+Use recordings and voices you own or have permission to use. Backing singers can end up on the same vocal track as the lead. Listen for changes to harmonies or traces of the old vocal before exporting.
 
 ## AI Market
 
@@ -141,7 +153,7 @@ Choose a track, then open **Transcript**, choose the spoken language and click *
 
 **Automatic** prefers a compatible [Hex Helper](https://github.com/Tihulu/Hex-Helper) installation when using Electron or a paired browser. Voice Map reuses its local whisper.cpp executable and installed multilingual model. It does not read the Hex Helper history database or use remote transcription accounts. If no compatible runtime is found, the editor can run multilingual Whisper Tiny on this device using WASM. The first download is about 44 MB. Use the engine selector to choose either explicitly. Long recordings are read in short overlapping blocks. Save after stopping to keep completed passages.
 
-**Import Hex JSON, SRT or VTT** also works without pairing. Choose a caption file for the selected clip. Word positions from recognition are estimates. When only sentence times are present the editor distributes words across each cue. Check the timing before making precise edits.
+To transfer captions without pairing, select a timestamped session in Hex Helper’s **History**. Choose **Export → JSON** or **SRT** when available, then **Save copy**. Use the transcript export with timestamps. The editable document JSON contains a different kind of data. In Voice Map select the matching audio track and choose **Transcript → Import Hex JSON, SRT or VTT**. Click a word to check that the audio and caption times agree. Word positions from recognition are estimates. When only sentence times are present the editor distributes words across each cue. Check the timing before making precise edits.
 
 **Network use.** Web Studio downloads its site assets and requested model weights. These downloads disclose ordinary connection information to the hosting providers. Imported audio and transcript text stay on this device. Optional pairing sends audio to Voice Map over loopback on the same computer. The browser does not need a transcription API key. Model downloads need internet access unless cached. Save your project locally before closing the tab.
 
@@ -174,6 +186,28 @@ Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same in
 **Connect the browser to the desktop engine.** On the same computer, open **Engine settings → Create pairing code** in Electron. In the web studio open **Engine settings**, paste the code and select **Connect local engine**. Allow local network access and pop-ups for the studio if prompted. Codes work once within two minutes. Keep Electron running. Access is limited to this session for up to eight hours. Reloading the browser drops the in-memory key. Disconnect from Electron to revoke access. Only pair your own browser on the official site. Close any open production tabs when finished.
 
 **Edit a session.** Use the red record button for a take, or drop files into Arrangement. Use Select (R) to drag a range, I and O to mark its edges, Esc to clear it and Move (V) to reposition a clip. Click the ruler to seek and choose **Split at playhead** to create two independent clips. Switch to **Mixer** for live meters, faders, pan, mute and solo. Space toggles playback, Home rewinds, Ctrl/Cmd+Z undoes and Ctrl/Cmd+Shift+Z redoes. Save a portable project before closing the session.
+
+## Use a reference recording
+
+These steps work in [Web Studio](https://tihulu.github.io/voice-map/) and the desktop editor in [0.7.12](https://github.com/Tihulu/voice-map/releases/tag/v0.7.12). OpenVoice uses a short, clean voice sample. You can do this without a desktop connection or a trained RVC voice.
+
+1. Choose **Import audio** and open the song. In its **⋯** menu, choose **Separate stems → Vocals + instrumental → Create 2 tracks**.
+2. Select the new **Vocals** track. Open **Voice map → Reference audio · OpenVoice → Choose reference recording**. Pick a clear excerpt of the target voice without music. **Voice character** adjusts how strongly the reference affects the vocal.
+3. Place the playhead on a sung line and choose **Preview 6 s**. Clear any time selection with **Esc** before choosing **Render mapped track** for the whole song.
+4. Keep the new vocal and **Instrumental** audible. Check that the source mix, old vocal and any separate reference track are muted. **Export mix** includes every audible track in a 44.1 kHz, 24-bit stereo WAV. Choose **Save** for an editable `.vmap` project.
+
+The first run downloads about 79 MB for separation and 34 MB for OpenVoice. To save the result on an SSD, [choose the mixer export folder](#save-to-an-external-drive).
+
+### Full song preview
+
+**The track menu shortcut is available in a local preview only.** The [0.7.12 release](https://github.com/Tihulu/voice-map/releases/tag/v0.7.12) uses the [manual steps above](#use-a-reference-recording) for reference recordings. The desktop [Vocal studio](#replace-a-singer-or-create-a-voice-weight) already supports a one-step RVC remix.
+
+In the preview, choose **⋯ → Replace singer** on the song or **Voice map → Full song**. In Music production this copies the selected channel to the main editor, preserving clip gaps. Select the target voice, then choose **Preview 6 s** to compare **Original** and **New mix**. **Full song** processes the entire channel even if a time range is selected.
+
+| Output | What happens |
+| --- | --- |
+| **Song only · stereo WAV → Save song WAV** | Saves only the new vocal and backing as a 44.1 kHz, 24-bit stereo file ending in `-new-singer.wav`. Other tracks, timeline offsets and mixer settings stay out of this file. The session is unchanged. |
+| **Two editable tracks → Replace singer** | Mutes the source and adds the vocal and backing at its position with its mixer settings. A session reference is muted by default. **Undo** restores the previous mix. |
 
 ## Arrange, separate and map a performance
 
@@ -247,7 +281,21 @@ In **Script narration**, select **Multi-speaker dialogue**. Give each cast membe
 
 ### Replace a singer or create a voice weight
 
-In **Vocal studio**, choose the song, then **Replace singer and rebuild the mix** or **Train an RVC voice from the isolated singer**. Both routes first separate the stereo backing and clean the lead. Replacement keeps the original backing, renders the new vocal, and exports both the vocal and the remix. For training, use recordings you have permission to use, and listen for backing vocals or residual instruments. Multiple clean takes of the same performer can be combined in **Voice training**. A short training run verifies the workflow. Natural-sounding results depend on the material and training settings.
+**One-step desktop remix with RVC**
+
+1. If your target voice is missing, choose **Voice library → Import a voice weight**. Pick an RVC inference `.pth` and its matching `.index` if available. Click **Add to library**.
+2. Open **All workflows → Vocal studio**. Set **Project folder** to the destination for this job, including a writable folder on an external drive.
+3. Choose **Replace singer and rebuild the mix**. Under **Source audio or video**, choose the complete song. Select the installed model under **Output voice** and click **Process vocal**. The app separates the backing, cleans the vocal, converts it and builds a new mix.
+
+| File in the project results | Contents |
+| --- | --- |
+| `song-mix.wav` | Finished 48 kHz, 24-bit stereo song |
+| `voice_1.wav` and `accompaniment.wav` | Converted vocal and original backing estimate for separate editing |
+| `vocals.wav` and `polished-vocal.wav` | Isolated vocal before and after cleanup |
+
+Use **Add to arrangement** on the mix or on the individual parts. Playing both together doubles the same material. If the voice sounds unchanged, check the selected model and keep **Voice character** and **Converted voice** above zero. Adjust **Production settings → Vocal gain (dB)** to rebalance the vocal against the backing.
+
+**Train a voice** with **Train an RVC voice from the isolated singer** in Vocal studio, or combine clean recordings of the same performer in **Voice training**. Review the isolated vocal for backing voices and instrument bleed first. If you have only a short sample, follow the [reference recording workflow](#use-a-reference-recording).
 
 **Model library** searches public Hugging Face cards and downloads revision-pinned compatible RVC `.pth` or `.zip` files. An `.index` belongs to its matching voice. Choose an exported RVC inference checkpoint. Model cards explain their individual usage terms. Voice Map reads metadata without executing downloaded pickle instructions and uses restricted weight loading at inference.
 
@@ -277,6 +325,23 @@ Set **Number of takes** to 1–4 to compare alternatives. A fixed starting seed 
 With the default model choices, the first music render downloads about 2.57 GB of weights. Songs with lyrics add a 710 MB local music language model that arranges a performance from the exact submitted text before audio synthesis. The first source-conditioned edit adds about 1.45 GB for a separate model. RVC has its own runtime and models. Long sessions need additional space for aligned WAVs and resumable blocks. Conversation processing uses 90-second windows, fixed cross-recording speaker references and compressed turn caches. Missing local speaker clusters are reconciled with voice embeddings and flagged for listening. RVC uses 12-second CUDA blocks and six-second CPU or Metal blocks, skips digital silence, retains the loaded model and caches each converted track separately.
 
 Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Application Support/Voice Map`. The studio listens on loopback with a per-session token. Model provisioning and catalog search are separate from recording processing. Linux seccomp and macOS sandbox profiles block external IP connections for audio workers and their child processes. The installed catalog works offline. Downloading new models or searching public repositories requires internet access. The optional PixIT installation on Mac can need Command Line Tools for a dependency.
+
+## Türkçe
+
+[Kurulum ve güncelleme](#install) · [Web Studio](https://tihulu.github.io/voice-map/) · [Mac ve Linux paketleri](https://github.com/Tihulu/voice-map/releases/latest)
+
+### Şarkının vokalini değiştirme
+
+Kendi sesini veya kullanma iznin olan bir sesi seç. Arka vokaller ana vokalle birlikte ayrılabildiği için sonucu dinlerken nakaratı da kontrol et.
+
+- **Kurulu bir RVC modelin varsa** masaüstünde **All workflows → Vocal studio → Replace singer and rebuild the mix** yolunu izle. Şarkıyı **Source audio or video**, hedef sesi **Output voice** alanında seç ve **Process vocal** düğmesine bas. Birleştirilmiş kayıt `song-mix.wav`, yeni vokal `voice_1.wav` ve eşlik `accompaniment.wav` olarak **Project folder** altında saklanır. [Model ekleme ve ses ayarları](#replace-a-singer-or-create-a-voice-weight)
+- **Kısa bir ses kaydın varsa** 0.7.12 sürümünde kanalın **⋯ → Separate stems → Vocals + instrumental → Create 2 tracks** menüsünü kullan. **Vocals** kanalında **Voice map → Choose reference recording** ile temiz bir ses örneği seç. **Preview 6 s** ile dinle. Şarkının tamamı için zaman seçimini **Esc** ile temizleyip **Render mapped track** düğmesine bas. Yalnızca yeni vokal ve eşlik açıkken **Export mix** ile tek WAV kaydet. Kanalları sonra düzenlemek için **Save** ile projeyi de sakla.
+
+**Yerel önizlemede** kanalın **⋯ → Replace singer** kısayolu veya **Voice map → Full song** ile bir referans kaydı seçebilirsin. **Song only → Save song WAV** sadece yeni vokali ve eşliği kaydeder. **Two editable tracks** iki ayrı kanal ekler. Bu kısayol 0.7.12 paketlerinde ve yayımdaki Web Studio'da yoktur. [Önizleme ayrıntıları](#full-song-preview)
+
+**Harici diske kayıt** için ana editörde **Engine settings → Storage → Projects and exports** klasörünü seç. **Models** ayrı bir ayardır. Production Studio kendi **Project folder** seçimini kullanır. [Klasör izinleri ve model taşıma](#save-to-an-external-drive)
+
+**Hex Helper altyazıları** için **Geçmiş** bölümünde zaman damgalı bir kaydı seç. **Dışa aktar** menüsünde JSON veya varsa SRT biçimini seçip **Kopyayı kaydet** düğmesine bas. Voice Map'te aynı kaydı seçip **Transcript → Import Hex JSON, SRT or VTT** ile aç. Kelimeye tıklayarak kaydın o bölümüne gidebilirsin.
 
 ## Build and verification
 
