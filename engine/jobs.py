@@ -14,14 +14,15 @@ def main():
         onnxruntime.disable_telemetry_events()
     args = json.load(sys.stdin)
     act = sys.argv[1]
-    if act in ("market", "lyrics"):
+    if act in ("market", "lyrics", "isolate"):
         import signal
 
         def cancel(signum, _frame):
-            # Unwind TemporaryDirectory when Activity stops a large transfer.
+            # Unwind TemporaryDirectory when Activity stops a transfer or split.
             raise SystemExit(128 + signum)
 
         signal.signal(signal.SIGTERM, cancel)
+    if act in ("market", "lyrics"):
         if act == "lyrics":
             from lyrics import draft
 

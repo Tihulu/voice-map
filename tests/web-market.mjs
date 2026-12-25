@@ -22,11 +22,27 @@ globalThis.caches = {open: async()=>({
 
 const { catalog, searchHub, inventory, installPack } = await load("market.js");
 const { narrators, narratorAsset } = await load("narration.js");
-const { weightKey, weights } = await load("models.js");
+const { models, wideStems, weightKey, weights } = await load("models.js");
+const { stemNames } = await load("stems.js");
 const packs = catalog();
 assert.equal(new Set(packs.map(p=>p.id)).size,packs.length);
 assert.deepEqual(catalog("TÜRKÇE").map(p=>p.id),["tr-cem","tr","tr-fahrettin"]);
-assert.deepEqual(catalog("4 drums").map(p=>p.id),["spleeter"]);
+const [wide,fast] = catalog("4 drums");
+assert.deepEqual(catalog("4 drums").map(p=>p.id),["spleeter-wide","spleeter"]);
+assert.deepEqual(catalog("Spleeter Wide"),[wide]);
+assert.deepEqual(catalog("Spleeter Fast"),[fast]);
+assert.equal(wide.quality,"detail");
+assert.equal(fast.quality,"fast");
+assert.equal(new Set([...wide.files,...fast.files].map(([,sha])=>sha)).size,8);
+for (const [pack,source,suffix] of [[wide,wideStems,".wide"],[fast,models,""]]) {
+  assert.equal(pack.tool,"stems");
+  assert.equal(pack.files.length,4);
+  assert.deepEqual(pack.files,stemNames.map(name=>source[name]));
+  for (const [i,[url]] of pack.files.entries()) {
+    const file = stemNames[i].toLowerCase()+suffix+".fp16.onnx";
+    assert.equal(url,new URL(file,models[stemNames[i]][0]).href);
+  }
+}
 assert.equal(catalog("whisper")[0].files.length,7);
 assert.equal(catalog("gtcrn")[0].tool,"studioVoice");
 for (const [id,label] of Object.entries(narrators)) {
@@ -55,6 +71,7 @@ globalThis.fetch = async (url, opts) => {
   return Response.json([
     { id:"dcx514ai/piper-tr-turkish-tts-high",url:"https://other.invalid/bad.onnx" },
     { id:"unknown/whisper-tiny" }, { id:"Xenova/whisper-tiny" },
+    { id:"Best-Practice/spleeter-4stems-onnx" },
     { id:"javascript:alert(1)" }, { id:"../../unsafe" }, { id:"<img>/untrusted" },
   ]);
 };
@@ -62,6 +79,7 @@ assert.deepEqual(await searchHub("Cem & Türkçe"),[
   {id:"dcx514ai/piper-tr-turkish-tts-high",matches:["tr-cem"]},
   {id:"unknown/whisper-tiny",matches:[]},
   {id:"Xenova/whisper-tiny",matches:["whisper"]},
+  {id:"Best-Practice/spleeter-4stems-onnx",matches:["spleeter-wide","spleeter"]},
 ]);
 await assert.rejects(searchHub(" "),/name/);
 await assert.rejects(installPack("unknown/whisper-tiny"),/supported/);
@@ -80,11 +98,21 @@ assert.deepEqual(await weights("test",null,asset),fixture);
 globalThis.caches = storage;
 const [url,sha] = narratorAsset("tr-cem");
 assert.equal((await inventory()).stored.size,0);
+for (const [,hash] of fast.files) internal.set(weightKey(hash),new Response(fixture));
+assert.deepEqual((await inventory()).stored,new Set(fast.files.map(([,hash])=>hash)));
+await assert.rejects(installPack(wide.id),/checksum/);
+assert.equal(internal.size,4);
+internal.clear();
 internal.set(weightKey(sha),new Response(fixture));
 assert((await inventory()).stored.has(sha));
 await assert.rejects(installPack("tr-cem"),/checksum/);
 selected = {name:"External drive",available:true};
 assert.equal((await inventory()).stored.size,0);
+for (const [,hash] of wide.files) folder.set(hash,fixture);
+assert.deepEqual((await inventory()).stored,new Set(wide.files.map(([,hash])=>hash)));
+await assert.rejects(installPack(wide.id),/checksum/);
+folder.clear();
+console.log("PASS · Spleeter Wide and Fast have independent packs, quality settings and stored files");
 folder.set(sha,fixture);
 assert((await inventory()).stored.has(sha));
 await assert.rejects(installPack("tr-cem"),/checksum/);

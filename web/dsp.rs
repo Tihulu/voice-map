@@ -1,4 +1,4 @@
-//! Linear spectrogram used by the OpenVoice reference encoder and converter.
+//! OpenVoice spectrograms and Spleeter analysis and synthesis.
 const N: usize = 1024;
 #[no_mangle]
 pub extern "C" fn reserve(len: usize) -> *mut f32 {
@@ -118,9 +118,30 @@ fn tables() -> (Vec<f32>, Vec<(f32, f32)>) {
 }
 #[no_mangle]
 pub unsafe extern "C" fn analyse(input: *const f32, frames: usize, spec: *mut f32, mag: *mut f32) {
+    analyse_bins::<1024>(input, frames, spec, mag)
+}
+#[no_mangle]
+pub unsafe extern "C" fn analyse_wide(
+    input: *const f32,
+    frames: usize,
+    spec: *mut f32,
+    mag: *mut f32,
+) {
+    analyse_bins::<1536>(input, frames, spec, mag)
+}
+// The temporal hop and full complex spectrum are identical for both models.
+unsafe fn analyse_bins<const WIDTH: usize>(
+    input: *const f32,
+    frames: usize,
+    spec: *mut f32,
+    mag: *mut f32,
+) {
+    if frames == 0 {
+        return;
+    }
     let x = std::slice::from_raw_parts(input, (frames - 1) * 1024 + B);
     let c = std::slice::from_raw_parts_mut(spec, frames * 4098);
-    let m = std::slice::from_raw_parts_mut(mag, frames * 1024);
+    let m = std::slice::from_raw_parts_mut(mag, frames * WIDTH);
     let (w, roots) = tables();
     for t in 0..frames {
         let mut re = [0.; B];
@@ -132,12 +153,59 @@ pub unsafe extern "C" fn analyse(input: *const f32, frames: usize, spec: *mut f3
         for k in 0..2049 {
             c[t * 4098 + k * 2] = re[k];
             c[t * 4098 + k * 2 + 1] = im[k];
-            if k < 1024 {
-                m[t * 1024 + k] = re[k].hypot(im[k]);
+            if k < WIDTH {
+                m[t * WIDTH + k] = re[k].hypot(im[k]);
             }
         }
     }
 }
+
+// Keep the narrow model's original extension. For the wide model use the
+// measured 13.8–16.5 kHz band instead of letting bass and mids steer treble.
+// The same source powers and fade are used for every stem, so complementary
+// masks still sum to one up to Nyquist, even in a silent upper band.
+pub(crate) fn frame_mask(row: &[f32], spectrum: &[f32], gains: &mut [f32; 2049]) {
+    let width = row.len();
+    let (low, high) = gains.split_at_mut(width);
+    if width == 1024 {
+        low.copy_from_slice(row);
+        high.fill(row.iter().sum::<f32>() / 1024.);
+        return;
+    }
+    for (gain, &value) in low.iter_mut().zip(row) {
+        *gain = if value.is_finite() {
+            value.clamp(0., 1.)
+        } else {
+            0.
+        };
+    }
+    const BAND: usize = 256;
+    let mut total = 0.0;
+    let mut weighted = 0.0;
+    for k in width - BAND..width {
+        let re = spectrum[2 * k] as f64;
+        let im = spectrum[2 * k + 1] as f64;
+        let energy = re * re + im * im;
+        if energy.is_finite() {
+            total += energy;
+            weighted += energy * low[k] as f64;
+        }
+    }
+    let mean = if total > 1e-20 {
+        (weighted / total) as f32
+    } else {
+        low[width - BAND..].iter().sum::<f32>() / BAND as f32
+    };
+    // Smoothly extend the last measured bin over about 690 Hz.
+    const FADE: usize = 64;
+    let edge = low[width - 1];
+    for (i, gain) in high[..FADE].iter_mut().enumerate() {
+        let x = (i + 1) as f32 / FADE as f32;
+        *gain = edge + (mean - edge) * (x * x * (3. - 2. * x));
+    }
+    high[FADE..].fill(mean);
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn reconstruct(
     spec: *const f32,
@@ -145,21 +213,42 @@ pub unsafe extern "C" fn reconstruct(
     frames: usize,
     output: *mut f32,
 ) {
+    reconstruct_bins::<1024>(spec, mask, frames, output)
+}
+#[no_mangle]
+pub unsafe extern "C" fn reconstruct_wide(
+    spec: *const f32,
+    mask: *const f32,
+    frames: usize,
+    output: *mut f32,
+) {
+    reconstruct_bins::<1536>(spec, mask, frames, output)
+}
+unsafe fn reconstruct_bins<const WIDTH: usize>(
+    spec: *const f32,
+    mask: *const f32,
+    frames: usize,
+    output: *mut f32,
+) {
+    if frames == 0 {
+        return;
+    }
     let c = std::slice::from_raw_parts(spec, frames * 4098);
-    let m = std::slice::from_raw_parts(mask, frames * 1024);
+    let m = std::slice::from_raw_parts(mask, frames * WIDTH);
     let out = std::slice::from_raw_parts_mut(output, (frames - 1) * 1024 + B);
     out.fill(0.);
     let (w, roots) = tables();
     let mut weights = vec![0.; out.len()];
+    let mut gains = [0.; 2049];
     for t in 0..frames {
         let mut re = [0.; B];
         let mut im = [0.; B];
-        let row = &m[t * 1024..(t + 1) * 1024];
-        let high = row.iter().sum::<f32>() / 1024.;
+        let row = &m[t * WIDTH..(t + 1) * WIDTH];
+        let spectrum = &c[t * 4098..(t + 1) * 4098];
+        frame_mask(row, spectrum, &mut gains);
         for k in 0..2049 {
-            let gain = if k < 1024 { row[k] } else { high };
-            re[k] = c[t * 4098 + k * 2] * gain;
-            im[k] = c[t * 4098 + k * 2 + 1] * gain;
+            re[k] = spectrum[k * 2] * gains[k];
+            im[k] = spectrum[k * 2 + 1] * gains[k];
             if k > 0 && k < B / 2 {
                 re[B - k] = re[k];
                 im[B - k] = -im[k];

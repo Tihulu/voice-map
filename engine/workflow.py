@@ -33,6 +33,7 @@ def layer_plan(args):
 def collect_layers(job, take, recipe, steps):
     """Keep the original mix as each part's only reference."""
     names = recipe["instruments"]
+    extract = recipe.get("partMode", "extract") == "extract"
     options = {
         key: recipe[key]
         for key in ("prompt", "bpm", "key", "meter", "songLanguage")
@@ -41,17 +42,26 @@ def collect_layers(job, take, recipe, steps):
     layers = []
     for pos, name in enumerate(names, 1):
         status(f"Take {take['number']} · Layer {pos}/{len(names)} · {name.replace('_', ' ')}")
-        params = dict(
-            options, mode="layer", instrument=name, source=take["audio"],
-            musicModel=recipe["layerModel"], steps=steps, seed=take["seed"], stemOnly=True,
-            extractStem=recipe.get("partMode", "extract") == "extract",
-        )
-        if name in ("vocals", "backing_vocals") and "lyrics" in recipe:
-            params["lyrics"] = recipe["lyrics"]
-        outputs = job("music", **params)["files"]
+        # UVR separates the complete vocal bus. Use per-part extraction when
+        # backing singers have their own track to avoid including them twice.
+        if extract and name == "vocals" and "backing_vocals" not in names:
+            outputs = job(
+                "isolate", source=take["audio"], isolationQuality="detail", vocalLayer=True
+            )["files"]
+            filename = "vocals.wav"
+        else:
+            params = dict(
+                options, mode="layer", instrument=name, source=take["audio"],
+                musicModel=recipe["layerModel"], steps=steps, seed=take["seed"],
+                stemOnly=True, extractStem=extract,
+            )
+            if name in ("vocals", "backing_vocals") and "lyrics" in recipe:
+                params["lyrics"] = recipe["lyrics"]
+            outputs = job("music", **params)["files"]
+            filename = "instrument.wav"
         # Older workers may also return a reference mix. Never append that
         # mix as a channel or use it as the next instrument's guide.
-        candidates = [p for p in outputs if Path(p).name == "instrument.wav"]
+        candidates = [p for p in outputs if Path(p).name == filename]
         if len(candidates) != 1 or candidates[0] == take["audio"] or any(
             part["path"] == candidates[0] for part in layers
         ):
@@ -119,6 +129,11 @@ def run(args):
         data = job(action, **params)
         files.extend(data["files"])
         return data["files"]
+
+    def isolate(wav):
+        return audio(
+            "isolate", source=wav, isolationQuality=args.get("isolationQuality", "standard")
+        )
 
     def convert_voice(wav, target, options):
         data = job("map", channels=[dict(path=wav, model=target, **controls(options))])
@@ -192,7 +207,7 @@ def run(args):
         raise ValueError("Enter a name for the new voice.")
     if goal == "restore":
         if args.get("removeMusic"):
-            source = audio("isolate", source=source)[0]
+            source = isolate(source)[0]
         audio(
             "polish" if args.get("mode") == "polish" else "clean",
             source=source,
@@ -253,7 +268,7 @@ def run(args):
                 changed = convert_voice(wav, args["target"], args)
                 labels[changed] = "Mapped narration"
     elif goal == "vocals":
-        vocal, backing = audio("isolate", source=source)
+        vocal, backing = isolate(source)
         if args.get("mode") in ("learn", "replace"):
             vocal = audio("polish", source=vocal, strength=args.get("strength", 0.55))[
                 0
@@ -348,7 +363,7 @@ def run(args):
 
     else:
         if args.get("removeMusic"):
-            source = audio("isolate", source=source)[0]
+            source = isolate(source)[0]
         audio(
             "midi",
             source=source,

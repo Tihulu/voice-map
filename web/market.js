@@ -1,4 +1,4 @@
-import { models, noiseModel, whisperBase, whisperFiles, weights, weightKey } from "./models.js";
+import { models, wideStems, noiseModel, whisperBase, whisperFiles, weights, weightKey } from "./models.js";
 import { narrators, narratorAsset } from "./narration.js";
 import { duetModels } from "./duet.js";
 import { stemNames } from "./stems.js";
@@ -9,8 +9,13 @@ import { icon } from "./visuals.js";
 // a pack's source repository but can never supply an install URL or digest.
 const packs = [
   {
-    id:"spleeter", name:"Spleeter · 4 stems", category:"Separation", tool:"stems",
-    glyph:"layers", detail:"Split vocals, drums, bass and other instruments.",
+    id:"spleeter-wide", name:"Spleeter Wide · 4 stems", category:"Separation", tool:"stems",
+    quality:"detail", glyph:"layers", detail:"Detailed and Strong modes separate vocals, drums, bass and other instruments up to 16.5 kHz.",
+    files:stemNames.map(name=>wideStems[name]),
+  },
+  {
+    id:"spleeter", name:"Spleeter Fast · 4 stems", category:"Separation", tool:"stems",
+    quality:"fast", glyph:"layers", detail:"Separate vocals, drums, bass and other instruments with less memory.",
     files:stemNames.map(name=>models[name]),
   },
   {

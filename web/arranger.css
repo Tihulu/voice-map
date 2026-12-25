@@ -606,6 +606,16 @@ dialog#musicDesk::backdrop { background:#090c10e8; }
 }
 .vm-daw .daw-stems .stem-choices button:disabled { opacity:1; }
 .vm-daw .daw-stems p,.vm-daw .daw-stems small { font-size:12px; color:#bcc8d8; margin:4px 0; line-height:1.5; }
+.vm-daw .daw-stems label {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:5px 12px; margin:13px 0 6px; font-size:12px; color:#d5dfe9;
+}
+.vm-daw .daw-stems [data-stem-quality] {
+  flex:1 1 152px; padding:7px; color:#f1f5fd; background:#101923;
+  border:1px solid #495568; border-radius:7px; cursor:pointer; color-scheme:dark;
+}
+.vm-daw .daw-stems [data-stem-quality]:focus-visible { outline:2px solid var(--d-accent); }
+.vm-daw .daw-stems .stem-quality-hint { margin-bottom:12px; }
 .vm-daw .daw-stems footer { border-top:1px solid #374454; padding-top:14px; margin-top:18px; }
 .vm-daw .daw-stems [data-stem-run] { padding:8px 14px; color:#0a2b21; background:var(--d-accent); }
 .vm-daw .daw-stems [data-stem-run]:enabled:hover { background:#9cf4da; color:#12332c; }

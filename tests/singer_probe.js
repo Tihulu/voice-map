@@ -21,6 +21,7 @@ export async function checkSinger({ w, d, get, ok, until, interact, fileInput, c
   const picked = get("songFile");
   picked.click = () => fileInput("songFile", new w.File([silence(48000, 2, 8)], "Song.wav"));
   const calls = [];
+  let expectedQuality = "detail";
   function expectCalls(...expected) {
     const actual = calls.splice(0).join(", ");
     ok(actual === expected.join(", "), "Expected " + expected.join(", ") + ", got " + actual);
@@ -56,7 +57,7 @@ export async function checkSinger({ w, d, get, ok, until, interact, fileInput, c
       const done = tracks => this.onmessage({data:{type:"done",tracks}});
       const fail = message => this.onmessage({data:{type:"error",message}});
       queueMicrotask(() => {
-        if (op === "split" && settings.mode === "pair" && track.meta.channels === 2)
+        if (op === "split" && settings.mode === "pair" && settings.quality === expectedQuality && track.meta.channels === 2)
           done([{ name:"Vocals", blob:silence(44100, 2, seconds) },
             { name:"Instrumental", blob:silence(44100, 2, seconds) }]);
         else if (op === "voice" && character > 0 && track.meta.rate === 44100 &&
@@ -106,6 +107,14 @@ export async function checkSinger({ w, d, get, ok, until, interact, fileInput, c
       meta.bits === 16 && meta.frames === 8 * 22050, "Vocal alone in native format");
     unchanged();
 
+    // The reference and original stay the same. A quality change must
+    // invalidate both caches and reach the worker on the next split.
+    ok(control("Separation quality").value === "detail", "Wide default");
+    expectedQuality = "strong";
+    adjust("Separation quality", expectedQuality);
+    await interact();
+    await preview("Preview 6 s", "split:6", "voice:6:24000");
+    await saveSong("split:8", "voice:8:24000");
     get("clearSingerCache").click();
     await interact();
     await preview(button("Update preview") ? "Update preview" : "Preview 6 s", "split:6", "voice:6:24000");

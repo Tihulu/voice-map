@@ -91,6 +91,7 @@ jobs:
           node tests/jobs.mjs target/web
           node tests/responsive.mjs target/web
           node tests/arrangement.mjs target/web
+          node tests/stems.mjs target/web
           node tests/song-voice.mjs target/web
           node tests/reference-recorder.mjs target/web
           node tests/track-selection.mjs target/web
@@ -155,7 +156,7 @@ jobs:
             echo "Version $tag is already published; bump the version for a new immutable package."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "For an installed, pitch-guided .pth voice choose Replace singer → Installed weight · RVC → Singing. Compare the original with New vocal using Preview 6 s. Singing checks RMVPE against Praat and the source waveform, then shares a continuous pitch guide across render blocks. It also checks the converted vocal and keeps local pitch adjustments only where a second measurement confirms less drift. Selecting the preset clears previous pitch edits and keeps your speaker ID. Existing tracker choices remain available. The web editor needs a connected 0.7.16 desktop engine to run this mode." *.deb *.dmg SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Choose Separate stems → Separation quality on a track. Detailed uses a wider frequency range and smooths transitions. For more isolation, try Strong, which uses two passes and may soften quiet parts. Fast keeps the original model pack. Song cover, Replace singer and Latest takes also offer quality settings. Vocal studio adds two-pass UVR. Switching layouts mutes the previous channels from that take. See the README for a guide in English and Turkish." *.deb *.dmg SHA256SUMS
   verify-installers:
     needs: publish
     uses: ./.github/workflows/validate-install.yml

@@ -93,7 +93,10 @@ async function nativeStems({blob},settings,progress,signal) {
     signal.addEventListener("abort",cancel,{once:true});
     task.resolve = value=>{ signal.removeEventListener("abort",cancel); resolve(value); };
     task.reject = error=>{ signal.removeEventListener("abort",cancel); reject(error); };
-    launch("recipe",{goal:"vocals",mode:"stems",source},task);
+    launch("recipe",{
+      goal:"vocals",mode:"stems",source,
+      isolationQuality:settings.quality==="fast" ? "standard" : "detail",
+    },task);
   });
   signal.throwIfAborted();
   const layers = [];

@@ -21,10 +21,10 @@ export function stemPlan(settings = {}) {
 }
 
 const rate = 44100;
-const bins = 512 * 1024;
-const windowLength = bins + 3072;
-const margin = 32 * 1024;
-const stride = bins - 2 * margin;
+// The hop is independent of the number of bins predicted by each model.
+const hop = 1024;
+const windowLength = 512 * hop + 3072;
+const margin = 32 * hop;
 
 // Compare waveform energy in quarter-second intervals. The absolute floor
 // rejects near-silence. Relative thresholds reject low-level model leakage.
@@ -81,7 +81,7 @@ class StemWriter extends WaveWriter {
 
   silence(n) {
     const bytes = n * this.channels * 3;
-    this.pieces.push(n === stride ? this.blank : this.blank.slice(0, bytes));
+    this.pieces.push(bytes === this.blank.size ? this.blank : this.blank.slice(0, bytes));
     this.frames += n;
   }
 }
@@ -94,7 +94,11 @@ function silent(input, count) {
   return true;
 }
 
-function analysis(dsp, channels, routes) {
+function analysis(dsp, channels, routes, quality) {
+  const wide = quality !== "fast";
+  const width = wide ? 1536 : 1024, bins = 512 * width;
+  const forward = wide ? "analyse_wide" : "analyse";
+  const inverse = wide ? "reconstruct_wide" : "reconstruct";
   const spectra = Array.from({ length: channels }, () => dsp.alloc(512 * 4098));
   const wave = dsp.alloc(windowLength), bp = dsp.alloc(bins);
   const magnitude = new Float32Array(2 * bins);
@@ -104,7 +108,7 @@ function analysis(dsp, channels, routes) {
   function prepare(input) {
     for (let c = 0; c < channels; c++) {
       dsp.array(wave, windowLength).set(input[c]);
-      dsp.d.analyse(wave, 512, spectra[c], bp);
+      dsp.d[forward](wave, 512, spectra[c], bp);
       magnitude.set(dsp.array(bp, bins), c * bins);
     }
     // The pinned stereo model requires two inputs even for one microphone.
@@ -120,13 +124,18 @@ function analysis(dsp, channels, routes) {
       throw Error("Unexpected output size from the " + name + " model.");
     const destination = masks[routes.findIndex((r) => r.parts.includes(name))];
     for (let j = 0; j < prediction.length; j++) {
-      const power = prediction[j] * prediction[j];
+      // A steeper ratio pushes ambiguous energy towards the strongest
+      // source. Apply it to all four estimates *before* grouping, so a
+      // pair and the four individual outputs use the same allocation.
+      const m = Math.abs(prediction[j]);
+      if (!Number.isFinite(m)) throw Error("Invalid " + name + " estimate.");
+      const power = m * m * (quality === "strong" ? m : wide ? Math.sqrt(m) : 1);
       denominator[j] += power;
       if (destination) destination[j] += power;
     }
   }
 
-  function synthesize(index, count) {
+  function synthesize(index, count, offset) {
     const numerator = masks[index], planes = [];
     for (let c = 0; c < channels; c++) {
       const mask = dsp.array(bp, bins);
@@ -137,17 +146,78 @@ function analysis(dsp, channels, routes) {
         if (channels === 1)
           mask[i] = (mask[i] + numerator[i + bins] / denominator[i + bins]) * 0.5;
       }
-      dsp.d.reconstruct(spectra[c], bp, 512, wave);
-      planes.push(dsp.array(wave, windowLength).slice(margin, margin + count));
+      dsp.d[inverse](spectra[c], bp, 512, wave);
+      planes.push(dsp.array(wave, windowLength).slice(offset, offset + count));
     }
     return planes;
   }
-  return { prepare, accumulate, synthesize };
+  return { width, prepare, accumulate, synthesize };
+}
+
+// Only retain the overlapping samples, never a reference to a whole window.
+// All channels and outputs receive the same complementary blend.
+function crossfade(planes, previous, count) {
+  const tails = [];
+  for (let c = 0; c < planes.length; c++) {
+    const current = planes[c], last = previous?.[c];
+    if (last) {
+      for (let j = 0; j < last.length; j++) {
+        const t = (j + 1) / (last.length + 1);
+        current[j] = last[j] + (current[j] - last[j]) * t * t * (3 - 2 * t);
+      }
+    }
+    tails.push(current.slice(count));
+    planes[c] = current.subarray(0, count);
+  }
+  return tails;
+}
+
+// Round a complete set together to avoid leaving quantization noise in a
+// quiet stem. Route the residual to the loudest estimate with headroom.
+// Never put discarded instruments back into a partial or combined export.
+function quantizeMix(outputs, input, count) {
+  const scale = 8388608;
+  const pcm = x => Math.min(scale - 1, Math.max(-scale, Math.round(x * scale)));
+  const samples = new Int32Array(outputs.length);
+  for (let c = 0; c < input.length; c++) {
+    const planes = outputs.map(out => out[c]);
+    for (let i = 0; i < count; i++) {
+      let delta = pcm(input[c][margin + i]);
+      for (let k = 0; k < planes.length; k++) {
+        samples[k] = pcm(planes[k][i]);
+        delta -= samples[k];
+      }
+      while (delta) {
+        let best = -1;
+        for (let k = 0; k < samples.length; k++) {
+          if (delta > 0 ? samples[k] === scale - 1 : samples[k] === -scale) continue;
+          if (best < 0 || Math.abs(samples[k]) > Math.abs(samples[best])) best = k;
+        }
+        // The target lies within one PCM channel, so at least one of the
+        // estimates must have room in the required direction.
+        if (best < 0) throw Error("Stem level could not be reconciled.");
+        const next = Math.min(scale - 1, Math.max(-scale, samples[best] + delta));
+        delta -= next - samples[best];
+        samples[best] = next;
+      }
+      for (let k = 0; k < planes.length; k++) planes[k][i] = samples[k] / scale;
+    }
+  }
 }
 
 export async function separateStems(track, settings = {}, context) {
   const routes = stemPlan(settings);
+  const quality = settings.quality ?? "fast";
+  if (!["fast", "detail", "strong"].includes(quality))
+    throw Error("Choose a separation quality.");
+  const wide = quality !== "fast";
+  // Shift the model's temporal context for the second estimate, keeping
+  // both passes on the same STFT grid and leaving space for the overlap.
+  const offsets = quality === "strong" ? [margin, 80 * hop] : [margin];
+  const stride = (quality === "strong" ? 384 : 448) * hop;
+  const tails = [];
   const automatic = (settings.mode ?? "auto") === "auto";
+  const complete = routes.reduce((n, route) => n + route.parts.length, 0) === stemNames.length;
   if (routes.length === 1 && routes[0].parts.length === 4)
     return [{ name: "Full mix", blob: track.blob }];
   const { channels, frames } = track.meta;
@@ -164,34 +234,55 @@ export async function separateStems(track, settings = {}, context) {
       const count = Math.min(stride, total - pos);
       const input = await padded(track, pos - margin, windowLength, rate);
       if (silent(input, count)) {
+        tails.length = 0;
         for (const writer of writers) writer.append(input, count);
         progress("Preserving silent passage", (pos + count) / total);
         continue;
       }
       if (!dsp) {
-        for (const name of stemNames) nets.push(await network(name));
-        dsp = analysis(await wasmDsp(), channels, routes);
+        for (const name of stemNames) {
+          await checkpoint?.(pos / total);
+          nets.push(await network(name, wide));
+        }
+        dsp = analysis(await wasmDsp(), channels, routes, quality);
       }
-      // All estimates contribute to the ratio denominator. Accumulate the
-      // requested outputs, then dispose each tensor before the next model.
-      const tensor = new Tensor("float32", dsp.prepare(input), [2, 1, 512, 1024]);
-      try {
-        for (let i = 0; i < nets.length; i++) {
-          const fraction = (pos + count * i / nets.length) / total;
-          await checkpoint?.(fraction);
-          progress(backend + " · separating " + stemNames[i].toLowerCase(), fraction);
-          const { y } = await nets[i].run({ x: tensor });
-          try {
-            dsp.accumulate(stemNames[i], y.data);
-          } finally {
-            y.dispose();
+      const extra = wide ? Math.min(16 * hop, total - pos - count) : 0;
+      const outputs = [];
+      for (const [pass, offset] of offsets.entries()) {
+        const base = (pos + count * pass / offsets.length) / total;
+        await checkpoint?.(base);
+        const block = pass ? await padded(track, pos - offset, windowLength, rate) : input;
+        const tensor = new Tensor("float32", dsp.prepare(block), [2, 1, 512, dsp.width]);
+        try {
+          for (let i = 0; i < nets.length; i++) {
+            const fraction = base + count * i / (nets.length * offsets.length * total);
+            await checkpoint?.(fraction);
+            const label = offsets.length > 1 ? " · pass " + (pass + 1) + "/2" : "";
+            progress(backend + label + " · separating " + stemNames[i].toLowerCase(), fraction);
+            const { y } = await nets[i].run({ x: tensor });
+            try {
+              dsp.accumulate(stemNames[i], y.data);
+            } finally {
+              y.dispose();
+            }
+          }
+        } finally {
+          tensor.dispose();
+        }
+        for (let i = 0; i < routes.length; i++) {
+          const planes = dsp.synthesize(i, count + extra, offset);
+          if (!pass) outputs.push(planes);
+          else for (let c = 0; c < channels; c++) {
+            const first = outputs[i][c], next = planes[c];
+            for (let j = 0; j < first.length; j++) first[j] = (first[j] + next[j]) * 0.5;
           }
         }
-      } finally {
-        tensor.dispose();
       }
-      for (let i = 0; i < routes.length; i++)
-        writers[i].append(input, count, dsp.synthesize(i, count));
+      if (wide) {
+        for (let i = 0; i < routes.length; i++) tails[i] = crossfade(outputs[i], tails[i], count);
+        if (complete) quantizeMix(outputs, input, count);
+      }
+      for (let i = 0; i < routes.length; i++) writers[i].append(input, count, outputs[i]);
     }
     const result = [];
     for (let i = 0; i < routes.length; i++) {

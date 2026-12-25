@@ -433,6 +433,19 @@ const instrumentChoices=["vocals","backing_vocals","drums","bass","guitar","keyb
 function partTitle(name) {
   return name==="fx"?"FX":name[0].toUpperCase()+name.slice(1).replaceAll("_"," ");
 }
+function splitQualityChoices() {
+  return window.voiceMapStemPort
+    ? [["detail","Detailed · wide"],["strong","Strong · two passes"],["fast","Fast · standard"]]
+    : [["detail","Detailed · two passes"],["fast","Fast · one pass"]];
+}
+function splitQuality(value) {
+  return splitQualityChoices().some(([key])=>key===value) ? value : "detail";
+}
+function splitQualityHint() {
+  return window.voiceMapStemPort
+    ? "Detailed and Strong use the wide pack. Strong can reduce bleed but may suppress quiet parts. Fast uses a separate standard pack."
+    : "Detailed runs UVR twice to reduce backing in the vocals.";
+}
 function outputControls(mode,draft) {
   const box=el("div");
   const layout=field("Channels after rendering","outputMode","select","mix",[
@@ -443,6 +456,8 @@ function outputControls(mode,draft) {
   ]);
   const select=layout.querySelector("select");
   if (select.selectedIndex<0) select.value="mix";
+  const quality=field("Separation quality","stemQuality","select","detail",splitQualityChoices(),splitQualityHint());
+  quality.querySelector("select").value=splitQuality(draft.stemQuality);
   const tip=el("p","","hint");
   const group=el("fieldset",null,"layerChoices");
   const method=field("Source of each part","partMode","select","extract",[
@@ -454,8 +469,13 @@ function outputControls(mode,draft) {
   const parts=draft.instruments || ["vocals","drums","bass","guitar"];
   const count=el("p","","hint");
   function summary() {
-    const n=choices.querySelectorAll("input:checked").length;
-    count.textContent=n ? "Per take · 1 mix + "+n+" separate passes using "+(marketSelections.edit?.name || "ACE-Step 1.5 Base")+". First use downloads missing models." : "Choose at least one instrument.";
+    const selected=Array.from(choices.querySelectorAll("input:checked"),c=>c.value);
+    const vocal=partMode.value==="extract" && selected.includes("vocals") && !selected.includes("backing_vocals");
+    const others=selected.length-Number(vocal);
+    const models=[];
+    if (vocal) models.push("UVR for all vocals together (two passes)");
+    if (others) models.push((marketSelections.edit?.name || "ACE-Step 1.5 Base")+" for "+others+(others===1?" part":" parts"));
+    count.textContent=models.length ? "Per take · 1 mix + "+models.join(" + ")+". First use downloads missing models." : "Choose at least one instrument.";
   }
   for (const part of instrumentChoices) {
     const label=el("label",null,"checkLine"), input=el("input");
@@ -473,6 +493,7 @@ function outputControls(mode,draft) {
   group.append(el("legend","Parts to include"),method,choices,count);
   function refresh() {
     group.hidden=select.value!=="layers";
+    quality.hidden=!["pair","four"].includes(select.value);
     tip.textContent=select.value==="layers"
       ? partMode.value==="extract"
         ? "Isolate the selected sounds from the finished mix. Choose parts you can hear. Some bleed or silence is possible. Use headphones on each track to check it."
@@ -481,7 +502,7 @@ function outputControls(mode,draft) {
       : "Separate the finished mix. The source stays muted for comparison. Some sounds may overlap.";
     summary();
   }
-  box.append(layout,tip,group);
+  box.append(layout,tip,quality,group);
   select.addEventListener("change",refresh);
   partMode.addEventListener("change",refresh);
   refresh();
@@ -500,9 +521,10 @@ function musicTake(take, recipe) {
     name:partTitle(part.instrument)+" · Take "+take.number,
     path:part.path, gain:-3, outputMode:"mix", load:signal=>readOutput(part.path,signal),
   })) : undefined;
-  // A fixed seed can yield the same file for several different layouts.
-  const key=["pair","four"].includes(outputMode) ? outputMode+":"+path : path;
-  return {path,key,name,gain,outputMode,layers,load:signal=>readOutput(path,signal)};
+  // Keep each split editable when trying another quality on the same take.
+  const stemQuality=splitQuality(recipe?.stemQuality);
+  const key=["pair","four"].includes(outputMode) ? outputMode+":"+stemQuality+":"+path : path;
+  return {path,key,name,gain,outputMode,stemQuality,layers,load:signal=>readOutput(path,signal)};
 }
 function refreshTakeButtons() {
   for (const button of $("prodOutput").querySelectorAll("[data-take-path]"))
@@ -661,6 +683,10 @@ function drawProduction() {
         "stems",
       ),
       sourceField(),
+      field("Separation quality", "isolationQuality", "select", "detail", [
+        ["detail", "Detailed · two passes"],
+        ["standard", "Fast · one pass"],
+      ]),
     ];
     if (mode === "replace")
       fields.push(
@@ -1009,8 +1035,14 @@ function drawProductionOutputs() {
         );
         if (r.recipe?.mode !== "layer") {
           // Re-separate an existing export without running synthesis again.
+          const label=el("label","Separation quality"), quality=el("select");
+          for (const [value,name] of splitQualityChoices()) quality.add(new Option(name,value));
+          quality.value=splitQuality(r.recipe?.stemQuality);
+          quality.dataset.takeQuality=take.number;
+          label.append(quality);
+          actions.append(label);
           const split = async outputMode => {
-            const item = musicTake(take,{...r.recipe,outputMode});
+            const item = musicTake(take,{...r.recipe,outputMode,stemQuality:quality.value});
             const desk = await mountMusic();
             if (desk.hasTake(item.key)) {
               showMusicTools(false);
@@ -1022,6 +1054,7 @@ function drawProductionOutputs() {
           actions.append(btn("Split vocals + backing", () => split("pair"), "compact"));
           if (window.voiceMapStemPort)
             actions.append(btn("Split into 4 stems", () => split("four"), "compact"));
+          actions.append(el("small",splitQualityHint(),"hint"));
         }
         section.append(head, outputRows(take.files,take.layers ? r.labels : {},musicTake(take,r.recipe)), actions);
         card.append(section);
@@ -1062,7 +1095,8 @@ function productionDone(result, item) {
     return;
   }
   if (result.goal === "music" && item?.request.outputMode) {
-    result = {...result, recipe:{...result.recipe,outputMode:item.request.outputMode}};
+    const stemQuality=splitQuality(item.request.stemQuality ?? result.recipe?.stemQuality);
+    result = {...result, recipe:{...result.recipe,outputMode:item.request.outputMode,stemQuality}};
   }
   productionResults[result.goal] = { ...result, savedAt: Date.now() };
   drawRecent();

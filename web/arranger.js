@@ -1,5 +1,5 @@
 import { arrangementTransfer, readTransfer } from "./transfer.js";
-import { stemPicker, splitChannel, stemTracks, takeTracks, takeWidth, sameMedia, findRepeatedPart } from "./channel-stems.js";
+import { stemPicker, splitChannel, stemTracks, takeTracks, takeWidth, sameMedia, findRepeatedPart, hasAlternateTake } from "./channel-stems.js";
 import { regionPanel } from "./region-panel.js";
 import { importAudio, peakEnvelope, mixdown, endTime, clamp, takeTrim } from "./media.js";
 import { Transport, mountMaster } from "./transport.js";
@@ -246,6 +246,12 @@ export function createArranger(root, options) {
     reveal(target);
     row.querySelector("[data-track-menu]").focus({preventScroll:true});
   }
+  function muteReplacedTrack(t) {
+    // Headphone monitoring overrides the channel mute while playback continues.
+    if (listening === t) endListen();
+    t.mute = true;
+    t.solo = false;
+  }
   function separateTrack(source,settings,count) {
     if (!canEditTrack(source,"stems")) return say("Select this channel again.",true);
     if (plan.length+count>limit || tracks.length+count>limit)
@@ -262,8 +268,7 @@ export function createArranger(root, options) {
         throw Error("Could not add all stems. The source is unchanged.");
       const next = stemTracks(t,layers);
       mark();
-      t.mute = true;
-      t.solo = false;
+      muteReplacedTrack(t);
       tracks.splice(index+1,0,...next);
       selected = next[0].clips[0].id;
       render(true);
@@ -595,11 +600,8 @@ export function createArranger(root, options) {
     if (!newTracks.length) throw Error("No tracks to import.");
     if (plan.length+newTracks.length > limit) throw Error("A project supports up to 256 regions.");
     mark();
-    if (muteSources?.size) for (const t of tracks) {
-      if (!muteSources.has(t.takeSource)) continue;
-      t.mute = true;
-      t.solo = false;
-    }
+    if (muteSources?.size) for (const t of tracks)
+      if (muteSources.has(t.takeSource)) muteReplacedTrack(t);
     tracks.push(...newTracks);
     if (!fill.isOpen()) selected = newTracks[0].clips[0].id;
     render(keepPlayback);
@@ -663,7 +665,7 @@ export function createArranger(root, options) {
                 channel.takePath=part.path;
                 group.push(channel);
               }
-            } else group = await takeTracks(t,item.outputMode,options,progress,signal);
+            } else group = await takeTracks(t,item.outputMode,options,progress,signal,item.stemQuality);
             // A second pass can add just one more part to a fixed-seed
             // take. Compare with the already imported parts as well.
             const parts = group.slice(1);
@@ -712,11 +714,7 @@ export function createArranger(root, options) {
           const item=fresh[i];
           const prior=tracks.find(t=>t.takePath===(item.key || item.path));
           if (prior && item.outputMode!=="layers") return [];
-          // A new instrument in the same layout belongs with its siblings.
-          // Only a different rendering of the take competes with this group.
-          const alternate=tracks.some(t=>t.takeSource===item.path &&
-            t.takePath!==(item.key || item.path) && t.takeLayout!==(item.outputMode || "mix"));
-          if (!item.replaceLayout && (item!==unique[0] || alternate || (prior && !prior.mute)))
+          if (!item.replaceLayout && (item!==unique[0] || hasAlternateTake(tracks,item) || (prior && !prior.mute)))
             for (const t of group) t.mute=true;
           return group.filter(t=>!t.takePath || !hasTake(t.takePath));
         });

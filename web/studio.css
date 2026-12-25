@@ -2299,6 +2299,9 @@ dialog::backdrop {
 }
 #coverDialog .coverFile:is(:hover,:focus-within,.over) { background:#2c293f; border-color:var(--accent); }
 #coverDialog .coverFile:has(:disabled) { opacity:.64; }
+#coverDialog label[for="coverQuality"] { display:block; font-size:12px; margin:14px 0 5px; }
+#coverQuality { width:100%; }
+#coverQualityHint { display:block; margin:5px 0 12px; color:#bfc2d3; }
 #coverPlayer, #coverProgress { display:block; width:100%; margin:12px 0; }
 #coverDialog #coverRun { flex:1; }
 #coverStatus { overflow-wrap:anywhere; }

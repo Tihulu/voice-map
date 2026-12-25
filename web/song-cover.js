@@ -1,5 +1,6 @@
 import { importAudio, duration, peakEnvelope } from "./media.js";
 import { createSingerCache, replaceSinger, singerMix } from "./song-voice.js";
+import { stemQualities, stemQualityHint } from "./channel-stems.js";
 import { mountMaster } from "./transport.js";
 
 // A scratch render outside the project. Changing the reference keeps the
@@ -12,7 +13,14 @@ export function setupSongCover({ $, jobs, work, transport, processAudio, downloa
   let song, reference, source, output, running, bound = false;
   $("coverClose").parentElement.classList.add("song-head");
   mountMaster($("coverClose"));
-  const fileControls = ["coverSong","coverReference","coverRecord","coverClear"];
+  const fileControls = ["coverSong","coverReference","coverRecord","coverClear","coverQuality"];
+  const quality = $("coverQuality");
+  for (const [value, label] of stemQualities) quality.append(new Option(label, value));
+  quality.onchange = () => {
+    $("coverQualityHint").textContent = stemQualityHint(quality.value);
+    if (output) report("Your current cover is unchanged. Choose Make cover to apply this setting.");
+  };
+  quality.onchange();
   function refresh() {
     run.disabled = !!running || !song || !reference;
     for (const id of fileControls) $(id).disabled = !!running;
@@ -128,7 +136,7 @@ export function setupSongCover({ $, jobs, work, transport, processAudio, downloa
           signal.throwIfAborted();
           source = decoded;
           const parts = await replaceSinger(source, signal, {
-            target:{...target,name:reference.name}, character:1,
+            target:{...target,name:reference.name}, character:1, quality:quality.value,
           }, processAudio, async vocals => {
             const [result] = await processAudio({op:"voice", track:vocals, reference:target, character:1},signal);
             return result.blob;

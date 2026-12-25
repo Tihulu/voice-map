@@ -111,9 +111,9 @@ Use **Channels after rendering** to choose what lands in the arrangement.
 | Selected instrument tracks | A muted guide plus one track per selected part. Choose from lead vocals, backing vocals, drums, bass, guitar, keyboard, percussion, strings, synth, brass, woodwinds and FX. |
 | Split mix | The completed take separated into vocals and backing, or vocals, drums, bass and other instruments in Electron. The reference mix is muted. |
 
-With **Selected instrument tracks**, **Isolate from this mix** is the default. Each pass targets one instrument in the finished recording. Pick sounds present in the song. **New performance using this mix** keeps the alternate workflow for a new part based on the guide. Neither method guarantees perfect isolation. The editor checks several points across the decoded channels and warns before importing near-identical parts together. This can miss shifted copies or bleed, and a single-instrument song can match its own stem.
+With **Selected instrument tracks**, **Isolate from this mix** is the default. Each requested part comes from the same finished recording. Pick sounds present in the song. **New performance using this mix** keeps the alternate workflow for a new part based on the guide. Neither method guarantees perfect isolation. The editor checks several points across the decoded channels and warns before importing near-identical parts together. This can miss shifted copies or bleed, and a single-instrument song can match its own stem.
 
-Click the headphones on a channel to hear only that part. Click a different pair to switch at the current position. This leaves mute, solo and exports unchanged. In **Latest takes**, **Split vocals + backing** and the Electron app’s **Split into 4 stems** work on an existing mix without making a new song. The previous layout for that take is muted. Undo restores it.
+Click the headphones on a channel to hear only that part. Click a different pair to switch at the current position. This leaves mute, solo and exports unchanged. In **Latest takes**, **Split vocals + backing** and the Electron app’s **Split into 4 stems** work on an existing mix without making a new song. Use **Separation quality** to try another setting on the same take. The new split keeps your earlier tracks and mutes them. Undo restores the previous layout.
 
 An added instrument gets its own track with the chosen layer gain. Extending a take adds the full extension once. The additional mix or tail is still available in **Latest takes**. **AI Fill** keeps its preview and apply step. If you open a different project while rendering, the previous job cannot add tracks to your new session. Check **Activity** for the files.
 
@@ -125,7 +125,21 @@ Click a track name or **⋯** and choose **Separate stems** in the main editor, 
 - Choose **Four stems** in Music production or **Custom** in the main editor. Select any combination of **Vocals**, **Drums**, **Bass** and **Other**. Other includes the remaining instruments together. Then click **Create tracks** with the displayed track count.
 - For an entire track the original is muted for comparison. Stems retain its timing, volume, pan, mute and solo settings. **Undo** restores the original channel and removes the new tracks. In the main editor you can also limit processing to a selected range.
 
-Separation uses the chosen channel, including trims and gaps between clips. Other tracks stay out of the input. Editing that channel’s audio before separation finishes invalidates the result. The first run downloads about 79 MB of models. The desktop app uses the main mixer’s model folder and job queue. Keep that window open during separation. In the standalone native server without Electron, the local UVR tool provides vocal and instrumental isolation. The four groups are available in the packaged app and Web Studio.
+**Choosing separation quality in 0.7.17**
+
+Start with a short passage where a quiet vocal overlaps a drum hit or guitar. In **Separate stems → Vocals + instrumental**, compare both tracks on their own before processing the entire recording. **Replace singer** and **Song cover** have the same quality options.
+
+| Separation quality | When to use it |
+| --- | --- |
+| **Detailed · wide** (default) | Start here. The wide model separates more of the high frequencies and blends overlapping windows to smooth transitions. |
+| **Strong · two passes** | Try this if the vocal still contains drums or the backing still contains vocals. It combines two estimates at different time offsets. Check soft consonants, backing voices and reverb tails as these may fade too. |
+| **Fast · standard** | Use the original model pack for a quicker pass or when memory is limited. |
+
+Detailed and Strong share one **Spleeter Wide** pack. **Spleeter Fast** is separate. Each pack takes about 79 MB on first use. Both work locally. The previous pack remains usable after upgrading.
+
+For a second option on desktop, open **All workflows → Vocal studio**. **Detailed** runs UVR twice with opposite input polarities, then combines the results while keeping the vocal and backing aligned. **Fast** runs UVR once. In **Selected instrument tracks → Isolate from this mix**, choosing **Vocals** without **Backing vocals** also uses two-pass UVR. It groups singing voices together. Select both parts to request separate lead and backing tracks with the per-instrument model. Expect some overlap in dense mixes.
+
+Separation uses the chosen channel, including trims and gaps between clips. Other tracks stay out of the input. Editing that channel’s audio before separation finishes invalidates the result. The desktop app uses the main mixer’s model folder and job queue. Keep that window open during separation. In the standalone native server without Electron, the local UVR tool provides vocal and instrumental isolation. The four groups are available in the packaged app and Web Studio.
 
 ### Channel controls
 
@@ -242,7 +256,7 @@ In [Web Studio](https://tihulu.github.io/voice-map/) and the desktop editor from
 | **New vocal only · WAV → Save vocal WAV** | Saves the converted voice as `-new-vocal.wav` at the voice engine’s sample rate and level, without the backing or the mix fader adjustment. |
 | **Two editable tracks → Replace singer** | Mutes the source and adds the vocal and backing at its position with its pan and level, including the vocal adjustment within the fader limits. A session reference is muted by default. **Undo** restores the previous mix. |
 
-**Trying another voice.** The app reuses the most recent separation for the same unedited audio and processing device. It keeps one full song (up to 256 MiB for both stems) and one preview (up to 8 MiB) in memory. A different preview position triggers a fresh split. Larger files still render. The voice conversion runs again with the current settings. Choose **Separation cache → Clear separated audio** to discard the cached stems. Opening a project also clears them.
+**Trying another voice.** The app reuses the most recent separation for the same unedited audio, separation quality and processing device. It keeps one full song (up to 256 MiB for both stems) and one preview (up to 8 MiB) in memory. A different preview position triggers a fresh split. Larger files still render. The voice conversion runs again with the current settings. Choose **Separation cache → Clear separated audio** to discard the cached stems. Opening a project also clears them.
 
 The first run downloads about 79 MB for separation and 34 MB for OpenVoice. To save the result on an SSD, [choose the mixer export folder](#save-to-an-external-drive). Saved **.vmap** projects include the reference recording. Share the finished WAV to keep the reference file private.
 
@@ -387,11 +401,19 @@ Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Applica
 
 **Music production → Sections** bölümünde kıta ve nakarat gibi kısımları **Add section** ile ekle. Zamanları saniye cinsinden düzenle, sözlerini yaz, **Repeat** ile tekrarla ve oklarla sırala. **Original** ile **Preview order** arasında geçerek karşılaştır. **Keep sections** listeyi saklar. **Apply order** tüm kanalları yalnızca listedeki aralıklardan oluşturur. **Undo** önceki düzeni geri getirir. Sözleri ve bölüm bilgilerini korumak için projeyi Music production içinde `.vmap` olarak kaydet ve orada aç.
 
-### Birbirine benzeyen kanalları ayırma
+### Vokali ve enstrümanları ayırma
+
+Kanalın **⋯ → Separate stems → Vocals + instrumental** menüsünde **Separation quality** seç. Önce vokalin davul veya gitarla çakıştığı kısa bir bölümü dene. Vokali ve eşliği ayrı ayrı dinle.
+
+- **Detailed · wide** varsayılan ayardır. Tiz sesleri daha ayrıntılı işler ve bölümler arasındaki geçişleri yumuşatır.
+- **Strong · two passes** vokale enstrüman veya eşliğe vokal sızdığında denenebilir. İki geçiş daha uzun sürer. Kısık heceleri ve yankıların sonunu da bastırabilir.
+- **Fast · standard** önceki modeli kullanır ve daha az bellek ister. Detailed ve Strong aynı **Spleeter Wide** paketini kullanır. Fast ayrı bir pakettir. Her paket ilk kullanımda yaklaşık 79 MB indirir.
+
+**Song cover** ve **Replace singer** ekranlarında da kaliteyi seçebilirsin. Kalite değiştiğinde uygulama parçayı yeniden ayırır. Masaüstünde **All workflows → Vocal studio → Detailed** farklı bir modelle (UVR) iki geçiş yapar. **Isolate from this mix** içinde yalnızca **Vocals** seçiliyse ana vokal ve geri vokaller birlikte çıkar. Geri vokaller için ayrı bir kanal istiyorsan **Backing vocals** seçeneğini de işaretle. Özellikle yoğun mikslerde sesler birbirine sızabilir.
 
 Yeni parçada **Channels after rendering → Selected instrument tracks → Isolate from this mix** seç. Duyduğun enstrümanları işaretle. Kulaklık düğmesi yalnızca o kanalı dinletir. Başka bir kanala geçtiğinde çalma konumu korunur. Birden fazla kanal aynı sesi taşıyorsa editör otomatik eklemeyi durdurup uyarı gösterir. Zamanı kaymış kopyalar ve hafif sızıntılar gözden kaçabilir.
 
-Önceden üretilen kayıt için **Production tools → Latest takes → Split vocals + backing** veya masaüstünde **Split into 4 stems** seç. İkinci seçenek vokal, davul, bas ve diğer sesleri ayırır. Şarkıyı yeniden üretmez. Aynı kaydın önceki kanal düzeni sessize alınır. **Undo** ile geri dönebilirsin.
+Önceden üretilen kayıt için **Production tools → Latest takes → Split vocals + backing** veya masaüstünde **Split into 4 stems** seç. İkinci seçenek vokal, davul, bas ve diğer sesleri ayırır. **Separation quality** ile aynı kaydı başka bir ayarda tekrar ayırabilirsin. Şarkı yeniden üretilmez. Önceki kanallar korunur ve sessize alınır. **Undo** ile geri dönebilirsin.
 
 ### Yüksek ses ve cızırtı
 

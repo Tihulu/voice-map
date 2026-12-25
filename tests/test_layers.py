@@ -36,13 +36,25 @@ class LayerRouting(unittest.TestCase):
             self.addCleanup(handle.stop)
 
     def mock_worker(self, command, *, env, **kwargs):
-        self.assertEqual(command[-1], "music")
+        action = command[-1]
+        self.assertIn(action, ("music", "isolate"))
         worker = Mock()
         worker.wait.return_value = 0
 
         def response():
             row = json.loads(worker.stdin.write.call_args.args[0])
             self.calls.append((row, env))
+            if action == "isolate":
+                if self.failure == "vocals":
+                    worker.wait.return_value = 1
+                    yield "VM Operation failed · interrupted isolation"
+                    return
+                folder = str(Path(row["source"]).parent / "uvr") + "/"
+                files = [] if self.empty == "vocals" else [folder + "vocals.wav"]
+                # Ignore an accompaniment returned by a pair-only worker.
+                files.insert(0, folder + "accompaniment.wav")
+                yield "VM_RESULT " + json.dumps(dict(files=files))
+                return
             folder = str(row["seed"]) + "/"
             if row["mode"] == "layer":
                 instrument = row["instrument"]
@@ -102,6 +114,7 @@ class LayerRouting(unittest.TestCase):
                 self.assertEqual(env["VM_MUSIC_MODEL"], EDIT)
                 self.assertEqual(row["musicModel"], EDIT)
                 self.assertIs(row["stemOnly"], True)
+                self.assertIs(row["extractStem"], True)
                 self.assertEqual({k: row[k] for k in shared}, shared)
                 if name in ("vocals", "backing_vocals"):
                     self.assertEqual(row["lyrics"], "fixture")
@@ -109,6 +122,48 @@ class LayerRouting(unittest.TestCase):
                     self.assertNotIn("lyrics", row)
         self.assertEqual(set(data["labels"]), set(data["files"]))
         self.assertFalse(any("full-mix" in path for path in data["files"]))
+
+    def test_extract_uses_detailed_vocals_from_each_original_mix(self):
+        names = ["bass", "vocals", "drums"]
+        data = self.execute(instruments=names, lyrics="fixture", takes=2)
+        self.assertEqual(len(self.calls), 8)
+        for i, take in enumerate(data["takes"]):
+            folder = str(3 + i)
+            guide = folder + "/guide.wav"
+            vocal = folder + "/uvr/vocals.wav"
+            rows = [params for params, _ in self.calls[i * 4:(i + 1) * 4]]
+            self.assertEqual(rows[2], dict(source=guide, project="mock-project",
+                                          isolationQuality="detail", vocalLayer=True))
+            for index in (1, 3):
+                self.assertEqual(rows[index]["source"], guide)
+                self.assertIs(rows[index]["extractStem"], True)
+            self.assertEqual(take["audio"], guide)
+            self.assertEqual([x["instrument"] for x in take["layers"]], names)
+            self.assertEqual(take["layers"][1]["path"], vocal)
+            self.assertEqual(take["files"], [guide, folder + "/bass/instrument.wav",
+                                             vocal, folder + "/drums/instrument.wav"])
+            self.assertEqual(data["files"][i * 4:(i + 1) * 4], take["files"])
+            self.assertEqual(data["labels"][vocal], f"Take {i + 1} · Vocals")
+
+    def test_performed_vocals_keep_lyrics_and_edit_model(self):
+        data = self.execute(instruments=["vocals"], lyrics="fixture", partMode="perform")
+        self.assertEqual(data["files"], ["3/guide.wav", "3/vocals/instrument.wav"])
+        row, env = self.calls[1]
+        self.assertIs(row["extractStem"], False)
+        self.assertEqual(row["lyrics"], "fixture")
+        self.assertEqual(row["instrument"], "vocals")
+        self.assertEqual(env["VM_MUSIC_MODEL"], data["recipe"]["layerModel"])
+
+    def test_uvr_failure_never_attaches_backing_or_partial_results(self):
+        self.failure = "vocals"
+        with self.assertRaisesRegex(RuntimeError, "interrupted isolation"):
+            self.execute(instruments=["vocals", "drums"])
+        self.assertEqual(len(self.calls), 2)
+        self.failure = None
+        self.empty = "vocals"
+        with self.assertRaisesRegex(RuntimeError, "No distinct instrument file was returned for vocals"):
+            self.execute(instruments=["vocals"])
+        self.send.assert_not_called()
 
     def test_full_selection_default_model(self):
         data = self.execute(instruments=list(studio_assets.TRACKS))
@@ -134,7 +189,7 @@ class LayerRouting(unittest.TestCase):
         self.assertEqual(len(self.calls), 3)
         self.failure = None
         self.empty = "bass"
-        with self.assertRaisesRegex(RuntimeError, "No channel WAV"):
+        with self.assertRaisesRegex(RuntimeError, "No distinct instrument file was returned for bass"):
             self.execute()
         self.send.assert_not_called()
 

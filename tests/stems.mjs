@@ -30,14 +30,22 @@ assert.equal(hasSignal([mix], [mix.map((x) => x * 0.5)]), true);
 
 const stride = (512 - 64) * 1024;
 const levels = { Vocals: 2, Drums: 1, Bass: 1, Other: 0 };
-async function render(settings, { start = 0, channels = 1, silent = false } = {}) {
+async function render(settings, { start = 0, channels = 1, silent = false, seam = false, failure = "" } = {}) {
+  const wide = ["strong","detail"].includes(settings.quality);
+  const passes = settings.quality === "strong" ? 2 : 1;
   const frames = start + 3101;
+  let previous = 0;
   const track = { meta: { rate: 44100, frames, channels } };
   let released = 0, loaded = 0, disposed = 0, runs = 0, checkpoints = 0;
   let analysis = 0, inverse = 0;
   const context = {
     backend: "WASM",
-    checkpoint() { checkpoints++; },
+    checkpoint(fraction) {
+      assert(fraction >= previous && fraction <= 1);
+      previous = fraction;
+      checkpoints++;
+      if (failure === "cancel" && runs === 4) throw Error("Cancelled");
+    },
     progress() {},
     async wasmDsp() {
       const { instance } = await WebAssembly.instantiate(wasm);
@@ -46,6 +54,8 @@ async function render(settings, { start = 0, channels = 1, silent = false } = {}
         alloc: (n) => d.reserve(n),
         array: (ptr, n) => new Float32Array(d.memory.buffer, ptr, n),
         d: {
+          analyse_wide(...args) { analysis++; d.analyse_wide(...args); },
+          reconstruct_wide(...args) { inverse++; d.reconstruct_wide(...args); },
           analyse(...args) { analysis++; d.analyse(...args); },
           reconstruct(...args) { inverse++; d.reconstruct(...args); },
         },
@@ -57,6 +67,7 @@ async function render(settings, { start = 0, channels = 1, silent = false } = {}
       return Array.from({ length: channels }, (_, c) => {
         const input = new Float32Array(n);
         const pos = start + 256 - first;
+        if (seam && pos - 512 >= 0 && pos - 512 < n) input[pos - 512] = c ? -0.25 : 0.5;
         if (!silent && pos >= 0 && pos < n) input[pos] = c ? -0.25 : 0.5;
         return input;
       });
@@ -64,33 +75,46 @@ async function render(settings, { start = 0, channels = 1, silent = false } = {}
     Tensor: class {
       constructor(type, data, shape) {
         assert.equal(type, "float32");
-        assert.deepEqual(shape, [2, 1, 512, 1024]);
+        assert.deepEqual(shape, [2, 1, 512, wide ? 1536 : 1024]);
+        assert.equal(data.length, shape[2] * shape[3] * 2);
         this.data = data;
       }
       dispose() { disposed++; }
     },
-    network(name) {
+    network(name, isWide) {
+      assert.equal(isWide, wide);
       loaded++;
       return {
         run({ x }) {
           runs++;
           assert(x.data.some((v) => v > 0));
           const data = new Float32Array(x.data.length).fill(levels[name]);
+          if (seam && runs > 4 * passes && name === "Vocals") data.fill(0);
+          if (failure === "invalid") data[0] = NaN;
           return { y: { data, dispose() { disposed++; } } };
         },
         release() { released++; },
       };
     },
   };
-  const tracks = await separateStems(track, settings, context);
+  let tracks;
+  try {
+    tracks = await separateStems(track, settings, context);
+  } finally {
+    assert.equal(released, loaded);
+    if (failure) assert.equal(disposed, runs + 1);
+  }
   assert.equal(loaded, silent ? 0 : 4);
-  assert.equal(released, loaded);
-  assert.equal(runs, loaded);
-  assert.equal(disposed, silent ? 0 : 5);
-  assert.equal(analysis, silent ? 0 : channels);
-  assert.equal(inverse, silent ? 0 : channels * stemPlan(settings).length);
+  const analyses = silent ? 0 : passes * (seam ? 2 : 1);
+  assert.equal(runs, loaded * analyses);
+  assert.equal(disposed, 5 * analyses);
+  assert.equal(analysis, channels * analyses);
+  assert.equal(inverse, channels * analyses * stemPlan(settings).length);
   assert(checkpoints > 0);
   const peaks = {};
+  const plan = stemPlan(settings);
+  const full = wide && tracks.length === plan.length && plan.flatMap(r=>r.parts).length === 4;
+  const sum = full && Array.from({length: channels}, () => new Float64Array(frames));
   for (const { name, blob } of tracks) {
     const meta = await inspectWave(blob);
     assert.equal(meta.channels, channels);
@@ -98,8 +122,19 @@ async function render(settings, { start = 0, channels = 1, silent = false } = {}
     assert.equal(meta.rate, 44100);
     const planes = await readFrames(blob, meta, start + 256, 1);
     peaks[name] = planes[0][0];
+    if (full) {
+      const pcm = await readFrames(blob, meta, 0, frames);
+      for (let c = 0; c < channels; c++)
+        for (let i = 0; i < frames; i++) sum[c][i] += pcm[c][i];
+    }
     if (channels === 2) assert(Math.abs(planes[1][0] + peaks[name] / 2) < 0.0001);
     if (start) assert.equal((await readFrames(blob, meta, 256, 1))[0][0], 0);
+  }
+  if (full) for (let c = 0; c < channels; c++) {
+    const expected = new Float64Array(frames);
+    if (!silent) expected[start + 256] = c ? -0.25 : 0.5;
+    if (seam) expected[start - 256] = c ? -0.25 : 0.5;
+    assert.equal(sum[c].findIndex((value, i) => value !== expected[i]), -1, "PCM24 sum");
   }
   return peaks;
 }
@@ -126,6 +161,33 @@ const combined = await render({
 assert(Math.abs(combined["Vocals + Drums"] - 5 / 12) < 0.0001);
 assert.deepEqual(await render({ mode: "voice" }, { silent: true }), { Vocals: 0 });
 await assert.rejects(render({ mode: "auto" }, { silent: true }), /No clear stems/);
+// A controlled 2:1:1:0 magnitude ratio checks the allocation rule only.
+// The test never estimates isolation quality on a real recording.
+for (const [quality, exponent] of [["fast",2],["detail",2.5],["strong",3]]) {
+  const ratio = 2 ** exponent / (2 ** exponent + 2);
+  const group = await render({mode:"pair", quality}, {channels:2});
+  assert(Math.abs(group.Vocals - ratio * 0.5) < 0.0001);
+  assert(Math.abs(group.Vocals + group.Instrumental - 0.5) < 0.0001);
+  const individual = await render({mode:"custom",quality});
+  assert(Math.abs(individual.Vocals - group.Vocals) < 0.0001);
+  assert(Math.abs(Object.values(individual).reduce((a,b)=>a+b) - 0.5) < 0.0001);
+  if (quality === "fast") continue;
+  const isolated = await render({mode:"voice",quality});
+  assert(Math.abs(isolated.Vocals - group.Vocals) < 0.0001);
+  const start = (quality === "detail" ? 448 : 384) * 1024;
+  // Make adjacent windows disagree completely. The last partial window
+  // is shorter than the fade and still has to align on both channels.
+  const blend = await render({mode:"pair",quality}, {channels:2,start,seam:true});
+  const t = 257 / 3102;
+  assert(Math.abs(blend.Vocals - group.Vocals * (1 - t*t*(3-2*t))) < 0.0001);
+  assert(Math.abs(blend.Vocals + blend.Instrumental - 0.5) < 0.0001);
+  const tail = await render({mode:"pair",quality}, {start});
+  assert(Math.abs(tail.Vocals - group.Vocals) < 0.0001);
+  assert.deepEqual(await render({mode:"pair",quality}, {silent:true,start}), {Vocals:0,Instrumental:0});
+}
+await assert.rejects(render({mode:"pair",quality:"strong"}, {failure:"cancel"}), /Cancelled/);
+await assert.rejects(render({mode:"pair",quality:"detail"}, {failure:"invalid"}), /Invalid Vocals/);
+await assert.rejects(render({mode:"pair",quality:"unknown"}), /quality/);
 const original = new Blob(["source"]);
 const [unchanged] = await separateStems({ blob: original }, { mode: "custom", combine: true });
 assert.equal(unchanged.blob, original);
