@@ -164,6 +164,7 @@ In the mixer, open **Engine settings → Storage**. You can set either folder in
 
 - **Projects and exports → Choose folder** sends future project saves and mixer exports there. Open existing projects with **Open**. Duplicate names get a suffix. The separate Production workspace retains its own **Project folder** setting.
 - **Models → Choose folder** creates or reuses **Voice Map Models** inside the selected folder. On another machine choose the same parent folder. Studio weights are checked before use. Missing weights are copied from the verified internal cache if available, or downloaded on demand. **Copy cached models** copies the mixer's verified cache without deleting it. Keep the drive connected until operations finish.
+- If a verified mixer model cannot be written to the selected folder, the current job can use it in memory. A later job may download it again. Explicit installations still require a successful save. A model that fails the checksum is rejected.
 - In the desktop app the folder also holds imported and trained RVC voices and supported production model assets. Existing internal voice libraries and production caches stay in place. Switch back with **Use internal storage** to access them. Close Production and disconnect paired sessions before changing model folders. Installed runtimes, helper-specific files and Hex Helper's own models stay in their original locations.
 - Browser folder selection requires a directory picker and permission to read and write files. Unsupported browsers keep downloads and browser storage. A paired browser uses its own folder permissions. If access lapses, reconnect the disk and grant access in Storage. The app reports an unavailable folder instead of silently saving elsewhere.
 
@@ -387,6 +388,10 @@ Yeni parçada **Channels after rendering → Selected instrument tracks → Isol
 ### Yüksek ses ve cızırtı
 
 0.7.15'te masaüstü uygulaması yeni kayıtları 24 bit WAV'a yazmadan önce 32 bit kayan noktalı ses üzerinde ölçer. Gerekirse iki kanalı birlikte kısar. Hedef üst sınırlar −2 dBTP ve yaklaşık −16 LUFS’tur. Ayrı enstrümanlar eklenirken toplam seviye de ölçülür. Eski bir dosya tek başına düşük seste bile cızırdıyorsa yeni sürümde tekrar üretmeyi dene. Kayda işlenmiş kırpılma sesi kısmakla düzelmez.
+
+### Harici diskte model kaydı
+
+0.7.15, model veya proje yazılırken geçici dosyayı açık tutar ve son durumunu kontrol eder. Doğrulanmış bir model önbelleğe kaydedilemezse mevcut işlem modelin bellekteki kopyasıyla devam edebilir. Sonraki işlemde tekrar indirme gerekebilir. **AI Market** üzerinden kurulum için dosyanın başarıyla kaydedilmesi gerekir.
 
 ### Şarkının vokalini değiştirme
 

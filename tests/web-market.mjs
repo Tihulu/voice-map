@@ -92,6 +92,25 @@ assert.equal((await inventory()).location,selected.name);
 await weights("external",null,asset,{persist:true});
 assert.deepEqual(folder.get(asset[1]),fixture);
 assert.equal(internal.size,1);
+folder.delete(asset[1]);
+const desktop = globalThis.voiceMapDesktop, saveModel = desktop.writeModel;
+const messages = [];
+desktop.writeModel = async () => { throw Error("The temporary file changed during export."); };
+for (const cached of [false,true]) {
+  if (cached) internal.set(weightKey(asset[1]),new Response(fixture));
+  assert.deepEqual(await weights("test",msg=>messages.push(msg),asset),fixture);
+  assert.match(messages.at(-1),/in memory/);
+  assert.equal(folder.has(asset[1]),false);
+  await assert.rejects(weights("test",null,asset,{persist:true}),/temporary file changed/);
+}
+const controller = new AbortController();
+desktop.writeModel = async () => { controller.abort(); throw Error("Disk unavailable"); };
+await assert.rejects(weights("test",null,asset,{signal:controller.signal}),/abort/i);
+internal.set(weightKey(asset[1]),new Response(Uint8Array.of(0)));
+await assert.rejects(weights("test",null,asset),/checksum/);
+desktop.writeModel = saveModel;
+internal.delete(weightKey(asset[1]));
+console.log("PASS · verified models survive a cache write failure, cancelled work and invalid bytes still stop");
 selected.available = false;
 await assert.rejects(inventory(),/Reconnect/);
 await assert.rejects(installPack("tr-cem"),/Reconnect/);

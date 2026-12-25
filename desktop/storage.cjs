@@ -72,29 +72,28 @@ async function verify(entry) {
 async function stage(folder) {
   const file = path.join(folder, ".voice-map-" + randomUUID() + ".part");
   const handle = await fs.open(file, "wx", 0o600);
-  try {
-    return { file, handle, identity: await handle.stat() };
-  } catch (error) {
-    await handle.close().catch(() => {});
-    throw error;
-  }
+  return { file, handle };
 }
-async function ownFile(temp) {
-  const stat = await fs.lstat(temp.file);
-  if (!stat.isFile() || stat.dev !== temp.identity.dev || stat.ino !== temp.identity.ino)
-    throw Error("The temporary file changed during export.");
-  return stat;
+async function ownFile(temp, expected) {
+  // An empty file's ID can change on first allocation on a removable
+  // volume. Compare the path to the live descriptor after the write.
+  const opened = await temp.handle.stat({ bigint: true });
+  const named = await fs.lstat(temp.file, { bigint: true });
+  if (!opened.isFile() || !named.isFile() || opened.dev !== named.dev ||
+      opened.ino !== named.ino || opened.size !== named.size ||
+      (expected !== undefined && opened.size !== BigInt(expected)))
+    throw Error("The temporary file changed while saving. Check the selected storage folder.");
 }
 async function discard(temp, entry) {
-  await temp.handle.close().catch(() => {});
   try {
     if (entry) await verify(entry);
     await ownFile(temp);
     await fs.unlink(temp.file);
   } catch {} // An ejected disk or a replaced path must not trigger more writes.
+  finally { await temp.handle.close().catch(() => {}); }
 }
-async function publish(temp, destination) {
-  await ownFile(temp);
+async function publish(temp, destination, size) {
+  await ownFile(temp, size);
   try {
     // Creating a hard link is atomic and never replaces an existing name.
     await fs.link(temp.file, destination);
@@ -102,6 +101,7 @@ async function publish(temp, destination) {
     if (!["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EINVAL"].includes(error.code))
       throw error;
     // exFAT does not support hard links. Keep the same no-replace semantics.
+    await ownFile(temp, size);
     await fs.copyFile(temp.file, destination, flags.COPYFILE_EXCL);
   }
 }
@@ -152,9 +152,10 @@ function createStorage({ userData, chooseFolder }) {
     await fs.mkdir(userData, { recursive: true, mode: 0o700 });
     const temp = await stage(userData);
     try {
-      await temp.handle.writeFile(JSON.stringify(next));
+      const data = JSON.stringify(next);
+      await temp.handle.writeFile(data);
       await temp.handle.sync();
-      await temp.handle.close();
+      await ownFile(temp, Buffer.byteLength(data));
       await fs.rename(temp.file, config);
       settings = next;
     } finally { await discard(temp); }
@@ -225,9 +226,8 @@ function createStorage({ userData, chooseFolder }) {
     try {
       await temp.handle.writeFile(bytes);
       await temp.handle.sync();
-      await temp.handle.close();
       await verify(entry);
-      try { await publish(temp, path.join(folder, sha + ".bin")); }
+      try { await publish(temp, path.join(folder, sha + ".bin"), bytes.byteLength); }
       catch (error) {
         if (error.code !== "EEXIST" || !(await readModel(sha))) throw error;
       }
@@ -270,12 +270,11 @@ function createStorage({ userData, chooseFolder }) {
       if (written !== size || (await temp.handle.stat()).size !== size)
         throw Error("Incomplete export.");
       await temp.handle.sync();
-      await temp.handle.close();
       const folder = await verify(entry);
       for (let i = 1; i <= 10000; i++) {
         const file = exportName(name, i);
         try {
-          await publish(temp, path.join(folder, file));
+          await publish(temp, path.join(folder, file), size);
           return file;
         } catch (e) {
           if (e.code !== "EEXIST") throw e;
