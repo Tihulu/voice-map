@@ -1,0 +1,162 @@
+"""One 100 Hz pitch timeline for an existing isolated vocal, shared by RVC blocks."""
+
+import numpy as np
+
+RATE = 16000
+HOP = 160
+FPS = RATE // HOP
+
+
+def frame_at(sample, rate):
+    return (int(sample) * FPS + rate // 2) // rate
+
+
+def _spans(mask):
+    return np.flatnonzero(np.diff(mask, prepend=False, append=False)).reshape(-1, 2)
+
+
+def _praat(audio, length):
+    """Align the acoustic check by measurement time, not by array length."""
+    import parselmouth
+
+    track = parselmouth.Sound(audio, sampling_frequency=RATE).to_pitch_ac(
+        time_step=HOP / RATE, pitch_floor=50, pitch_ceiling=1100, voicing_threshold=0.6
+    )
+    selected = track.selected_array
+    offset = int(round(track.x1 * FPS))
+    n = min(len(selected), length - offset)
+    values = np.zeros(length)
+    confidence = np.zeros(length)
+    if n > 0:
+        values[offset:offset+n] = selected["frequency"][:n]
+        confidence[offset:offset+n] = selected["strength"][:n]
+    return values, confidence
+
+
+def _periodicity(audio, frames, hz):
+    """Normalized correlation across a proposed period in each 40 ms window."""
+    scores = np.empty(len(frames))
+    # Limit temporary matrices even when the trackers disagree for a whole passage.
+    for i in range(0, len(frames), 128):
+        span = slice(i, i + 128)
+        delay = RATE / hz[span, None]
+        center = frames[span, None] * HOP
+        t = center + np.arange(-320, 320) - delay / 2
+        # Analysis always supplies 600 ms of context. Clip the unused outer
+        # edges for the first and last frames of that context.
+        def sample(pos):
+            pos = np.clip(pos, 0, len(audio) - 1)
+            index = pos.astype(np.int64)
+            level = audio[index]
+            return level + (pos - index) * (audio[np.minimum(index+1, len(audio)-1)] - level)
+
+        a, b = sample(t), sample(t + delay)
+        power = np.sqrt((a*a).sum(1) * (b*b).sum(1))
+        scores[span] = (a*b).sum(1) / np.maximum(power, 1e-12)
+    return scores
+
+
+def stabilize(primary, check, confidence, audio):
+    """Keep the neural voicing mask and continuous pitch, including vibrato."""
+    hz = np.asarray(primary, dtype=np.float64).copy()
+    check = np.asarray(check, dtype=np.float64)
+    confidence = np.asarray(confidence, dtype=np.float64)
+    hz[~np.isfinite(hz) | (hz <= 0)] = 0
+    valid = (hz > 0) & np.isfinite(check) & (check >= 50) & (check <= 1100)
+    reliable = valid & (confidence >= 0.78)
+    cents = np.zeros(len(hz))
+    cents[valid] = 1200 * np.log2(check[valid] / hz[valid])
+
+    # Refine only small disagreements, never pull a note to a musical scale.
+    close = reliable & (np.abs(cents) < 70)
+    trust = np.clip((confidence[close] - 0.78) / 0.20, 0, 1) * 0.75
+    hz[close] *= np.exp2(cents[close] * trust / 1200)
+
+    # Resolve sustained octave conflicts from the source waveform. A longer
+    # period alone is ambiguous: a high voice repeats after two periods too.
+    candidates = np.flatnonzero(reliable & (np.abs(np.abs(cents) - 1200) < 80))
+    if candidates.size:
+        a = _periodicity(audio, candidates, hz[candidates])
+        b = _periodicity(audio, candidates, check[candidates])
+        up = cents[candidates] > 0
+        supported = (b >= 0.82) & np.where(up, (b >= 0.91) & (b >= a - 0.025), b > a + 0.12)
+        agree = np.zeros(len(hz), dtype=bool)
+        agree[candidates[supported]] = True
+        for first, last in _spans(agree):
+            if last - first >= 3:
+                hz[first:last] = check[first:last]
+
+    # A very short octave error surrounded by continuous voicing can outlast
+    # the acoustic tracker's analysis window. Keep intentional, corroborated
+    # leaps. Never bridge a breath, a rest or a sustained register change.
+    for begin, end in _spans(hz > 0):
+        if end - begin < 5:
+            continue
+        log_hz = np.log2(hz[begin:end])
+        jumps = np.flatnonzero(np.abs(np.diff(log_hz)) > 0.82) + 1
+        for i, j in zip(jumps, jumps[1:]):
+            if j - i > 3 or i < 2 or j + 2 > len(log_hz):
+                continue
+            start, stop = begin + i, begin + j
+            if np.any(close[start:stop]):
+                continue
+            edges = log_hz[[i - 2, i - 1, j, j + 1]]
+            if np.ptp(edges) > 0.12:
+                continue
+            line = np.linspace(log_hz[i-1], log_hz[j], j-i+2)[1:-1]
+            diff = log_hz[i:j] - line
+            if np.all(np.abs(np.abs(diff) - 1) < 0.075):
+                hz[start:stop] = np.exp2(line)
+    return hz
+
+
+def analyse(reader, predict, report, seconds=12):
+    """Bound waveform memory, retain only the source-aligned F0 between windows."""
+    import soxr
+    from scipy.signal import butter, sosfiltfilt
+
+    rate, total = reader.samplerate, len(reader)
+    frames = max(1, (total * FPS + rate - 1) // rate)
+    result = np.zeros(frames)
+    context = 60
+    step = seconds * FPS
+    highpass = butter(5, 48, btype="high", fs=RATE, output="sos")
+    for first in range(0, frames, step):
+        end = min(first + step, frames)
+        start = max(0, first - context)
+        stop = min(frames, end + context)
+        left = round(start * rate / FPS)
+        right = min(total, round(stop * rate / FPS))
+        reader.seek(left)
+        mono = reader.read(right-left, dtype="float32", always_2d=True).mean(axis=1)
+        report(f"Following source pitch · {end / FPS:.1f} / {total / rate:.1f} s")
+        if not np.any(mono):
+            continue
+        x = soxr.resample(mono, rate, RATE) if rate != RATE else mono
+        before = (context - first + start) * HOP
+        length = end - first + 2 * context
+        after = length * HOP - before - len(x)
+        if after < 0:
+            x = x[:after]
+        x = np.pad(x, (before, max(0, after)), mode="reflect" if x.size > 1 else "constant")
+        x = sosfiltfilt(highpass, x).astype(np.float32)
+        raw = np.asarray(predict(x, length)).reshape(-1)
+        if abs(len(raw) - length) > 1:
+            raise ValueError("The pitch tracker returned an unexpected frame count.")
+        raw = np.pad(raw[:length], (0, max(0, length-len(raw))))
+        check, strength = _praat(x, length)
+        contour = stabilize(raw, check, strength, x)
+        result[first:end] = contour[context:context+end-first]
+    return result
+
+
+def block_pitch(guide, first, length, padding):
+    """Match the reflected context in the pinned Applio pipeline exactly."""
+    body = length - 2 * padding
+    if first < 0 or body < 1:
+        raise ValueError("Invalid source pitch position.")
+    actual = guide[first:first+body]
+    # Very short regions are zero-padded to the minimum inference duration.
+    if len(actual) < body:
+        actual = np.pad(actual, (0, body - len(actual)))
+    return np.pad(actual, (padding, padding), mode="reflect")

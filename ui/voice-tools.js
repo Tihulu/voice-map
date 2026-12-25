@@ -66,6 +66,7 @@ const rvcAdvanced = [
     "Pitch tracker",
     "rmvpe",
     [
+      ["singing", "Singing · follow source"],
       ["rmvpe", "RMVPE"],
       ["pm", "Praat · PM"],
       ["fcpe", "FCPE"],
@@ -101,7 +102,8 @@ function voiceSettings(state) {
 }
 function voiceTuner(state, modelId, onEdit = saveSoon) {
   const panel = el("details", null, "voiceTune");
-  panel.append(el("summary", "Voice controls"));
+  const heading = el("summary", "Voice controls");
+  panel.append(heading);
   const model = library.find((m) => m.id === modelId);
   const buttons = el("div", null, "tunePresets"),
     grid = el("div", null, "tuneGrid");
@@ -126,7 +128,8 @@ function voiceTuner(state, modelId, onEdit = saveSoon) {
     ),
     btn(
       "Singing preset",
-      () => apply({ protection: 0.4, dynamics: 1, indexRate: 0.45 }),
+      () => apply({ method: "singing", speakerId: state.speakerId ?? 0,
+        protection: 0.4, dynamics: 1, indexRate: 0.45 }),
       "compact",
     ),
     btn("Reset controls", () => apply({}), "compact"),
@@ -144,7 +147,13 @@ function voiceTuner(state, modelId, onEdit = saveSoon) {
     ),
   );
   const advanced = el("details");
+  function showTracker() {
+    heading.textContent = state.method === "singing"
+      ? "Voice controls · Singing"
+      : "Voice controls";
+  }
   function draw() {
+    showTracker();
     advanced.replaceChildren(el("summary", "Pitch tracking and formants"));
     const inputs = el("div", null, "formGrid");
     for (const [key, title, initial, options] of rvcAdvanced) {
@@ -162,6 +171,7 @@ function voiceTuner(state, modelId, onEdit = saveSoon) {
       control.value = state[key] ?? initial;
       control.oninput = () => {
         state[key] = key === "method" ? control.value : Number(control.value);
+        if (key === "method") showTracker();
         onEdit();
       };
       wrap.append(l, control);
@@ -230,7 +240,10 @@ function voiceTuner(state, modelId, onEdit = saveSoon) {
     }
   }
   draw();
-  panel.append(grid, advanced, buttons);
+  panel.append(grid, advanced, buttons, el("p",
+    "The Singing preset resets pitch edits and follows the vocal with an F0-guided .pth. Check high notes for drift. Reset restores RMVPE." +
+    (state.mode === "replace" ? "" : " For a mixed song, use Replace singer to isolate the vocal first."),
+    "hint"));
   return panel;
 }
 function auditionControls(state, source, model, slot) {
