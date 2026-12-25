@@ -1,45 +1,68 @@
-name: Verify master volume, track batches, song sections and singer replacement
+name: Compare external model storage across two Voice Map versions
 on:
   push:
     branches: [studio-0.7.15-checks]
 permissions:
   contents: read
 jobs:
-  live:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
+  compare:
+    runs-on: macos-15
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - name: Confirm the updated site is live
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare both storage implementations on one exFAT volume
         run: |
-          for i in {1..30}; do
-            if curl -fsSL "https://tihulu.github.io/voice-map/sw.js?v=0.7.15-$i" -o "$RUNNER_TEMP/web-sw.js" && cmp -s web/sw.js "$RUNNER_TEMP/web-sw.js"; then exit 0; fi
-            sleep 10
-          done
-          exit 1
-      - name: Select two excerpts from the existing speaker test fixture
-        run: |
-          curl -fsSL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav -o /tmp/four.wav
-          python3 - <<'PY'
-          import wave
-          with wave.open('/tmp/four.wav') as src:
-              rate = src.getframerate()
-              assert src.getnchannels()==1 and src.getsampwidth()==2
-              for name,start,seconds in [('source',0,7),('target',32.2,3)]:
-                  src.setpos(round(start*rate))
-                  pcm=src.readframes(seconds*rate)
-                  assert len(pcm)==seconds*rate*2
-                  with wave.open('/tmp/'+name+'.wav','wb') as out:
-                      out.setparams(src.getparams())
-                      out.writeframes(pcm)
-          PY
-      - name: Check editing, monitoring and offline exports in Chrome
-        run: |
-          npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
-          export CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/qa/node_modules"
-          failed=0
-          for suite in master batch sections singer; do
-            echo "Testing $suite"
-            node "tests/${suite}_live.cjs" || failed=1
-          done
-          exit "$failed"
+          set -eu
+          folder="$(mktemp -d)"
+          export CHECK_ROOT="$folder"
+          mkdir "$folder/disk"
+          git fetch --depth=1 origin refs/tags/v0.7.14
+          git show FETCH_HEAD:desktop/storage.cjs > "$folder/old.cjs"
+          hdiutil create -size 640m -fs ExFAT -volname VMCHECK -layout NONE "$folder/check.dmg"
+          hdiutil attach -nobrowse -mountpoint "$folder/disk" "$folder/check.dmg"
+          trap 'hdiutil detach "$folder/disk"' EXIT
+          diskutil info "$folder/disk" | grep -i exfat
+          node <<'NODE'
+          const f=require('node:fs/promises'), p=require('node:path'), assert=require('node:assert/strict');
+          const {createHash}=require('node:crypto'), root=process.env.CHECK_ROOT;
+          const hash=data=>createHash("sha256").update(data).digest("hex");
+          async function check(version, implementation) {
+            const folder=await f.realpath(await f.mkdtemp(p.join(root,"disk","compare-")));
+            const storage=implementation.createStorage({userData:p.join(root,version),chooseFolder:async()=>folder});
+            await storage.pickStorage("models");
+            await storage.pickStorage("exports");
+            const bytes=Buffer.alloc(32*1024*1024,0x52), sha=hash(bytes);
+            try {
+              await storage.writeModel(sha,bytes);
+              assert.equal(hash(await storage.readModel(sha)),sha);
+              console.log(version,"writeModel and readModel passed, 32 MiB identical.");
+            } catch(e) {
+              console.log(version,"writeModel:",e.message);
+              if(version==="0.7.15") throw e;
+            }
+            try {
+              const length=130*44100*2*3+44;
+              const transfer=await storage.startExport("block-test.wav",length);
+              const block=Buffer.alloc(4*1024*1024,0x2a);
+              for(let i=0;i<length;i+=block.length) await storage.appendExport(transfer,block.subarray(0,length-i));
+              const dest=await storage.finishExport(transfer);
+              assert.equal(hash(await f.readFile(p.join(folder,dest))),hash(Buffer.alloc(length,0x2a)));
+              console.log(version,"finishExport passed, all",length,"test bytes returned.");
+            } catch(e) {
+              console.log(version,"finishExport:",e.message);
+              if(version==="0.7.15") throw e;
+            }
+            await storage.close();
+            const files=await f.readdir(folder,{recursive:true});
+            const parts=files.filter(name=>name.endsWith('.part'));
+            console.log(version,"remaining temporary files",parts.length);
+            if(version==="0.7.15") assert.equal(parts.length,0);
+          }
+          (async()=>{
+            await check("0.7.14",require(p.join(root,"old.cjs")));
+            await check("0.7.15",require("./desktop/storage.cjs"));
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          NODE
