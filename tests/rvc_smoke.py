@@ -10,6 +10,40 @@ import tempfile
 import wave
 from pathlib import Path
 
+
+def pitch_summary(source, singing, baseline):
+    """Compare the same voiced frames with an independent, local Praat pass."""
+    import numpy as np
+    import parselmouth
+
+    def contour(path):
+        pitch = parselmouth.Sound(path).to_pitch_ac(
+            time_step=0.01, pitch_floor=60, pitch_ceiling=500
+        )
+        selected = pitch.selected_array
+        hz = selected["frequency"]
+        return np.where((selected["strength"] >= 0.65) & (hz > 0), hz, 0)
+
+    # All three files have the same rate and duration. Use the same analysis
+    # grid and discard unreliable frames from both sides of the comparison.
+    dry, guarded, regular = map(contour, (source, singing, baseline))
+    common = (dry > 0) & (guarded > 0) & (regular > 0)
+    count = int(common.sum())
+    print(f"RVC pitch check · {count} shared frames of {np.count_nonzero(dry)} voiced")
+    if count < 10:
+        print("Too few reliable voiced frames for a pitch estimate.")
+        return
+    # One training epoch exercises the engine. Its accuracy is diagnostic.
+    for label, wet in (("Singing", guarded), ("RMVPE", regular)):
+        error = 1200 * np.abs(np.log2(wet[common] / dry[common]))
+        median, p90 = np.percentile(error, [50, 90])
+        print(f"{label} · absolute pitch error in cents · median {median:.1f} · p90 {p90:.1f}")
+
+
+if sys.argv[1:2] == ["--pitch-summary"]:
+    pitch_summary(*sys.argv[2:])
+    sys.exit(0)
+
 binary = str(Path(sys.argv[1]).resolve())
 engine = Path(sys.argv[2]).resolve()
 rate = 40000
@@ -91,14 +125,24 @@ with tempfile.TemporaryDirectory() as home:
         "dynamics": 0.8,
         "correction": 0.15,
     }
+    neutral = {"path": str(short), "model": ident, "pitch": 0}
+    original = short.read_bytes()
     export = job(
         "map",
         channels=[
             tuned,
             {"path": str(short), "model": "", "pitch": 0},
             dict(tuned, method="pm", pitchCents=-15, pitchRange=1.15, character=0.8),
+            dict(neutral, method="singing"),
+            dict(neutral, method="rmvpe"),
         ],
     )
+    assert short.read_bytes() == original
+    assert len(export["tracks"]) == 5
+    # An unchanged source and voice can legitimately yield identical contours.
+    # Nonetheless each tracker must execute with its own cached wet audio.
+    cache = home / "workspace" / ".voice-map"
+    assert len(list(cache.glob("vc-*/complete.wav"))) == 4, "RVC settings shared a render"
     with wave.open(str(short)) as f:
         original = f.readframes(f.getnframes())
     for i, p in enumerate([*export["tracks"], export["mix"]]):
@@ -106,8 +150,22 @@ with tempfile.TemporaryDirectory() as home:
             assert f.getframerate() == rate and f.getnframes() == round(2.1 * rate)
             audio = f.readframes(f.getnframes())
             assert any(audio)
-            if i == 0:
+            if i in (0, 3, 4):
+                assert f.getnchannels() == 1 and f.getsampwidth() == 2
                 assert audio != original
+    # The isolated RVC runtime already includes Praat and NumPy.
+    python = next((home / "data" / "runtime").glob("v2-rvc-*/bin/python"))
+    subprocess.run(
+        [str(python), str(Path(__file__).with_name("check_singing.py")), str(source)],
+        env=env,
+        check=True,
+    )
+    subprocess.run(
+        [str(python), __file__, "--pitch-summary", str(short), *export["tracks"][3:]],
+        env=env,
+        check=True,
+    )
+    print("RVC_SINGING_AND_TRACKER_SWITCH_PASSED")
     half = job("map", channels=[dict(tuned, blend=0.5)])["tracks"][0]
     bypass, source_only = job(
         "map", channels=[dict(tuned, blend=0), dict(tuned, character=0)]

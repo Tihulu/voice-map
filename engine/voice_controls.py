@@ -38,7 +38,7 @@ def controls(row):
     for name, default in DEFAULTS.items():
         if name == "method":
             value = row.get(name, default)
-            if value not in ("rmvpe", "pm", "fcpe", "crepe"):
+            if value not in ("rmvpe", "pm", "fcpe", "crepe", "singing"):
                 raise ValueError("Choose an available pitch tracker.")
         else:
             try:

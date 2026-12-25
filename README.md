@@ -38,6 +38,14 @@ Starting in **0.7.15**, use the checkboxes in **Arrangement** or **Mixer**. Ctrl
 
 ## Change the voice in an existing song
 
+**Using a .pth voice in 0.7.16**
+
+1. For a full mix, open **Replace singer → Installed weight · RVC** and choose a pitch-guided voice. This isolates vocals before conversion. For a clean vocal, use **Voice map → Solo voice**. Use the desktop app or connect the web editor to the updated desktop engine.
+2. Click **Singing** to reset previous tuning, register and formant edits while keeping the chosen voice and speaker ID. To keep custom settings, change only **RVC settings → Pitch tracker → Singing · follow source**. This tracker is the default for new full-song RVC conversions and **Vocal studio → Replace singer**. Explicit tracker choices are retained.
+3. On a full song, select a passage with a pitch jump, click **Preview 6 s** and switch between **Original** and **New vocal**. Start with transpose and cents at 0, expression at 1×, register at 0, correction off and no median smoothing. Check difficult passages again in the complete take if you change register or expression. A preview measures only the selected excerpt.
+
+Singing cross-checks the RMVPE pitch estimate against Praat and the vocal waveform. It follows the original tuning, including slides and vibrato. Overlapping blocks read the same pitch timeline and use one register for the take. Singing also checks the converted voice. For sustained drift it tries a local pitch adjustment and keeps only passages where the measured pitch moves closer to the guide. It skips uncertain frames. If the weight has no F0 guidance, use a pitch-guided weight for melody control. Backing voices, bleed and the range covered in training can still affect the result.
+
 For a quick cover, open **Song cover** in the sidebar. Choose the song and a clear sample of a voice you have permission to use, or select **Record a voice** and review the recording. Click **Make cover**. Switch between **Full song** and **New vocal**, then save either WAV. Changing the voice can reuse the backing. **Clear** discards the temporary files from this tool. Your open project stays as it was.
 
 | What you have | Where to start | Result |
@@ -290,7 +298,7 @@ In the mixer, use **Voice map → Installed weight · RVC** and **Preview 6 s**.
 | Control | What you hear |
 | --- | --- |
 | Voice character (source to weight) | Moves the output from the source recording toward the selected RVC weight. It scales both the converted share and the requested index influence. Timing, articulation and melodic shape originate in the source. |
-| Pitch tracker, speaker ID and register | Choose RMVPE, FCPE, Praat (PM) or CREPE, select an embedded speaker in a multispeaker weight and optionally match a target register of 65–440 Hz. A register of 0 keeps the source pitch register. |
+| Pitch tracker, speaker ID and register | Choose Singing, RMVPE, FCPE, Praat (PM) or CREPE, select an embedded speaker in a multispeaker weight and optionally match a target register of 65–440 Hz. A register of 0 keeps the source pitch register. |
 | Formant timbre and quefrency | Adjust the strength and frequency scale of the vocal envelope independently, from 0.5× to 2×. Both controls at 1× bypass formant processing. |
 | Converted voice (0–100%) | Mix the original and the converted performance. At 0% you hear the original. |
 | Pitch shift and fine tuning | Transpose by up to 24 semitones and fine-tune by −100 to +100 cents. |
@@ -394,6 +402,14 @@ Yeni parçada **Channels after rendering → Selected instrument tracks → Isol
 0.7.15, model veya proje yazılırken geçici dosyayı açık tutar ve son durumunu kontrol eder. Doğrulanmış bir model önbelleğe kaydedilemezse mevcut işlem modelin bellekteki kopyasıyla devam edebilir. Sonraki işlemde tekrar indirme gerekebilir. **AI Market** üzerinden kurulum için dosyanın başarıyla kaydedilmesi gerekir.
 
 ### Şarkının vokalini değiştirme
+
+**.pth ile orijinal perdeyi takip etme (0.7.16)**
+
+1. Müzik ve vokal birlikteyse **Replace singer → Installed weight · RVC** seç. Temiz bir vokal kaydı için **Voice map → Solo voice** kullan. Web editöründe bu işlem için güncel masaüstü motoruna bağlan.
+2. F0 destekli bir model seçip **Singing** düğmesine bas. Bu önayar önceki perde, ses bölgesi ve formant ayarlarını sıfırlar. Seçtiğin modeli ve konuşmacı kimliğini korur. Kendi ayarlarını korumak için yalnızca **RVC settings → Pitch tracker → Singing · follow source** seç.
+3. Şarkıda perdenin kaydığı bölüme gel. **Preview 6 s** ile **Original** ve **New vocal** arasında geçerek dinle. Başlangıçta transpoze, ince akort, hedef ses bölgesi ve perde düzeltmesi sıfır, **Pitch expression** 1× olsun.
+
+Yeni takip modu RMVPE tahminini Praat ve vokalin dalga biçimiyle kontrol eder. Örtüşen ses bloklarında aynı perde eğrisini kullanır. Dönüştürülen vokalde kalıcı kayma algılarsa o bölümü düzeltmeyi dener. Yalnızca yeniden ölçtüğünde hedefe yaklaştığını doğruladığı bölümlerde düzeltmeyi uygular. Kayıtta başka sesler varsa veya modelin eğitim aralığı dar ise bazı hatalar kalabilir.
 
 Doğrudan denemek için yan menüden **Song cover** ekranını aç. Şarkıyı ve kullanma iznin olan temiz bir ses örneğini seç. İstersen **Record a voice** ile mikrofondan kaydet. **Make cover** düğmesine bas. **Full song** ile şarkının tamamını, **New vocal** ile yalnızca yeni vokali dinleyebilir ve ikisini ayrı WAV dosyaları olarak kaydedebilirsin. **Clear** geçici dosyaları temizler. Açık projendeki kanallar değişmez.
 
