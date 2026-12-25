@@ -682,7 +682,10 @@ export function createArranger(root, options) {
               if (match) throw Error(parts[match.second].name+" sounds nearly identical to "+
                 parts[match.first].name+". Choose a different separation in Latest takes.");
             }
-            for (const part of group) part.takeSource = item.path;
+            for (const part of group) {
+              part.takeSource = item.path;
+              part.takeLayout = item.outputMode || "mix";
+            }
             // Check each take before alternatives are muted. A guide that is
             // already muted contributes neither audio nor gain to the group.
             const trim = await takeTrim(flatten(group), n=>progress("Checking levels",n), signal);
@@ -709,7 +712,10 @@ export function createArranger(root, options) {
           const item=fresh[i];
           const prior=tracks.find(t=>t.takePath===(item.key || item.path));
           if (prior && item.outputMode!=="layers") return [];
-          const alternate=tracks.some(t=>t.takeSource===item.path && t.takePath!==(item.key || item.path));
+          // A new instrument in the same layout belongs with its siblings.
+          // Only a different rendering of the take competes with this group.
+          const alternate=tracks.some(t=>t.takeSource===item.path &&
+            t.takePath!==(item.key || item.path) && t.takeLayout!==(item.outputMode || "mix"));
           if (!item.replaceLayout && (item!==unique[0] || alternate || (prior && !prior.mute)))
             for (const t of group) t.mute=true;
           return group.filter(t=>!t.takePath || !hasTake(t.takePath));
