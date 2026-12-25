@@ -1,0 +1,45 @@
+name: Verify stereo vocal isolation and multitrack separation
+on:
+  push:
+    branches: [studio-0.7.17-stem-checks]
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python3 -m pip install -q -r engine/audio.txt
+      - name: Test channel routing and the pinned stereo UVR model
+        run: |
+          python3 tests/test_layers.py -v
+          ln -s "$(python3 -c 'import imageio_ffmpeg as ff;print(ff.get_ffmpeg_exe())')" "$RUNNER_TEMP/ffmpeg"
+          export PATH="$RUNNER_TEMP:$PATH"
+          VM_UVR_INTEGRATION=1 python3 tests/isolation.py -v
+      - run: rustup toolchain install 1.91.1 --profile minimal
+      - run: cargo +1.91.1 test --locked
+  studio:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown
+      - name: Verify the shipped DSP and controls
+        env:
+          RUSTUP_TOOLCHAIN: 1.91.1
+        run: |
+          python3 packaging/build-web.py
+          for suite in stems song-voice web-market arrangement part-check browser-folders model_store jobs; do
+            node "tests/$suite.mjs" target/web
+          done

@@ -454,8 +454,13 @@ function outputControls(mode,draft) {
   const parts=draft.instruments || ["vocals","drums","bass","guitar"];
   const count=el("p","","hint");
   function summary() {
-    const n=choices.querySelectorAll("input:checked").length;
-    count.textContent=n ? "Per take · 1 mix + "+n+" separate passes using "+(marketSelections.edit?.name || "ACE-Step 1.5 Base")+". First use downloads missing models." : "Choose at least one instrument.";
+    const selected=Array.from(choices.querySelectorAll("input:checked"),c=>c.value);
+    const vocal=partMode.value==="extract" && selected.includes("vocals") && !selected.includes("backing_vocals");
+    const others=selected.length-Number(vocal);
+    const models=[];
+    if (vocal) models.push("UVR for all vocals together (two passes)");
+    if (others) models.push((marketSelections.edit?.name || "ACE-Step 1.5 Base")+" for "+others+(others===1?" part":" parts"));
+    count.textContent=models.length ? "Per take · 1 mix + "+models.join(" + ")+". First use downloads missing models." : "Choose at least one instrument.";
   }
   for (const part of instrumentChoices) {
     const label=el("label",null,"checkLine"), input=el("input");
@@ -661,6 +666,10 @@ function drawProduction() {
         "stems",
       ),
       sourceField(),
+      field("Separation quality", "isolationQuality", "select", "detail", [
+        ["detail", "Detailed · two passes"],
+        ["standard", "Fast · one pass"],
+      ]),
     ];
     if (mode === "replace")
       fields.push(

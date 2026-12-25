@@ -3,7 +3,7 @@ import { initMarket, marketBusy } from "./market.js";
 import { JobQueue } from "./jobs.js";
 import { trackSelection, pickTrack, gainStep, checkedMix } from "./track-selection.js";
 import { jobTray } from "./job-tray.js";
-import { stemPanel, removeMusic, setStemMode } from "./stem-panel.js";
+import { stemPanel, removeMusic, setStemMode, setStemQuality, stemQuality, stemQualityField } from "./stem-panel.js";
 import { createSingerCache, replaceSinger, singerMix } from "./song-voice.js";
 import { setupSongCover } from "./song-cover.js";
 import { referenceRecorder } from "./reference-recorder.js";
@@ -2526,7 +2526,7 @@ function singerActions(p, t, convert, { settings, resources }) {
     return {
       targets: muteRef ? [t, muteRef] : [t], wholeTrack: true, resources,
       settings: {
-        ...config, outputType: output.type, songName: t.name,
+        ...config, quality: stemQuality(t), outputType: output.type, songName: t.name,
         muteRefId: muteRef?.id, vocalDb: output.vocalDb,
       },
     };
@@ -2586,6 +2586,7 @@ function singerActions(p, t, convert, { settings, resources }) {
   }
   selectFormat(output.type);
   p.append(
+    stemQualityField(t, { node, select }, inspector),
     slider("Vocal level", output.vocalDb, -12, 12, 0.5,
       v => { output.vocalDb = v; }, v => (v > 0 ? "+" : "") + v.toFixed(1) + " dB"),
     preview,
@@ -2599,7 +2600,7 @@ function singerActions(p, t, convert, { settings, resources }) {
   });
   clear.id = "clearSingerCache";
   p.append(apply, note, tweaks("Separation cache",
-    textLine("Try another voice without splitting the same song again. This session keeps one song and one preview in memory, up to 256 MiB and 8 MiB respectively."),
+    textLine("Try another voice with the same separation quality and device to reuse stems. This session keeps one song and one preview in memory, up to 256 MiB and 8 MiB respectively."),
     clear));
 }
 function voice(p, t) {
@@ -3480,12 +3481,13 @@ const cover = setupSongCover({ $, jobs, work, transport, processAudio, download,
 resetHistory();
 initEngine(attached, () => jobs.busy || recording() || marketBusy());
 initMarket({desktop:()=>desktop, openProduction, engineSettings,
-  use:({id,tool,narrator})=>{
+  use:({id,tool,narrator,quality})=>{
     if (jobs.exclusive) return;
     if (narrator) draft.language=narrator;
     if (tool==="speakers") conversation.mode="group";
     if (id==="whisper") useBrowserWhisper();
     const source=track();
+    if (tool==="stems" && quality) setStemQuality(source,quality);
     if (id==="openvoice" && source?.rvc.mode==="rvc") {
       rememberSelection();
       settings(source,"mode","ref");

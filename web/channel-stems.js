@@ -2,6 +2,17 @@ import {channelPlan, newTrack} from "./arrangement.js";
 import {atRate, mixdown, endTime, inspectWave, peakEnvelope} from "./media.js";
 
 const parts = ["Vocals","Drums","Bass","Other"];
+export const stemQualities = [
+  ["detail","Detailed · wide"],
+  ["strong","Strong · two passes"],
+  ["fast","Fast · standard"],
+];
+export function stemQualityHint(quality) {
+  if (quality === "strong") return "Runs the wide pack twice to reduce bleed. Quiet parts may also fade.";
+  if (quality === "fast") return "Uses a separate standard pack with lower memory use.";
+  return "Uses the same wide pack as Strong to keep more high frequencies.";
+}
+
 export function stemPicker(root, track, full, start) {
   const box = document.createElement("dialog");
   box.className = "daw-stems";
@@ -15,13 +26,24 @@ export function stemPicker(root, track, full, start) {
       <button type="button" data-stem-preset="all">Four stems</button>
     </div>
     <div class="stem-choices" role="group" aria-label="Choose tracks"></div>
-    <p class="stem-info"></p><small>The original stays muted. Use Undo to restore it.</small>
+    <p class="stem-info"></p>
+    <label>Separation quality <select data-stem-quality></select></label>
+    <p class="stem-quality-hint" aria-live="polite"></p>
+    <small>The original stays muted. Use Undo to restore it.</small>
     <footer><small></small><button type="button" data-stem-run></button></footer>`;
   const q = key=>box.querySelector(key);
   q("strong").textContent = track.name;
   q("header button").onclick = ()=>box.close();
   box.addEventListener("close",()=>box.remove(),{once:true});
-  q("footer small").textContent = full ? "Local · 79 MB on first use" : "Local · UVR";
+  const quality = q("[data-stem-quality]");
+  const choices = full ? stemQualities : [["detail","Detailed · two passes"],["fast","Fast · one pass"]];
+  for (const [value,label] of choices) quality.append(new Option(label,value));
+  quality.onchange = () => {
+    q(".stem-quality-hint").textContent = full ? stemQualityHint(quality.value)
+      : quality.value === "fast" ? "Runs UVR once for a faster split." : "Runs UVR twice to reduce backing in the vocals.";
+  };
+  quality.onchange();
+  q("footer small").textContent = full ? "Local · ~79 MB per pack" : "Local · UVR";
   let grouped = true, selected;
   const buttons = [];
   function refresh() {
@@ -59,6 +81,7 @@ export function stemPicker(root, track, full, start) {
     const settings = grouped
       ? {mode:selected.size===2?"pair":selected.has(0)?"voice":"instrumental"}
       : {mode:"custom",selected:parts.filter((_,i)=>selected.has(i))};
+    settings.quality = quality.value;
     box.close();
     start(settings,selected.size);
   };
@@ -101,8 +124,22 @@ export function stemTracks(source, layers) {
   return layers.map((layer,i)=>{
     const {gain,pan,mute,solo} = source;
     const name = source.name.slice(0,96-layer.name.length).trimEnd()+" · "+layer.name;
-    return newTrack({...layer,name,gain,pan,mute,solo},source.color+i+1);
+    const track = newTrack({...layer,name,gain,pan,mute,solo},source.color+i+1);
+    // A later layout switch must mute manual splits of this take, too.
+    // Only the imported file owns takePath, the key used to skip reimports.
+    if (source.takeSource) {
+      track.takeSource = source.takeSource;
+      track.takeLayout = source.takeLayout;
+    }
+    return track;
   });
+}
+
+// Stems may outlive their guide. Reimporting the same mix or split must
+// still start muted. Extra instruments can join an existing set of layers.
+export function hasAlternateTake(tracks,item) {
+  return tracks.some(t=>t.takeSource===item.path && t.takePath!==(item.key || item.path) &&
+    (item.outputMode!=="layers" || t.takeLayout!=="layers"));
 }
 
 // Compare the raw takes before faders, including the muted guide. An absolute

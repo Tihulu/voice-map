@@ -68,42 +68,122 @@ def context_windows(f, seconds=24, padding=1):
         yield x, start - l, end - l
 
 
-def isolate(src, tmp):
+def _uvr_difference(model, samples, frames):
+    """Return V - A, discarding only the padding used for short tails."""
+    out = model.process(44100, samples)
+    stems = out.stems
+    if out.sample_rate != 44100 or len(stems) != 2:
+        raise RuntimeError("Unexpected source separation output.")
+    parts = []
+    for stem in stems:
+        y = np.asarray(stem.data, dtype=np.float32)
+        if (
+            y.ndim != 2 or y.shape[0] != 2 or y.shape[1] < frames
+            or not np.isfinite(y).all()
+        ):
+            raise RuntimeError("Incomplete vocal separation block.")
+        parts.append(y)
+    if parts[0].shape != parts[1].shape:
+        raise RuntimeError("Inconsistent vocal separation block lengths.")
+    return (parts[0][:, :frames] - parts[1][:, :frames]).T
+
+
+def _pcm24_pair(mix, vocal):
+    # Project onto the line V + A = mix, within the legal range of both stems.
+    # Quantize once so the residual sums back to the decoded PCM24 sample.
+    if not np.isfinite(vocal).all():
+        raise RuntimeError("Invalid vocal estimate.")
+    scale = 2.0 ** 23
+    maximum = 1 - 1 / scale
+    low = np.maximum(-1, mix - maximum)
+    high = np.minimum(maximum, mix + 1)
+    vocal = np.rint(np.clip(vocal, low, high) * scale) / scale
+    return vocal, mix - vocal
+
+
+def _isolation_blocks(f, model, quality):
+    if f.samplerate != 44100 or f.channels != 2 or not len(f):
+        raise RuntimeError("Expected a non-empty 44.1 kHz stereo recording.")
+    # Each 4 s core plus context stays under UVR's 254,976-frame batch limit.
+    # Overlap the predictions by 0.5 s, retaining 0.5 s of model context
+    # outside each side of the crossfade. Only a single seam needs buffering.
+    half = 44100 // 4
+    pending = None
+    for x, left, right in context_windows(f, 4, 0.75):
+        if x.ndim != 2 or x.shape[1] != 2 or len(x) < right or not np.isfinite(x).all():
+            raise RuntimeError("Incomplete stereo input block.")
+        if np.any(x):
+            samples = np.zeros((2, max(44100 * 3, len(x))), dtype=np.float32)
+            samples[:, :len(x)] = x.T
+            difference = _uvr_difference(model, samples, len(x))
+            if quality == "detail":
+                # Restore polarity before averaging to reduce the part of the
+                # estimate that is unchanged when the input sign is inverted.
+                difference = (difference - _uvr_difference(model, -samples, len(x))) * 0.5
+            # Share any reconstruction error equally between the estimates.
+            vocal = (x + difference) * 0.5
+        else:
+            vocal = np.zeros_like(x)
+
+        start = max(0, left - half)
+        if pending is not None:
+            # Blend estimates of the same sample with complementary weights.
+            # This also drains the previous tail into a fully silent window.
+            n = len(pending)
+            phase = np.linspace(0, np.pi, n, dtype=np.float32)
+            weight = (0.5 + 0.5 * np.cos(phase))[:, None]
+            head = vocal[start:start + n]
+            head += weight * (pending - head)
+        stop = right if right == len(x) else right - half
+        pending = vocal[stop:right + half].copy() if stop < right else None
+        yield _pcm24_pair(x[start:stop], vocal[start:stop])
+
+
+def isolate(src, tmp, quality="standard", *, vocal_layer=False):
     import sherpa_onnx as sh
 
+    if vocal_layer:
+        guide = sf.info(src)
+        if guide.samplerate != 48000 or guide.channels != 2 or not guide.frames:
+            raise RuntimeError("Expected a 48 kHz stereo guide for the vocal layer.")
     cfg = sh.OfflineSourceSeparationModelConfig(
         uvr=sh.OfflineSourceSeparationUvrModelConfig(model=str(UVR)),
         num_threads=THREADS,
     )
     model = sh.OfflineSourceSeparation(sh.OfflineSourceSeparationConfig(model=cfg))
-    status("UVR MDX-Net · CPU · stereo vocal / accompaniment separation")
+    route = "dual polarity" if quality == "detail" else "single pass"
+    status(f"UVR MDX-Net · CPU · stereo vocal / accompaniment · {route}")
     pcm = tmp / "decoded.wav"
     convert(src, pcm, 44100, 2)
-    outputs = [tmp / "vocals.wav", tmp / "accompaniment.wav"]
+    outputs = (
+        [tmp / "vocals-44k.wav"]
+        if vocal_layer
+        else [tmp / "vocals.wav", tmp / "accompaniment.wav"]
+    )
     with sf.SoundFile(pcm) as f, ExitStack() as stack:
         writers = [
             stack.enter_context(sf.SoundFile(p, "w", 44100, 2, subtype="PCM_24"))
             for p in outputs
         ]
-        # 5.5 seconds including context stays below the model's 254,976-sample
-        # single-inference limit. A second internal batch doubles peak memory.
-        for x, l, r in context_windows(f, 4, 0.75):
-            if not np.any(x):
-                for w in writers:
-                    w.write(x[l:r])
-                continue
-            # The model accepts stereo float32 at 44.1 kHz. Pad short tails and
-            # trim the overlap to retain the exact sample positions of the source.
-            padded = np.pad(x, ((0, max(0, 44100 * 3 - len(x))), (0, 0)))
-            out = model.process(44100, np.ascontiguousarray(padded.T))
-            if out.sample_rate != 44100 or len(out.stems) != 2:
-                raise RuntimeError("Unexpected source separation output.")
-            for stem, w in zip(out.stems, writers):
-                y = np.asarray(stem.data, dtype=np.float32).T
-                if len(y) < r or not np.isfinite(y).all():
-                    raise RuntimeError("Incomplete vocal separation block.")
-                w.write(np.clip(y[l:r], -1, 1))
+        for pair in _isolation_blocks(f, model, quality):
+            for writer, part in zip(writers, pair):
+                writer.write(part)
+        if any(writer.tell() != len(f) for writer in writers):
+            raise RuntimeError("Vocal separation changed the recording length.")
     pcm.unlink()
+    if vocal_layer:
+        # Match the generated guide on the 48 kHz timeline. Resampling twice
+        # can round a fractional duration up by one or two frames.
+        vocal = tmp / "vocals.wav"
+        count = guide.frames
+        convert(
+            outputs[0], vocal, 48000, 2,
+            f"aresample=48000,apad=whole_len={count},atrim=end_sample={count}",
+        )
+        if sf.info(vocal).frames != count:
+            raise RuntimeError("Vocal layer length differs from its guide.")
+        outputs[0].unlink()
+        return [vocal]
     return outputs
 
 
@@ -588,6 +668,11 @@ def run(action, args):
     inputs = {k: v for k, v in args.items() if k not in ("source", "layer", "project")}
     if action == "narrate" and str(args.get("language", "")).startswith("tr"):
         inputs["readingRevision"] = 3
+    if action == "isolate":
+        inputs["isolationRevision"] = 2
+        inputs["isolationQuality"] = (
+            "detail" if args.get("isolationQuality") == "detail" else "standard"
+        )
     # Random takes are intentionally separate; fixed seeds and deterministic restoration can resume.
     if action in ("music", "remix"):
         # Older seeded results may have been clipped on their first PCM write.
@@ -616,7 +701,10 @@ def run(action, args):
             tmp = Path(stage) / "output"
             tmp.mkdir()
             if action == "isolate":
-                files = isolate(src, tmp)
+                files = isolate(
+                    src, tmp, inputs["isolationQuality"],
+                    vocal_layer=args.get("vocalLayer") is True,
+                )
             elif action == "clean":
                 files = clean(src, tmp, args)
             elif action == "narrate":

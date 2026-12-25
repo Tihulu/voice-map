@@ -2,7 +2,7 @@ import { repair } from "./repair.js";
 import { transcribe } from "./notes.js";
 import { separateSpeakers } from "./speakers.js";
 import { readFrames, atRate, WaveWriter, clamp } from "./media.js";
-import { weights } from "./models.js";
+import { weights, wideStems } from "./models.js";
 import { bindModelStore } from "./storage.js";
 const progress = (message, fraction) =>
   postMessage({ type: "progress", message, fraction });
@@ -64,9 +64,9 @@ async function runtime(gpu) {
   ort.env.logLevel = "error";
   return ort;
 }
-async function network(name, ort, gpu) {
+async function network(name, ort, gpu, asset) {
   progress("Preparing " + name);
-  const bytes = await weights(name, progress);
+  const bytes = await weights(name, progress, asset);
   return ort.InferenceSession.create(bytes, {
     executionProviders: gpu ? ["webgpu", "wasm"] : ["wasm"],
     graphOptimizationLevel: "basic",
@@ -77,8 +77,8 @@ async function network(name, ort, gpu) {
 async function split(track, settings, gpu) {
   const { separateStems } = await import("./stems.js");
   const ort = await runtime(gpu);
-  return separateStems(track, settings, {
-    network: (name) => network(name, ort, gpu),
+  return separateStems(track, { quality: "detail", ...settings }, {
+    network: (name, wide) => network(name, ort, gpu, wide ? wideStems[name] : undefined),
     Tensor: ort.Tensor,
     wasmDsp,
     padded,

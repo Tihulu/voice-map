@@ -98,7 +98,7 @@ else:
     assert run(**args)["files"] == res["files"]
     # Distinct output paths alone are insufficient. Check the task and
     # instrument sent to the native separator for every requested channel.
-    config = {**args, "takes": 1, "outputMode": "layers", "instruments": ["vocals", "drums"]}
+    config = {**args, "takes": 1, "outputMode": "layers", "instruments": ["backing_vocals", "drums"]}
     parts = run(**config)["takes"][0]["layers"]
     assert len({p["path"] for p in parts}) == 2
     for instrument, part in zip(config["instruments"], parts):

@@ -192,7 +192,7 @@ await assert.rejects(sendTransfer(packet.slice(0,-1),token),/Incomplete/);
 delete globalThis.window;
 console.log("PASS · Channel copy in both directions, trim boundaries, gaps, mixer settings and private ports.");
 
-const {takeTracks,takeWidth} = await load("channel-stems.js");
+const {takeTracks,takeWidth,stemTracks,hasAlternateTake} = await load("channel-stems.js");
 const mockSeparate = async ({blob},settings)=>{
   const labels = settings.mode==="pair"?["Vocals","Instrumental"]:settings.selected;
   return labels.map(name=>({name,blob}));
@@ -203,14 +203,35 @@ const opts = {separate:mockSeparate};
 assert.deepEqual(await takeTracks(source,undefined,opts,null,token),[source]);
 assert.equal(takeWidth(),1);
 assert.throws(()=>takeWidth("bad"),/layout/);
+// A manual split (including a split of a split) belongs to its original
+// take when Latest takes switches layouts. Its children own no file keys.
+const guide = {...source,takeSource:source.takePath,takeLayout:"mix"};
+const layers = ["Vocals","Instrumental"].map(name=>({name,blob,meta}));
+const manual = stemTracks(guide,layers);
+const children = [...manual,...stemTracks(manual[1],layers)];
+const saved = cloneTracks([guide,...children,track]);
+const replace = new Set([guide.takeSource]);
+assert.deepEqual(saved.filter(t=>replace.has(t.takeSource)).map(t=>t.id),
+  [guide,...children].map(t=>t.id));
+assert(children.every(t=>t.takeLayout==="mix" && !t.takePath));
+assert(!stemTracks(track,layers).some(t=>t.takeSource || t.takePath || t.takeLayout));
+assert(!(await packArrangement(saved,config).text()).includes(guide.takeSource));
+assert(hasAlternateTake(children,{path:guide.takeSource,outputMode:"mix"}));
+assert(!hasAlternateTake(children,{path:"another.wav",outputMode:"mix"}));
+const instrument = {...guide,takeLayout:"layers",takePath:"drums.wav"};
+assert(!hasAlternateTake([instrument],{path:guide.takeSource,outputMode:"layers"}));
+assert(hasAlternateTake([instrument],{path:guide.takeSource,outputMode:"pair"}));
 for (const mode of ["pair","four"]) {
-  const group = await takeTracks(source,mode,opts,()=>{},token);
+  const render = {...guide,takeLayout:mode,takePath:mode+":"+guide.takeSource};
+  const group = await takeTracks(render,mode,opts,()=>{},token);
   assert.equal(group.length,mode==="pair"?3:5);
   assert.equal(group[0].mute,true);
-  assert.equal(group[0].takePath,source.takePath);
+  assert.equal(group[0].takePath,render.takePath);
   assert(group.slice(1).every(t=>!t.mute && t.gain===source.gain &&
     !t.takePath && t.clips[0].meta.frames===rate));
-  assert.equal(source.mute,false);
+  // Deleting just the reference must not let a fixed-seed rerender double its stems.
+  assert(hasAlternateTake(group.slice(1),{path:guide.takeSource,key:render.takePath,outputMode:mode}));
+  assert.equal(render.mute,false);
   const alternate = await takeTracks({...source,mute:true},mode,opts,()=>{},token);
   assert(alternate.every(t=>t.mute));
 }

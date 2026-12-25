@@ -44,7 +44,7 @@ for (const [settings, rate, name] of [[reference, 22050, "Reference"], [rvc, 400
     calls.push(request.op);
     assert.equal(token, signal);
     assert.equal(request.track, source);
-    assert.deepEqual(request.settings, { mode: "pair" });
+    assert.deepEqual(request.settings, { mode: "pair", quality: "detail" });
     return stems;
   }, async (input, token) => {
     calls.push("convert");
@@ -98,7 +98,11 @@ const cache = createSingerCache();
 const other = { ...source, blob: new Blob([source.blob]) };
 let splits = 0, reuses = 0, conversions = 0;
 const cached = (input, config = {}, voice = reference) => replaceSinger(
-  input, signal, voice, () => { splits++; return stems; },
+  input, signal, voice, request => {
+    assert.deepEqual(request.settings, { mode: "pair", quality: voice.quality ?? "detail" });
+    splits++;
+    return stems;
+  },
   x => {
     conversions++;
     assert.equal(x.blob, vocals.blob, "The converter must always get the raw vocal");
@@ -130,6 +134,20 @@ cache.clear();
 await cached(source, {device:"auto"});
 await cached(other, preview);
 assert.equal(splits, 9, "Clear both entries");
+
+// Both wide modes use the same models but produce different stems. A
+// singer change may reuse the current split, a quality change may not.
+for (const options of [{}, preview]) {
+  cache.clear();
+  const before = [splits, reuses];
+  await cached(source, options);
+  await cached(source, options, { ...rvc, quality: "detail" });
+  for (const quality of ["strong", "fast", "detail"]) {
+    await cached(source, options, { ...reference, quality });
+    await cached(source, options, { ...rvc, quality });
+  }
+  assert.deepEqual([splits - before[0], reuses - before[1]], [4, 4]);
+}
 
 for (const stage of ["split", "convert"]) {
   cache.clear();
