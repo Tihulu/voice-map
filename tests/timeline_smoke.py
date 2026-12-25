@@ -25,6 +25,7 @@ def fixture(command, work):
     if Path(command[0]).name == "ace-lm":
         (work / "plan0.json").write_text(json.dumps({"audio_codes": "fixture"}))
         return
+    assert req["output_format"] == "wav32"
     if req["task_type"] == "repaint":
         reference = Path(command[command.index("--src-audio") + 1])
         info = sf.info(reference)
@@ -34,7 +35,7 @@ def fixture(command, work):
         assert req["repainting_end"] > req["repainting_start"]
     length = round(req["duration"] * 48000)
     frames = np.full((length, 2), ((req["seed"] % 17) + 1) / 512, dtype="float32")
-    sf.write(work / "take0.wav", frames, 48000, subtype="PCM_24")
+    sf.write(work / "take0.wav", frames, 48000, subtype="FLOAT")
 
 
 if sys.argv[2] == "--worker":
@@ -43,6 +44,10 @@ if sys.argv[2] == "--worker":
 else:
     source = Path(sys.argv[2]).resolve()
     project = source.parent / "timeline-fixtures"
+    subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("headroom_native.py")), str(engine)],
+        check=True,
+    )
 
     def recorded_job(cmd, **kwargs):
         assert cmd[-1] == "music" and Path(cmd[-2]).name == "runtime.sh"
@@ -87,8 +92,19 @@ else:
             and req["lm_temperature"] == 0.72
             and req["seed"] == t["seed"]
         )
-        assert sf.info(t["audio"]).frames == 480000
+        info = sf.info(t["audio"])
+        assert info.frames == 480000 and info.subtype == "PCM_24"
+        assert not Path(t["audio"]).with_name("take0.wav").exists()
     assert run(**args)["files"] == res["files"]
+    # Distinct output paths alone are insufficient. Check the task and
+    # instrument sent to the native separator for every requested channel.
+    config = {**args, "takes": 1, "outputMode": "layers", "instruments": ["vocals", "drums"]}
+    parts = run(**config)["takes"][0]["layers"]
+    assert len({p["path"] for p in parts}) == 2
+    for instrument, part in zip(config["instruments"], parts):
+        settings = json.loads(Path(part["path"]).with_name("settings.json").read_text())
+        assert settings["task_type"] == "extract" and settings["track"] == instrument
+    print("Selected instruments routed to separate extraction jobs on the same take.")
     working = project / "reference.wav"
     production.convert(source, working, 48000, 2)
     original = sf.read(working, dtype="int32")[0]

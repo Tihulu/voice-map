@@ -77,6 +77,58 @@ function bounds(first, last, frames) {
     first >= 0 && first < last && last <= frames);
 }
 
+// Section markers can survive edits that leave part of the timeline empty.
+// Validate the text and times independently of the current clip positions.
+function sectionList(sections) {
+  if (!Array.isArray(sections) || sections.length > 64)
+    throw Error("Invalid section list. A project supports up to 64 sections.");
+  return Array.from(sections, section => {
+    const { name, from, to, lyrics } = section ?? {};
+    if (typeof name !== "string" || !name.trim() || name.trim().length > 64 ||
+        typeof lyrics !== "string" || lyrics.length > 4000)
+      throw Error("Invalid section text. Use a name of 1–64 characters and up to 4000 characters of lyrics.");
+    if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || from >= to || to > 86400)
+      throw Error("Invalid section times. Choose a positive range within the first 24 hours.");
+    return { name: name.trim(), from, to, lyrics };
+  });
+}
+
+// Each entry reads from the original timeline, including repeats. One shared
+// playhead keeps gaps and channel offsets intact even through silent sections.
+export function arrangeSections(tracks, sections) {
+  const order = sectionList(sections);
+  if (!order.length) throw Error("Add at least one section.");
+  if (tracks.length > 256 || tracks.reduce((n, t) => n + t.clips.length, 0) > 256)
+    throw Error("A Voice Map project supports up to 256 tracks and 256 clips.");
+  const result = tracks.map(t => ({ ...t, clips: [] }));
+  let cursor = 0, count = 0;
+  const markers = order.map(({ name, from, to, lyrics }) => {
+    const end = cursor + (to - from);
+    if (end > 86400) throw Error("The new arrangement exceeds 24 hours.");
+    for (const [i, track] of tracks.entries()) {
+      for (const c of track.clips) {
+        const { rate, frames } = c.meta;
+        bounds(c.first, c.last, frames);
+        check(Number.isFinite(c.start) && c.start >= 0 && Number.isFinite(rate) && rate > 0);
+        // Use the same half-open frame boundary on both sides of a cut.
+        // Rounding the length separately could lose or duplicate a sample.
+        const first = Math.max(c.first, c.first + Math.round((from - c.start) * rate));
+        const last = Math.min(c.last, c.first + Math.round((to - c.start) * rate));
+        if (first >= last) continue;
+        if (++count > 256) throw Error("The new arrangement exceeds 256 clips.");
+        const start = cursor + Math.max(0, c.start - from);
+        result[i].clips.push({ ...c, id: uid(), first, last, start });
+      }
+    }
+    const marker = { name, from: cursor, to: end, lyrics };
+    cursor = end;
+    return marker;
+  });
+  if (!count) throw Error("No audio clips fall inside these sections.");
+  for (const t of result) t.clips.sort((a, b) => a.start - b.start);
+  return { tracks: result, sections: markers };
+}
+
 // Keep the ordinary .vmap playback rows compatible with the main editor.
 // Blob parts reference the unchanged bytes, preserving float and AIFF data.
 export function trimmed(clip) {
@@ -90,9 +142,10 @@ export function trimmed(clip) {
   return new Blob([head, data, new Uint8Array(pad)], { type: "audio/wav" });
 }
 
-export function packArrangement(tracks, { title, bpm = 120, meter = 4 } = {}, signal) {
+export function packArrangement(tracks, { title, bpm = 120, meter = 4, sections } = {}, signal) {
   signal?.throwIfAborted();
   tempo(bpm, meter);
+  const markers = sections === undefined ? undefined : sectionList(sections);
   if (tracks.length > 256 || tracks.reduce((n, t) => n + t.clips.length, 0) > 256)
     throw Error("A Voice Map project supports up to 256 tracks and 256 clips.");
   const rows = [], renders = new Map();
@@ -112,13 +165,13 @@ export function packArrangement(tracks, { title, bpm = 120, meter = 4 } = {}, si
     });
     return { ...mix, clips };
   });
-  return packProject(title, rows, undefined, { version: 1, bpm, meter, channels });
+  return packProject(title, rows, undefined, { version: 1, bpm, meter, channels, sections: markers });
 }
 
 export async function unpackArrangement(file, signal) {
   const { title, tracks: rows, arrangement: a } =
     await unpackProject(file, { arrange: true, signal });
-  let tracks, bpm = 120, meter = 4;
+  let tracks, bpm = 120, meter = 4, sections;
   if (a === undefined) {
     // An ordinary editor project imports its current renders, not raw takes.
     tracks = rows.map(t => newTrack(t, t.color));
@@ -126,6 +179,7 @@ export async function unpackArrangement(file, signal) {
     check(a?.version === 1 && Array.isArray(a.channels) && a.channels.length <= 256);
     ({ bpm, meter } = a);
     tempo(bpm, meter);
+    if (a.sections !== undefined) sections = sectionList(a.sections);
     let next = 0;
     tracks = a.channels.map(t => {
       check(Array.isArray(t?.clips) && t.clips.length <= rows.length - next);
@@ -156,5 +210,5 @@ export async function unpackArrangement(file, signal) {
     }
   }
   signal?.throwIfAborted();
-  return { title, tracks, bpm, meter };
+  return { title, tracks, bpm, meter, ...(sections === undefined ? {} : { sections }) };
 }

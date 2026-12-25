@@ -1,9 +1,11 @@
 import { editorTransfer, readTransfer, receiveTransfer, sendTransfer } from "./transfer.js";
 import { initMarket, marketBusy } from "./market.js";
 import { JobQueue } from "./jobs.js";
+import { trackSelection, pickTrack, gainStep, checkedMix } from "./track-selection.js";
 import { jobTray } from "./job-tray.js";
 import { stemPanel, removeMusic, setStemMode } from "./stem-panel.js";
 import { createSingerCache, replaceSinger, singerMix } from "./song-voice.js";
+import { setupSongCover } from "./song-cover.js";
 import { referenceRecorder } from "./reference-recorder.js";
 import { transcriptPanel, closeTranscript, followTranscript, useBrowserWhisper } from "./transcript.js";
 import { cutTranscript } from "./words.js";
@@ -22,7 +24,7 @@ import {
   mixdown,
 } from "./media.js";
 import { packProject, unpackProject } from "./project.js";
-import { Transport } from "./transport.js";
+import { Transport, mountMaster } from "./transport.js";
 
 const $ = (id) => document.getElementById(id);
 import { icon, decorate } from "./visuals.js";
@@ -77,11 +79,13 @@ let tracks = [],
   voices = [],
   dirty = false;
 const references = new Map();
+let checked = trackSelection();
 const songOutputs = new WeakMap();
 const singerCache = createSingerCache();
 window.addEventListener("pagehide", () => singerCache.clear());
 let songTrackId;
 const transport = new Transport(() => tracks, updateClock, showError);
+mountMaster(document.querySelector(".transport .zoom"));
 let cancelClipMove;
 const timeline = createTimeline({
   all: () => tracks,
@@ -200,6 +204,7 @@ function snapshot() {
   return {
     tracks: tracks.map((t) => ({ ...t, rvc: { ...t.rvc } })),
     selected,
+    checked,
     range: transport.range,
     title: $("title").value,
     references: new Map(references),
@@ -223,6 +228,7 @@ function rememberSelection() {
   if (journal.last) {
     journal.last.range = transport.range;
     journal.last.selected = selected;
+    journal.last.checked = checked;
   }
 }
 function mark(field = null) {
@@ -254,6 +260,7 @@ function restore(from, to) {
     return Object.assign(current,saved);
   });
   selected = state.selected;
+  checked = state.checked;
   transport.range = state.range ?? null;
   references.clear();
   for (const [id, ref] of state.references) references.set(id, ref);
@@ -347,8 +354,9 @@ function formatPan(v) {
     ? "Center"
     : Math.round(Math.abs(v) * 100) + (v < 0 ? " L" : " R");
 }
-function syncFaders(t, name) {
+function syncFaders(t, name, grouped = false) {
   if (name === "gain") {
+    if (!grouped && checked.ids.has(t.id)) updateBatchActions();
     const label = document.querySelector(
       '.lane[data-id="' + t.id + '"] .laneHead small',
     );
@@ -669,7 +677,7 @@ function audition(t, convert, compare = "Mapped", options = () => ({targets:[t]}
               player = null;
               return;
             }
-            const sound = new Audio(u);
+            const sound = transport.monitor(new Audio(u));
             player = sound;
             comparison = sound;
             sound.currentTime = pos >= duration(source) - 0.02 ? 0 : pos;
@@ -1382,7 +1390,7 @@ function narrationPanel(p) {
       signal.throwIfAborted();
       if (!audition.isConnected || token !== generation) return "Preview superseded.";
       clearAudition();
-      const sound = node("audio");
+      const sound = transport.monitor(node("audio"));
       sound.controls = true;
       sound.src = URL.createObjectURL(x.blob);
       previewURLs.push(sound.src);
@@ -1561,6 +1569,8 @@ function lock() {
     $(id).disabled = loading || !tracks.length;
   for (const id of ["panel","editBar","editActions","workflowBar","lanes","console","strips","tasks","rail","scriptDock"])
     $(id).inert = loading;
+  $("trackBatch").inert = loading;
+  updateBatchActions();
   updateHistory();
 }
 function verifySources(job) {
@@ -1778,6 +1788,7 @@ async function openSession(file) {
       }
     transport.range = null;
     tracks = p.tracks;
+    checked = trackSelection();
     selected = tracks[0]?.id;
     timeline.resetZoom();
     $("title").value = p.title;
@@ -1834,9 +1845,18 @@ const channelMenu = $("channelMenu");
 let activeMenu;
 function channelHeading(t, rack) {
   const row = node("div", null, "stripHead");
+  const pick = node("input", null, "trackPick");
+  pick.type = "checkbox";
+  pick.setAttribute("aria-label", "Select track " + t.name);
+  pick.title = "Select for group actions · Shift to select a range of tracks";
+  const toggle = e => {
+    if (jobs.exclusive || !tracks.includes(t)) return;
+    setChecked(pickTrack(tracks, checked, t.id, selected, e));
+  };
+  pick.onclick = toggle;
   const name = node("button", t.name, "laneSelect");
   if (rack === $("lanes")) name.classList.add("laneTitle");
-  name.title = t.name + " · Select and show track actions";
+  name.title = t.name + " · Open actions · Ctrl/Cmd-click to select multiple · Shift-click for a range";
   const more = node("button", null, "channelMore");
   more.title = "Track actions · " + t.name;
   more.setAttribute("aria-label", more.title);
@@ -1845,8 +1865,12 @@ function channelHeading(t, rack) {
     trigger.setAttribute("aria-haspopup", "menu");
     trigger.setAttribute("aria-controls", channelMenu.id);
     trigger.setAttribute("aria-expanded", "false");
-    trigger.onclick = () => {
+    trigger.onclick = e => {
       if (jobs.exclusive || !tracks.includes(t)) return;
+      if (trigger === name && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+        closeChannelMenu();
+        return toggle(e);
+      }
       if (trigger === name) choose(t);
       if (activeMenu?.trigger === trigger) closeChannelMenu(true);
       else showChannelMenu(t, trigger, rack);
@@ -1856,7 +1880,7 @@ function channelHeading(t, rack) {
     e.preventDefault();
     showChannelMenu(t, more, rack);
   };
-  row.append(name, more);
+  row.append(pick, name, more);
   return row;
 }
 function closeChannelMenu(restoreFocus = false) {
@@ -1973,19 +1997,22 @@ function renameChannel({id, name}, rack) {
   dialog.showModal();
   field.select();
 }
-function removeTrack(t) {
-  const index = tracks.indexOf(t);
+function removeTracks(rows) {
+  const index = tracks.indexOf(rows[0]);
   if (index < 0 || jobs.exclusive) return;
-  if (reserved(t)) return showError(Error("Finish or cancel this track’s jobs before removing it."));
-  if (!window.confirm("Remove " + t.name + " from this session? You can undo this change.")) return;
+  if (rows.some(reserved)) return showError(Error("Finish or cancel the selected tracks’ jobs before removing them."));
+  const label = rows.length === 1 ? rows[0].name : rows.length + " selected tracks";
+  if (!window.confirm("Remove " + label + " from this session? You can undo this change.")) return;
   rememberSelection();
   transport.pause();
-  tracks.splice(index, 1);
+  const ids = new Set(rows.map(t => t.id));
+  tracks = tracks.filter(t => !ids.has(t.id));
   if (!tracks.length) singerCache.clear();
-  references.delete(t.id);
+  for (const id of ids) references.delete(id);
   for (const [id, ref] of references)
-    if (ref.id === t.id) references.set(id, {...ref, id:undefined, file:true});
-  if (selected === t.id) selected = (tracks[index] ?? tracks[index - 1])?.id;
+    if (ids.has(ref.id)) references.set(id, {...ref, id:undefined, file:true});
+  if (ids.has(selected)) selected = (tracks[index] ?? tracks[index - 1])?.id;
+  checked = trackSelection(tracks.filter(t => checked.ids.has(t.id)));
   const end = endTime(tracks);
   transport.cursor = Math.min(transport.cursor, end);
   if (transport.range?.to > end) transport.range = null;
@@ -1993,15 +2020,15 @@ function removeTrack(t) {
   render();
   return true;
 }
-function copyTrack(t) {
+function copyTrack(t, names = new Set(tracks.map(x => x.name))) {
   // Audio, waveform envelopes and transcripts are immutable snapshots.
   // Keep the duplicate independent of the original speaker pair or batch.
-  const names = new Set(tracks.map(x => x.name));
   let name = t.name.slice(0, 95) + " copy";
   for (let i = 2; names.has(name); i++) {
     const suffix = " copy " + i;
     name = t.name.slice(0, 100 - suffix.length) + suffix;
   }
+  names.add(name);
   const copy = {
     ...t, id:crypto.randomUUID(), name,
     pair:undefined, batch:undefined, rvc:{...t.rvc},
@@ -2009,6 +2036,119 @@ function copyTrack(t) {
   if (references.has(t.id)) references.set(copy.id, {...references.get(t.id)});
   return copy;
 }
+const checkedTracks = () => tracks.filter(t => checked.ids.has(t.id));
+const batchButton = action => $("trackBatch").querySelector('[data-batch="' + action + '"]');
+function updateBatchActions() {
+  const rows = checkedTracks(), count = rows.length;
+  $("selectTracks").hidden = !tracks.length;
+  $("selectTracks").disabled = jobs.exclusive || count === tracks.length;
+  $("trackBatch").hidden = !count;
+  if (!count) return;
+  $("batchCount").textContent = count + " of " + tracks.length + " selected";
+  for (const [field, on, off] of [["mute","Mute","Unmute"],["solo","Solo","Unsolo"]]) {
+    const b = batchButton(field), all = rows.every(t => t[field]);
+    b.textContent = all ? off : on;
+    b.setAttribute("aria-pressed", all ? "true" : rows.some(t => t[field]) ? "mixed" : "false");
+  }
+  batchButton("up").disabled = gainStep(rows, 1) <= 0;
+  batchButton("down").disabled = gainStep(rows, -1) >= 0;
+  batchButton("duplicate").disabled = tracks.length + count > 256;
+  batchButton("bounce").disabled = tracks.length >= 256 || rows.some(reserved);
+  batchButton("remove").disabled = rows.some(reserved);
+}
+function syncChecked() {
+  // Discard any IDs removed by another operation, e.g. splitting a clip.
+  const rows = checkedTracks();
+  if (rows.length !== checked.ids.size) checked = trackSelection(rows);
+  for (const el of document.querySelectorAll("#lanes > .lane, #strips > .strip, #console > .strip")) {
+    const picked = checked.ids.has(el.dataset.id);
+    el.classList.toggle("checked", picked);
+    el.querySelector(".trackPick").checked = picked;
+  }
+  updateBatchActions();
+}
+function setChecked(next) {
+  checked = next;
+  rememberSelection();
+  syncChecked();
+}
+$("selectTracks").onclick = () => setChecked(trackSelection(tracks));
+function renderChecked(rows, bounce) {
+  const initial = checked, sources = checkedMix(rows), end = endTime(tracks);
+  const levels = rows.map(({mute,solo}) => ({mute,solo}));
+  const name = filename($("title").value || "Session").slice(0, 90);
+  const label = bounce ? "Bouncing selected tracks…" : "Exporting selected tracks…";
+  return work(label, async signal => {
+    const blob = await mixdown(sources, 0, end, n => updateJob(signal, label, n), signal);
+    signal.throwIfAborted();
+    if (!bounce) {
+      const saved = await download(blob, name + "-selection.wav", signal);
+      return "Selected tracks exported as " + saved;
+    }
+    const mix = await makeTrack(blob, await inspectWave(blob), "Bounce · " + rows.length +
+      (rows.length === 1 ? " track" : " tracks"), tracks.length, signal);
+    const job = validateCommit(signal);
+    if (tracks.length >= 256) throw Error("Make room for the bounced track and try again.");
+    if (rows.some((t, i) => t.gain !== sources[i].gain || t.pan !== sources[i].pan ||
+        t.mute !== levels[i].mute || t.solo !== levels[i].solo))
+      throw Error("A selected fader, mute or solo changed. Bounce again with the current settings.");
+    mix.solo = rows.some(t => t.solo);
+    for (const t of rows) {
+      t.mute = true;
+      t.solo = false;
+    }
+    tracks.push(mix);
+    const focus = initial === checked && following(job);
+    if (focus) checked = trackSelection();
+    transport.levels();
+    changedTracks(job, focus ? mix.id : undefined);
+    return "Stereo bounce added. Originals muted. Undo restores the previous mix.";
+  }, {lane: bounce ? "audio" : "file", targets: bounce ? rows : [], name});
+}
+function batchAction(action) {
+  if (jobs.exclusive) return;
+  const rows = checkedTracks();
+  if (!rows.length) return;
+  if (action === "clear") return setChecked(trackSelection());
+  if (action === "send") return copyToProduction(rows);
+  if (action === "remove") return removeTracks(rows);
+  if (action === "export" || action === "bounce") return renderChecked(rows, action === "bounce");
+  rememberSelection();
+  if (action === "duplicate") {
+    if (tracks.length + rows.length > 256) throw Error("A session supports up to 256 tracks.");
+    const names = new Set(tracks.map(t => t.name));
+    const copies = rows.map(t => copyTrack(t, names));
+    tracks.splice(tracks.indexOf(rows.at(-1)) + 1, 0, ...copies);
+    selected = copies[0].id;
+    checked = trackSelection(copies);
+    mark();
+    render();
+    return;
+  }
+  if (action === "up" || action === "down") {
+    const delta = gainStep(rows, action === "up" ? 1 : -1);
+    if (!delta) return;
+    for (const t of rows) {
+      t.gain = Math.min(12, Math.max(-60, t.gain + delta));
+      syncFaders(t, "gain", true);
+    }
+    mark();
+    transport.levels();
+    updateBatchActions();
+    return;
+  }
+  if (action === "mute" || action === "solo") {
+    const enabled = !rows.every(t => t[action]);
+    for (const t of rows) t[action] = enabled;
+    mark();
+    transport.levels();
+    renderLanes();
+  }
+}
+$("trackBatch").onclick = e => {
+  const b = e.target.closest("button[data-batch]");
+  if (b && !b.disabled) Promise.resolve().then(() => batchAction(b.dataset.batch)).catch(showError);
+};
 channelMenu.onclick = e => {
   const item = e.target.closest("button[data-channel-action]");
   if (!activeMenu || !item || item.disabled) return;
@@ -2028,7 +2168,7 @@ channelMenu.onclick = e => {
   }
   if (action === "export") return exportAlignedChannel(t);
   if (action === "remove") {
-    if (removeTrack(t)) {
+    if (removeTracks([t])) {
       if (tracks.length) focusChannel(rack, (tracks[i] ?? tracks[i-1]).id);
       else $("add").focus();
     }
@@ -2118,6 +2258,7 @@ function renderLanes() {
     lane.append(head, body);
     lanes.append(lane);
   }
+  syncChecked();
   timeline.drawRange();
   timeline.queue();
   updateClock();
@@ -2256,7 +2397,7 @@ function channel(p, t) {
     group(
       button("Split at playhead", () => splitClip(t)),
       button("Export channel WAV", () => exportChannel(t)),
-      button("Remove track", () => removeTrack(t), "remove"),
+      button("Remove track", () => removeTracks([t]), "remove"),
     ),
   );
 }
@@ -3192,12 +3333,20 @@ $("play").onclick = () => {
 };
 document.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
+  const editing = e.target.isContentEditable ||
+    e.target.matches?.("textarea, input:not(.trackPick), select");
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" &&
+      tracks.length && !jobs.exclusive && !editing) {
+    e.preventDefault();
+    setChecked(trackSelection(e.shiftKey ? [] : tracks));
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
     $("saveProject").click();
     return;
   }
-  if (["TEXTAREA", "INPUT", "SELECT"].includes(e.target.tagName)) return;
+  if (editing) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
     e.preventDefault();
     $(e.shiftKey ? "redo" : "undo").click();
@@ -3215,7 +3364,7 @@ document.addEventListener("keydown", (e) => {
     $("play").click();
   }
 });
-window.hasStudioChanges = () => !!(dirty || recording() || jobs.busy || musicDesk?.busy());
+window.hasStudioChanges = () => !!(dirty || recording() || jobs.busy || musicDesk?.busy() || cover.unsaved());
 window.addEventListener("beforeunload", (e) => {
   if (window.hasStudioChanges()) {
     e.preventDefault();
@@ -3310,8 +3459,14 @@ const referenceMic = referenceRecorder({
   beforeStart() {
     if (trackRecording() || jobs.exclusive) throw Error("Finish recording or opening the project first.");
     pauseForRecording();
+    const player = $("referencePlayback");
+    if (!player.dataset.monitored) {
+      transport.monitor(player);
+      player.dataset.monitored = "true";
+    }
   },
   onTake(file) {
+    if ($("coverDialog").open) return cover.acceptTake(file);
     // Background jobs can change focus while the dialog is open.
     const song = tracks.find(x => x.id === referenceSongId);
     if (!song) throw Error("The source track is no longer in this project.");
@@ -3320,6 +3475,8 @@ const referenceMic = referenceRecorder({
   report: (msg, error) => status(msg, undefined, error),
 });
 recording = () => trackRecording() || referenceMic.active();
+const cover = setupSongCover({ $, jobs, work, transport, processAudio, download, filename,
+  pause: pauseForRecording, recording, record: () => referenceMic.open() });
 resetHistory();
 initEngine(attached, () => jobs.busy || recording() || marketBusy());
 initMarket({desktop:()=>desktop, openProduction, engineSettings,

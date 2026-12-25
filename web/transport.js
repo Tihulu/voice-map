@@ -1,4 +1,91 @@
 import { MIX_RATE, atRate, channelLevels, duration, endTime } from "./media.js";
+
+// Listening level lives outside the project, undo history and render graph.
+// The editor, arranger and temporary audition transports share one control.
+const storageKey = "vm-master-volume";
+const listeners = new Set();
+const valid = v => Number.isInteger(v?.level) && v.level >= 0 && v.level <= 100 &&
+  typeof v.muted === "boolean";
+let master = { level: 100, muted: false };
+let lastAudible = 100;
+try {
+  const saved = JSON.parse(localStorage.getItem(storageKey));
+  if (valid(saved)) master = saved;
+} catch {}
+const bridge = globalThis.window?.voiceMapMaster;
+function setMaster(value, broadcast = true) {
+  if (!valid(value) || (master.level === value.level && master.muted === value.muted)) return;
+  if (master.level) lastAudible = master.level;
+  master = { level: value.level, muted: value.muted };
+  try { localStorage.setItem(storageKey, JSON.stringify(master)); } catch {}
+  for (const update of listeners) update();
+  if (broadcast) bridge?.set(master);
+}
+if (bridge) {
+  if (window.voiceMapDesktop) bridge.set(master);
+  bridge.listen(value => setMaster(value, false));
+}
+const amplitude = () => master.muted ? 0 : master.level / 100;
+
+export function mountMaster(before) {
+  const view = document.createElement("div");
+  view.className = "masterVolume";
+  view.setAttribute("role", "group");
+  view.setAttribute("aria-label", "Master volume");
+  view.innerHTML = `
+    <button type="button" data-master-mute aria-label="Mute master">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 9h4l5-4v14l-5-4H3z"/>
+        <path class="waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9.5 9.5 0 0 1 0 13"/>
+        <path class="cross" d="m16 9 6 6m-6 0 6-6"/>
+      </svg>
+    </button>
+    <span>Master</span>
+    <button type="button" data-master-reset aria-label="Reset master volume to 100%" title="Reset to 100%"></button>
+    <input data-master-level type="range" min="0" max="100" step="1" aria-label="Master volume"
+      title="Playback volume only. Recordings and exports keep their levels.">`;
+  const mute = view.querySelector("[data-master-mute]");
+  const level = view.querySelector("[data-master-level]");
+  const reset = view.querySelector("[data-master-reset]");
+  const update = () => {
+    level.value = master.level;
+    const silent = !amplitude();
+    level.setAttribute("aria-valuetext", master.level + "%" + (silent ? " muted" : ""));
+    mute.setAttribute("aria-pressed", String(silent));
+    mute.title = silent ? "Unmute playback" : "Mute playback";
+    reset.textContent = silent ? "Muted" : master.level + "%";
+    view.classList.toggle("silent", silent);
+  };
+  level.oninput = () => setMaster({level: level.valueAsNumber, muted: false});
+  mute.onclick = () => setMaster({level: master.level || lastAudible, muted: !!amplitude()});
+  level.ondblclick = reset.onclick = () => setMaster({level: 100, muted: false});
+  listeners.add(update);
+  update();
+  before.before(view);
+}
+
+// Sum all monitors in this window before the hardware output. The meters
+// still show overloads upstream so the user can correct the channel mix.
+let sharedContext, destination, ready;
+function monitorOutput(ctx) {
+  if (!ctx.audioWorklet || typeof AudioWorkletNode === "undefined") return ctx.destination;
+  if (destination) return destination;
+  destination = ctx.createGain();
+  ready = ctx.audioWorklet.addModule(new URL("./monitor-limiter.js", import.meta.url)).then(() => {
+    const limiter = new AudioWorkletNode(ctx, "vm-monitor-limiter", {
+      channelCount:2, channelCountMode:"explicit", outputChannelCount:[2],
+    });
+    limiter.onprocessorerror = () => {
+      destination.disconnect();
+      destination.connect(ctx.destination);
+    };
+    destination.connect(limiter);
+    limiter.connect(ctx.destination);
+  }).catch(() => destination.connect(ctx.destination));
+  return destination;
+}
+
 // Keep only the immutable source data and clip placement in the playback plan.
 // Volume, pan and solo remain live controls on the channel buses.
 const plan = ({id, blob, meta, start}, ready = 0) => ({id, blob, meta, start, ready});
@@ -14,7 +101,38 @@ export class Transport {
     this.buses = new Map();
   }
   context() {
-    return (this.ctx ??= new AudioContext({ sampleRate: MIX_RATE }));
+    return (this.ctx ??= sharedContext ??= new AudioContext({ sampleRate: MIX_RATE }));
+  }
+  masterBus() {
+    if (this.output) return this.output;
+    const c = this.context();
+    this.output = c.createGain();
+    const param = this.output.gain;
+    param.value = amplitude();
+    this.output.connect(monitorOutput(c));
+    const splitter = c.createChannelSplitter(2);
+    this.output.connect(splitter);
+    this.meters = [this.meter(splitter, 0), this.meter(splitter, 1)];
+    listeners.add(() => {
+      param.cancelScheduledValues(c.currentTime);
+      param.setTargetAtTime(amplitude(), c.currentTime, 0.008);
+    });
+    return this.output;
+  }
+  // Use Web Audio for local previews too. Element volume alone is read-only
+  // in some mobile browsers and native player controls can override it.
+  monitor(player) {
+    const ctx = this.context();
+    const bus = this.masterBus();
+    const source = ctx.createMediaElementSource(player);
+    const start = () => {
+      source.connect(bus);
+      if (ctx.state !== "running") ctx.resume().catch(this.error);
+    };
+    player.addEventListener("play", start);
+    player.addEventListener("pause", () => source.disconnect());
+    player.addEventListener("emptied", () => source.disconnect());
+    return player;
   }
   get position() {
     if (!this.playing) return this.cursor;
@@ -34,14 +152,7 @@ export class Transport {
       split.connect(gains[i], i);
       gains[i].connect(join, 0, i);
     }
-    if (!this.output) {
-      this.output = c.createGain();
-      this.output.connect(c.destination);
-      const masterSplit = c.createChannelSplitter(2);
-      this.output.connect(masterSplit);
-      this.meters = [this.meter(masterSplit, 0), this.meter(masterSplit, 1)];
-    }
-    join.connect(this.output);
+    join.connect(this.masterBus());
     const meter = this.meter(join);
     b = { input: split, gains, join, meter };
     this.buses.set(id, b);
@@ -200,7 +311,9 @@ export class Transport {
     if (this.playing || !this.all().length) return;
     const ctx = this.context();
     const resumeId = this.epoch;
-    await ctx.resume();
+    const resuming = ctx.resume();
+    this.masterBus();
+    await Promise.all([resuming, ready]);
     if (this.epoch !== resumeId || this.playing || !this.all().length) return;
     const total = endTime(this.all());
     const range = this.range;

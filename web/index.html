@@ -61,6 +61,7 @@
           Arrangement
         </button>
         <button data-tab="mixer" data-icon="sliders-vertical">Mixer</button>
+        <button id="directSinger" data-icon="music-2" title="Load a song and give it a different voice">Song cover</button>
         <div class="navTitle">Audio tools</div>
         <button data-tab="speakers" data-icon="users-round">Speakers</button>
         <button data-tab="transcript" data-icon="text-cursor">Transcript</button>
@@ -93,6 +94,10 @@
               <h1 id="workspaceName">Arrangement</h1>
               <span id="trackCount">0 tracks</span>
             </div>
+            <button id="selectTracks" hidden aria-controls="trackBatch"
+              title="Select all tracks (Ctrl or Cmd + A). Use the checkboxes to select individual tracks.">
+              Select all
+            </button>
             <button id="jobToggle" aria-expanded="false" aria-controls="jobDrawer">Jobs</button>
             <div class="history">
               <button
@@ -179,6 +184,22 @@
               </select></label
             >
           </div>
+          <section id="trackBatch" hidden aria-label="Selected tracks">
+            <div class="batchControls">
+              <strong id="batchCount" role="status"></strong>
+              <button data-batch="mute">Mute</button>
+              <button data-batch="solo">Solo</button>
+              <button data-batch="down" aria-label="Lower selected tracks by 1 dB">−1 dB</button>
+              <button data-batch="up" aria-label="Raise selected tracks by 1 dB">+1 dB</button>
+              <button data-batch="duplicate">Duplicate</button>
+              <button data-batch="send" title="Copy checked tracks to Music production">To Production</button>
+              <button data-batch="bounce" title="Combine into one stereo track and mute the originals">Bounce to track</button>
+              <button data-batch="export" title="Save one stereo file aligned to the full session">Export WAV</button>
+              <button data-batch="remove">Remove</button>
+              <button data-batch="clear" aria-label="Clear track selection">Clear</button>
+            </div>
+            <small>Bounce and WAV include every checked track, even muted ones. Bounce mutes the originals.</small>
+          </section>
           <div id="editBar" class="editBar" hidden>
             <div class="seg" role="group" aria-label="Editing tool">
               <button
@@ -461,6 +482,45 @@
         >
       </div>
     </dialog>
+    <dialog id="coverDialog" aria-labelledby="coverTitle">
+      <div class="dialogHead">
+        <h2 id="coverTitle">Song cover</h2>
+        <button id="coverClose" class="icon" aria-label="Close song cover" data-icon="x"></button>
+      </div>
+      <div class="dialogContent">
+        <p>Keep the backing and change who sings. Use a song and voice you have permission to use.</p>
+        <label class="coverFile">
+          <strong>1 · Choose a song</strong>
+          <span id="coverSource">Drop a full mix here or browse</span>
+          <input type="file" id="coverSong" accept="audio/*,.wav,.mp3,.flac,.aiff,.m4a,.ogg"/>
+        </label>
+        <label class="coverFile">
+          <strong>2 · Choose a new voice</strong>
+          <span id="coverTarget">Drop a clean voice sample or browse</span>
+          <input type="file" id="coverReference" accept="audio/*,.wav,.mp3,.flac,.aiff,.m4a,.ogg"/>
+        </label>
+        <button id="coverRecord" data-icon="mic">Record a voice</button>
+        <div class="lineBtns">
+          <button class="primary" id="coverRun" disabled>Make cover</button>
+          <button id="coverCancel" hidden>Cancel job</button>
+          <button id="coverClear">Clear</button>
+        </div>
+        <progress id="coverProgress" max="1" hidden></progress>
+        <p id="coverStatus" role="status">Audio stays on this device. First use downloads about 113 MB of models.</p>
+        <div id="coverResult" hidden>
+          <div class="lineBtns">
+            <button id="coverMixListen" aria-pressed="true">Full song</button>
+            <button id="coverVocalListen" aria-pressed="false">New vocal</button>
+          </div>
+          <audio id="coverPlayer" controls aria-label="Listen to your cover"></audio>
+          <div class="lineBtns">
+            <button id="coverSave" class="primary">Save cover WAV</button>
+            <button id="coverSolo">Save vocal WAV</button>
+          </div>
+        </div>
+        <p class="hint">You can close this window while it runs. Reopen Song cover to listen. Clear removes the files from this tool. Save your result before leaving the app.</p>
+      </div>
+    </dialog>
     <dialog id="guide">
       <div class="dialogHead">
         <h2>Studio guide</h2>
@@ -487,6 +547,16 @@
           On a touchscreen, spread two fingers to zoom in and bring them
           together to zoom out. With a mouse, hold Ctrl and scroll.
           Choose Fit to see the entire session.</p>
+        <h3>Master volume and track selection</h3>
+        <p>Master changes playback only. Click the speaker to mute, or the percentage to reset.
+          Select tracks with their checkboxes, Ctrl or Cmd-click, or Shift-click for a range.
+          Use ±1 dB to adjust a group together. Bounce and the selection WAV include all checked
+          tracks, even muted ones. Undo reverses a group edit in one step.</p>
+        <h3>Arrange a song</h3>
+        <p>In Music production, drag on the ruler and choose Sections. Add a verse or chorus,
+          edit its timing and lyrics, then repeat or reorder it. Preview order plays the new sequence.
+          Apply order keeps only the listed ranges across all tracks. Save the project in Music
+          production to keep section details.</p>
         <h3>Background jobs</h3>
         <p>Open Jobs above the timeline to follow work or cancel one task.
           Two independent audio jobs can run together. Work on the same track waits in order.
@@ -527,7 +597,8 @@
         </p>
         <h3>Map a performance</h3>
         <p>
-          Choose Replace singer in Quick start or a track menu. Select a reference
+          Choose Song cover to make a stereo cover directly from two recordings.
+          For editable tracks choose Replace singer in Quick start or a track menu. Select a reference
           you have permission to use, record your voice with Record reference, or
           pick an installed RVC weight. Preview 6 s compares the original, the new mix,
           the converted vocal and the backing at the same position. Save the song

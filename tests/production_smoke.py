@@ -172,6 +172,28 @@ with tempfile.TemporaryDirectory() as work:
             json.loads(revised.with_name("settings.json").read_text())["task_type"]
             == "repaint"
         )
+        # Use the same installed Base weights to isolate the voice in an
+        # existing spoken recording. No new song is required for this check.
+        extracted = subprocess.run(
+            ["/bin/bash", str(engine / "runtime.sh"), "music"],
+            env={**env, "VM_MUSIC_VARIANT": "base", "VM_MUSIC_LYRICS": "0",
+                 "VM_MUSIC_MODEL": "acestep-v15-base-Q4_K_M"},
+            input=json.dumps(dict(project=str(project), mode="layer", instrument="vocals",
+                                  source=str(narration), stemOnly=True, extractStem=True,
+                                  prompt="vocals", steps=4, seed=203)),
+            text=True, stdout=subprocess.PIPE,
+        )
+        print(extracted.stdout, flush=True)
+        extracted.check_returncode()
+        payload = json.loads(next(l[10:] for l in extracted.stdout.splitlines()
+                                  if l.startswith("VM_RESULT ")))
+        isolated = Path(payload["files"][0])
+        assert isolated.name == "instrument.wav" and len(payload["files"]) == 1
+        settings = json.loads(isolated.with_name("settings.json").read_text())
+        assert settings["task_type"] == "extract" and settings["track"] == "vocals"
+        assert wave_format(isolated) == wave_format(ref)
+        assert any(pcm24(isolated))
+        print("Native extraction on spoken audio passed with aligned stereo 24-bit output.")
     if os.environ.get("VM_TEST_MUSIC") == "1":
         song = run(
             "music",

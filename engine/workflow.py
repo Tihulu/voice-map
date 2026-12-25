@@ -31,7 +31,7 @@ def layer_plan(args):
 
 
 def collect_layers(job, take, recipe, steps):
-    """Run individual edits serially against the unmodified guide for this take."""
+    """Keep the original mix as each part's only reference."""
     names = recipe["instruments"]
     options = {
         key: recipe[key]
@@ -44,16 +44,19 @@ def collect_layers(job, take, recipe, steps):
         params = dict(
             options, mode="layer", instrument=name, source=take["audio"],
             musicModel=recipe["layerModel"], steps=steps, seed=take["seed"], stemOnly=True,
+            extractStem=recipe.get("partMode", "extract") == "extract",
         )
         if name in ("vocals", "backing_vocals") and "lyrics" in recipe:
             params["lyrics"] = recipe["lyrics"]
         outputs = job("music", **params)["files"]
         # Older workers may also return a reference mix. Never append that
         # mix as a channel or use it as the next instrument's guide.
-        path = next((f for f in outputs if Path(f).suffix.lower() == ".wav"
-                     and Path(f).name.lower() != "full-mix.wav"), None)
-        if path is None:
-            raise RuntimeError(f"No channel WAV was returned for {name}.")
+        candidates = [p for p in outputs if Path(p).name == "instrument.wav"]
+        if len(candidates) != 1 or candidates[0] == take["audio"] or any(
+            part["path"] == candidates[0] for part in layers
+        ):
+            raise RuntimeError(f"No distinct instrument file was returned for {name}.")
+        path = candidates[0]
         layers.append(dict(instrument=name, path=path))
     return layers
 
@@ -308,7 +311,11 @@ def run(args):
             layered = mode == "compose" and args.get("outputMode") == "layers"
             if layered:
                 instruments, edit, steps = layer_plan(args)
-                recipe.update(outputMode="layers", instruments=instruments, layerModel=edit)
+                part_mode = args.get("partMode", "extract")
+                if part_mode not in ("extract", "perform"):
+                    raise ValueError("Choose how to prepare the instrument tracks.")
+                recipe.update(outputMode="layers", instruments=instruments, layerModel=edit,
+                              partMode=part_mode)
             count = int(args.get("takes", 1))
             if not 1 <= count <= 4:
                 raise ValueError("Choose 1–4 takes.")

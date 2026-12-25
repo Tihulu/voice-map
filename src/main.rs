@@ -726,6 +726,10 @@ fn handle(app: Arc<App>, mut req: Request) {
                 "text/javascript; charset=utf-8",
                 include_bytes!("../web/transport.js"),
             )),
+            "/monitor-limiter.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/monitor-limiter.js"),
+            )),
             "/timeline-zoom.js" => Some((
                 "text/javascript; charset=utf-8",
                 include_bytes!("../web/timeline-zoom.js"),

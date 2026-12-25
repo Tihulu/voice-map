@@ -26,7 +26,19 @@ The installer verifies the download and app signature, updates `~/Applications/V
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. Use **Project folder** for Production Studio results and **Engine settings → Storage → Projects and exports** for [mixer exports](#save-to-an-external-drive).
 
+## Mix several tracks at once
+
+Starting in **0.7.15**, use the checkboxes in **Arrangement** or **Mixer**. Ctrl-click or Cmd-click a name to add or remove a track. Shift-click selects a range. **Select all** and **Clear** also work on touchscreens.
+
+- Use **Mute**, **Solo** and **±1 dB** to audition a group. If one fader reaches its limit, the group stops there to preserve the balance.
+- Choose **To Production** to copy just those channels. **Duplicate** and **Remove** work on the whole selection. Undo reverses a batch in one step.
+- **Bounce to track** creates one stereo track and mutes the originals. **Export WAV** in the selection bar saves the same combination with the full session length. Both include every checked track, even muted ones, and retain its timing, gain and pan. **Export mix** uses the session's mute and solo settings.
+
+**Master** controls listening volume from 0 to 100%. Click the speaker to mute playback and click the percentage to reset. The setting is remembered locally. Lowering Master leaves recordings, project levels, voice references and exported files unchanged.
+
 ## Change the voice in an existing song
+
+For a quick cover, open **Song cover** in the sidebar. Choose the song and a clear sample of a voice you have permission to use, or select **Record a voice** and review the recording. Click **Make cover**. Switch between **Full song** and **New vocal**, then save either WAV. Changing the voice can reuse the backing. **Clear** discards the temporary files from this tool. Your open project stays as it was.
 
 | What you have | Where to start | Result |
 | --- | --- | --- |
@@ -54,6 +66,19 @@ Open **Music production** in the sidebar. On desktop it opens the Production Stu
 4. **Save** writes a portable `.vmap` with the full source recordings, including audio outside trimmed regions. Reopen it in Music production to keep editable clips, channel grouping, tempo and meter. The main editor shows one track per clip. If you only want to share what you hear, **Export WAV** writes the full mix as 24-bit stereo at 44.1 kHz, respecting mute, solo, gain and pan.
 5. On desktop, select **Project folder** for project saves and mixes. New files get a suffix if the name is taken. Open **Production tools** to work on additional takes or master a mix. **Add to arrangement** brings an exported WAV into the session without replacing existing tracks. Save before closing the window.
 
+### Rearrange a song and keep the lyrics
+
+1. In **Music production**, drag across the ruler and open **Sections**. Choose a part such as Verse or Chorus, then **Add section**. Without a range the first section covers the whole timeline. Adjust the start and end in seconds.
+2. Type or paste lyrics or notes. Add more parts, use **Repeat** for a second chorus and move sections with the arrows. **Copy lyrics** copies the text with section headings.
+3. Switch between **Original** and **Preview order** to hear the difference. **Keep sections** stores the list without moving clips. **Apply order** replaces the timeline with the listed ranges across all tracks, preserving their relative timing. Unlisted passages drop out. Use **Undo** to restore the previous arrangement.
+4. Save and reopen the `.vmap` in **Music production** to retain the section names, lyrics, times and audio. Each project supports up to 64 sections and 256 clips. Lyrics are project notes and may be included in the saved file. This editor rearranges existing recordings.
+
+### Keeping loud takes clean
+
+New desktop takes pass through a 32-bit floating-point intermediate. Before writing the stereo 24-bit WAV, Voice Map measures true peak and integrated loudness. It lowers both channels together when needed, aiming for at most −2 dBTP and about −16 LUFS. It leaves quiet takes alone. When adding takes to Music production, the editor also measures the audible layers together and leaves at least 3 dB of sample headroom in each incoming group.
+
+During playback, a stereo limiter catches peaks from overlapping groups in browsers with AudioWorklet support. The meters show the level before that limiter. If they turn red, select the loud tracks and reduce their gain together. If an old file crackles even when played quietly on its own, render a fresh take. Lowering the volume cannot restore peaks already clipped in a file.
+
 ### Copy channels between editors
 
 Open a channel menu with its name or **⋯**. Choose **Copy to Production** or **Copy all to Production**. In the other direction, choose **Copy to editor** or **Copy all to editor**. Copies append to the current session, including muted channels. Start time, channel name, gain, pan, mute and solo travel with each track. **Undo** in the destination removes a batch. For a Production channel with multiple clips, the main editor receives one waveform that includes the gaps. Save a Production project to preserve each editable region.
@@ -75,10 +100,12 @@ Use **Channels after rendering** to choose what lands in the arrangement.
 | Choice | Result |
 | --- | --- |
 | Stereo mix | One WAV track per take |
-| Generate separate instrument tracks | A muted guide plus one new performance per selected part. Choose from lead vocals, backing vocals, drums, bass, guitar, keyboard, percussion, strings, synth, brass, woodwinds and FX. |
+| Selected instrument tracks | A muted guide plus one track per selected part. Choose from lead vocals, backing vocals, drums, bass, guitar, keyboard, percussion, strings, synth, brass, woodwinds and FX. |
 | Split mix | The completed take separated into vocals and backing, or vocals, drums, bass and other instruments in Electron. The reference mix is muted. |
 
-**Generate separate instrument tracks** is available for new songs. Each selected part uses the same guide and a separate Base model pass. Four instruments and two takes require ten passes including the guides. Start with one take and a short duration. Add lyrics for sung words. The new performances can differ from the guide and may contain bleed. Use **Split mix** to keep the original performance. For a finished mix, guitar and keyboards generally share the **Other** stem. The separate instrument files are available under **Latest takes**. Use **Export track WAV** to print an edited channel with its timeline position.
+With **Selected instrument tracks**, **Isolate from this mix** is the default. Each pass targets one instrument in the finished recording. Pick sounds present in the song. **New performance using this mix** keeps the alternate workflow for a new part based on the guide. Neither method guarantees perfect isolation. The editor checks several points across the decoded channels and warns before importing near-identical parts together. This can miss shifted copies or bleed, and a single-instrument song can match its own stem.
+
+Click the headphones on a channel to hear only that part. Click a different pair to switch at the current position. This leaves mute, solo and exports unchanged. In **Latest takes**, **Split vocals + backing** and the Electron app’s **Split into 4 stems** work on an existing mix without making a new song. The previous layout for that take is muted. Undo restores it.
 
 An added instrument gets its own track with the chosen layer gain. Extending a take adds the full extension once. The additional mix or tail is still available in **Latest takes**. **AI Fill** keeps its preview and apply step. If you open a different project while rendering, the previous job cannot add tracks to your new session. Check **Activity** for the files.
 
@@ -137,6 +164,7 @@ In the mixer, open **Engine settings → Storage**. You can set either folder in
 
 - **Projects and exports → Choose folder** sends future project saves and mixer exports there. Open existing projects with **Open**. Duplicate names get a suffix. The separate Production workspace retains its own **Project folder** setting.
 - **Models → Choose folder** creates or reuses **Voice Map Models** inside the selected folder. On another machine choose the same parent folder. Studio weights are checked before use. Missing weights are copied from the verified internal cache if available, or downloaded on demand. **Copy cached models** copies the mixer's verified cache without deleting it. Keep the drive connected until operations finish.
+- If a verified mixer model cannot be written to the selected folder, the current job can use it in memory. A later job may download it again. Explicit installations still require a successful save. A model that fails the checksum is rejected.
 - In the desktop app the folder also holds imported and trained RVC voices and supported production model assets. Existing internal voice libraries and production caches stay in place. Switch back with **Use internal storage** to access them. Close Production and disconnect paired sessions before changing model folders. Installed runtimes, helper-specific files and Hex Helper's own models stay in their original locations.
 - Browser folder selection requires a directory picker and permission to read and write files. Unsupported browsers keep downloads and browser storage. A paired browser uses its own folder permissions. If access lapses, reconnect the disk and grant access in Storage. The app reports an unavailable folder instead of silently saving elsewhere.
 
@@ -341,7 +369,33 @@ Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Applica
 
 [Kurulum ve güncelleme](#install) · [Web Studio](https://tihulu.github.io/voice-map/) · [Mac ve Linux paketleri](https://github.com/Tihulu/voice-map/releases/latest)
 
+### Toplu kanal düzenleme ve ana ses
+
+**Arrangement** veya **Mixer** ekranında kutuları işaretle. Ctrl veya Cmd ile ayrı kanalları, Shift ile bir aralığı seçebilirsin. **±1 dB** kanalların birbirine göre ses dengesini korur. Seçimi birlikte susturabilir, solo dinleyebilir, çoğaltabilir, silebilir veya **To Production** ile aktarabilirsin. **Undo** tüm işlemi tek adımda geri alır.
+
+**Bounce to track** seçimi tek stereo kanalda toplar ve kaynakları sessize alır. Seçim çubuğundaki **Export WAV** aynı karışımı proje uzunluğunda kaydeder. İkisi de sessize alınmış olanlar dahil işaretli tüm kanalları kullanır. **Master** yalnızca dinleme düzeyini değiştirir. Hoparlör düğmesi sesi kapatır, yüzdeye tıklamak düzeyi %100'e döndürür.
+
+### Bölümler ve şarkı sözleri
+
+**Music production → Sections** bölümünde kıta ve nakarat gibi kısımları **Add section** ile ekle. Zamanları saniye cinsinden düzenle, sözlerini yaz, **Repeat** ile tekrarla ve oklarla sırala. **Original** ile **Preview order** arasında geçerek karşılaştır. **Keep sections** listeyi saklar. **Apply order** tüm kanalları yalnızca listedeki aralıklardan oluşturur. **Undo** önceki düzeni geri getirir. Sözleri ve bölüm bilgilerini korumak için projeyi Music production içinde `.vmap` olarak kaydet ve orada aç.
+
+### Birbirine benzeyen kanalları ayırma
+
+Yeni parçada **Channels after rendering → Selected instrument tracks → Isolate from this mix** seç. Duyduğun enstrümanları işaretle. Kulaklık düğmesi yalnızca o kanalı dinletir. Başka bir kanala geçtiğinde çalma konumu korunur. Birden fazla kanal aynı sesi taşıyorsa editör otomatik eklemeyi durdurup uyarı gösterir. Zamanı kaymış kopyalar ve hafif sızıntılar gözden kaçabilir.
+
+Önceden üretilen kayıt için **Production tools → Latest takes → Split vocals + backing** veya masaüstünde **Split into 4 stems** seç. İkinci seçenek vokal, davul, bas ve diğer sesleri ayırır. Şarkıyı yeniden üretmez. Aynı kaydın önceki kanal düzeni sessize alınır. **Undo** ile geri dönebilirsin.
+
+### Yüksek ses ve cızırtı
+
+0.7.15'te masaüstü uygulaması yeni kayıtları 24 bit WAV'a yazmadan önce 32 bit kayan noktalı ses üzerinde ölçer. Gerekirse iki kanalı birlikte kısar. Hedef üst sınırlar −2 dBTP ve yaklaşık −16 LUFS’tur. Ayrı enstrümanlar eklenirken toplam seviye de ölçülür. Eski bir dosya tek başına düşük seste bile cızırdıyorsa yeni sürümde tekrar üretmeyi dene. Kayda işlenmiş kırpılma sesi kısmakla düzelmez.
+
+### Harici diskte model kaydı
+
+0.7.15, model veya proje yazılırken geçici dosyayı açık tutar ve son durumunu kontrol eder. Doğrulanmış bir model önbelleğe kaydedilemezse mevcut işlem modelin bellekteki kopyasıyla devam edebilir. Sonraki işlemde tekrar indirme gerekebilir. **AI Market** üzerinden kurulum için dosyanın başarıyla kaydedilmesi gerekir.
+
 ### Şarkının vokalini değiştirme
+
+Doğrudan denemek için yan menüden **Song cover** ekranını aç. Şarkıyı ve kullanma iznin olan temiz bir ses örneğini seç. İstersen **Record a voice** ile mikrofondan kaydet. **Make cover** düğmesine bas. **Full song** ile şarkının tamamını, **New vocal** ile yalnızca yeni vokali dinleyebilir ve ikisini ayrı WAV dosyaları olarak kaydedebilirsin. **Clear** geçici dosyaları temizler. Açık projendeki kanallar değişmez.
 
 Kendi sesini veya kullanma iznin olan bir sesi seç. Arka vokaller ana vokalle birlikte ayrılabildiği için sonucu dinlerken nakaratı da kontrol et.
 

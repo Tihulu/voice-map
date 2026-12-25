@@ -1,5 +1,5 @@
 import {channelPlan, newTrack} from "./arrangement.js";
-import {mixdown, endTime, inspectWave, peakEnvelope} from "./media.js";
+import {atRate, mixdown, endTime, inspectWave, peakEnvelope} from "./media.js";
 
 const parts = ["Vocals","Drums","Bass","Other"];
 export function stemPicker(root, track, full, start) {
@@ -103,6 +103,66 @@ export function stemTracks(source, layers) {
     const name = source.name.slice(0,96-layer.name.length).trimEnd()+" · "+layer.name;
     return newTrack({...layer,name,gain,pan,mute,solo},source.color+i+1);
   });
+}
+
+// Compare the raw takes before faders, including the muted guide. An absolute
+// normalized dot product catches copies at a different gain or polarity.
+// Keep left and right separate so an out-of-phase stereo take stays audible
+// to the check. A mono take is equivalent to the same signal on both sides.
+export async function findRepeatedPart(group, signal) {
+  signal?.throwIfAborted();
+  if (group.length < 2) return null;
+  const sources = group.map(t => {
+    const [{blob,meta,first,last}] = t.clips;
+    return {blob, meta:{...meta,offset:meta.offset+first*meta.align,frames:last-first}};
+  });
+  const rate = Math.min(48000,...sources.map(s=>s.meta.rate));
+  const lengths = sources.map(s=>Math.max(1,Math.round(s.meta.frames * rate / s.meta.rate)));
+  const frames = Math.max(...lengths);
+  const energy = new Float64Array(group.length);
+  const pairs = [];
+  for (let second=1; second<group.length; second++)
+    for (let first=0; first<second; first++)
+      if (Math.abs(lengths[first]-lengths[second]) <= 1)
+        pairs.push({first,second,dot:0});
+  if (!pairs.length) return null;
+
+  // Read every frame of short takes. Spread the same bounded budget across
+  // long takes, including both ends, and discard each block after comparison.
+  const block = 2048, windows = Math.ceil(frames/block), limit = 64;
+  let samples = 0;
+  for (let w=0; w<Math.min(windows,limit); w++) {
+    signal?.throwIfAborted();
+    const pos = windows<=limit ? w*block : Math.round(w*(frames-block)/(limit-1));
+    const count = Math.min(block,frames-pos);
+    const planes = await Promise.all(sources.map(s=>atRate(s.blob,s.meta,pos,count,rate)));
+    signal?.throwIfAborted();
+    for (let c=0; c<2; c++) {
+      const channel = planes.map(p=>p[c] || p[0]);
+      for (let k=0; k<channel.length; k++) {
+        const x = channel[k];
+        let power = 0;
+        for (let i=0; i<count; i++) power += x[i]*x[i];
+        energy[k] += power;
+      }
+      for (const pair of pairs) {
+        const x = channel[pair.first], y = channel[pair.second];
+        let dot = 0;
+        for (let i=0; i<count; i++) dot += x[i]*y[i];
+        pair.dot += dot;
+      }
+      samples += count;
+    }
+  }
+  let match = null;
+  for (const {first,second,dot} of pairs) {
+    const a = energy[first], b = energy[second];
+    if (Math.min(a,b) <= samples * 1e-10) continue;
+    const score = Math.min(1,Math.abs(dot)/Math.sqrt(a*b));
+    // At 0.999, a scaled copy explains over 99.8% of the sampled energy.
+    if (score >= 0.999 && (!match || score > match.score)) match = {first,second,score};
+  }
+  return match;
 }
 
 // Prepare the complete take before touching the timeline. Keep its original

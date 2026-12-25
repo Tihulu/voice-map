@@ -993,6 +993,59 @@ details .field {
   min-width: 0;
   padding-bottom: 0;
 }
+.trackPick {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0 2px 0 0;
+  cursor: pointer;
+}
+.lane.checked .laneHead,
+.strip.checked {
+  background: #302942;
+  box-shadow: inset 0 0 0 1px #907bcd;
+}
+.lane.checked .laneBody { background-color: #b5a2ff10; }
+#selectTracks {
+  font-size: 12px;
+  padding: 6px 9px;
+}
+#trackBatch {
+  padding: 9px 11px;
+  background: #201e2e;
+  border: 1px solid #49405f;
+  border-top: 0;
+}
+.batchControls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+#batchCount {
+  color: #d3c7ff;
+  font-size: 12px;
+  margin-right: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.batchControls button {
+  min-height: 29px;
+  font-size: 11px;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+.batchControls [data-batch="remove"] { color: #ff9aab; }
+.batchControls [data-batch="clear"] { margin-left: auto; }
+.batchControls [aria-pressed="true"] { background: #4a3c6b; border-color: #846fc0; }
+#trackBatch small { display: block; margin-top: 6px; color: #b7b2c7; }
+@media (max-width: 600px) {
+  #trackBatch { padding: 7px; }
+  .batchControls button { min-height: 34px; flex-grow: 1; }
+  .laneHead .stripHead { gap: 2px; }
+  .laneHead .laneTitle { font-size: 11px; }
+  .laneHead .channelMore { width: 21px; }
+  .laneHead .trackPick { margin-right: 0; }
+}
 .channelMore {
   width: 25px;
   height: 24px;
@@ -2228,3 +2281,28 @@ dialog::backdrop {
 #panel .speechPresets button { width:auto; flex:1 1 98px; margin:0; padding:6px; font-size:12px; }
 .narratorAudition .hint { overflow-wrap:anywhere; }
 .narratorAudition audio { width:100%; height:36px; margin:0 0 10px; }
+
+#rail #directSinger { color:#d5c9ff; background:#28253d; border:1px solid #443e66; }
+#rail #directSinger:hover { background:#383150; }
+#directSinger.coverReady::after { content:""; width:7px; height:7px; margin-left:auto; background:var(--mint); border-radius:50%; }
+#coverDialog { width:min(492px,95vw); }
+#coverDialog .dialogHead, #coverDialog .lineBtns { flex-wrap:wrap; gap:7px; }
+#coverDialog .coverFile {
+  display:flex; flex-direction:column; padding:14px; gap:4px;
+  position:relative; border:1px dashed #595471; border-radius:10px;
+  background:#1f1f30; color:#d0c4ff; cursor:pointer;
+}
+#coverDialog .coverFile span { overflow-wrap:anywhere; color:#bfc2d3; font-size:12px; }
+#coverDialog .coverFile input {
+  position:absolute; inset:0; width:100%; height:100%; opacity:0;
+  cursor:pointer; padding:0; margin:0;
+}
+#coverDialog .coverFile:is(:hover,:focus-within,.over) { background:#2c293f; border-color:var(--accent); }
+#coverDialog .coverFile:has(:disabled) { opacity:.64; }
+#coverPlayer, #coverProgress { display:block; width:100%; margin:12px 0; }
+#coverDialog #coverRun { flex:1; }
+#coverStatus { overflow-wrap:anywhere; }
+#coverDialog [aria-pressed=true]:not([data-master-mute]) { background:#382f55; color:#dbd1ff; }
+#coverDialog .dialogHead { padding:12px 16px; }
+#coverDialog .dialogContent { padding:15px 18px; }
+#coverDialog .dialogHead h2 { margin-right:auto; }
