@@ -217,8 +217,10 @@ def correct_render(samples, rate, target):
     keep = np.zeros(size)
     for start, stop in _spans(improved):
         if stop - start >= 5 and persistent[start:stop].any():
-            keep[start:stop] = 1
-            keep[start] = keep[stop-1] = 0.5
+            # Both fades stay inside the verified interval, including next
+            # to unvoiced frames and between independent correction islands.
+            keep[start+1:stop-1] = 1
+            keep[start+1] = keep[stop-2] = 0.5
     if not keep.any():
         return samples
     wet = np.interp(np.arange(len(samples)), np.arange(size)*rate/FPS, keep,

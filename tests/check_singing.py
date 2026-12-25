@@ -163,4 +163,4 @@ if len(sys.argv) > 1:
         residual = np.abs(1200 * np.log2(result_hz[good] / target[good]))
         recovered = int(np.count_nonzero(residual < 60))
         print(f"Output check · factor {factor:.3f} · {recovered}/{len(residual)} frames within 60 cents")
-        assert recovered >= 5
+        assert recovered >= max(5, 0.65 * np.count_nonzero((confidence > .78) & (reference_hz > 0)))

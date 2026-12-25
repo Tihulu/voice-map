@@ -5,6 +5,29 @@ on:
 permissions:
   contents: read
 jobs:
+  singing:
+    uses: ./.github/workflows/validate-rvc.yml
+  controls:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown
+      - run: cargo +1.91.1 build --locked
+      - name: Check native UI and preset routing
+        run: node tests/ui_smoke.cjs target/debug/voice-map
+      - name: Build and verify the editor
+        if: always()
+        env:
+          RUSTUP_TOOLCHAIN: 1.91.1
+        run: |
+          python3 packaging/build-web.py
+          python3 tests/web_studio.py target/web
+          node tests/song-voice.mjs target/web
+
   checks:
     strategy:
       fail-fast: false
@@ -31,3 +54,4 @@ jobs:
               sf.write("/tmp/test-"+str(rate)+".wav",soxr.resample(samples[:17*sr],sr,rate),rate)
           PY
           for f in /tmp/test-*.wav; do python tests/check_singing.py "$f"; done
+
