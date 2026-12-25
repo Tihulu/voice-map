@@ -120,6 +120,66 @@ async function check() {
     assert.deepEqual(errors,[]);
     assert.deepEqual(writes,[]);
     console.log("PASS · offline editable vocals, backing, source mute, undo and no HTTP uploads");
+
+    // The standalone tool must work offline alongside an existing edit.
+    const laneIds = () => page.locator("#lanes .lane").evaluateAll(rows=>rows.map(r=>r.dataset.id));
+    const original = await laneIds();
+    const cover = page.locator("#coverDialog"), player = page.locator("#coverPlayer");
+    await page.locator("#directSinger").click();
+    await cover.waitFor();
+    await page.locator("#coverRecord").click();
+    await page.locator("#referenceStart").click();
+    await page.locator("#referenceStop").waitFor({timeout:15000});
+    await page.waitForFunction(()=>document.querySelector("#referenceClock").textContent.startsWith("0:02"));
+    await page.locator("#referenceStop").click();
+    await page.locator("#referenceUse").click();
+    await page.waitForFunction(()=>!window.studioBusy());
+    assert.match(await page.locator("#coverTarget").innerText(),/Reference[.](webm|m4a|ogg)/);
+    assert.deepEqual(await laneIds(),original);
+    for (const [id,file] of [["#coverSong","source"],["#coverReference","target"]]) {
+      await page.locator(id).setInputFiles("/tmp/"+file+".wav");
+      await page.waitForFunction(()=>!window.studioBusy());
+    }
+    await page.locator("#coverRun").click();
+    await page.waitForFunction(()=>!window.studioBusy());
+    assert.ok(await player.isVisible(),await cover.innerText());
+    await player.evaluate(audio=>audio.play());
+    await page.waitForFunction(()=>document.querySelector("#coverPlayer").currentTime>0.05,null,{timeout:6000});
+    await player.evaluate(audio=>audio.pause());
+    await page.locator("#coverVocalListen").click();
+    await page.waitForFunction(()=>document.querySelector("#coverPlayer").readyState>=1 && document.querySelector("#coverPlayer").currentTime>0.04,null,{timeout:6000});
+    await page.locator("#coverMixListen").click();
+    await page.waitForFunction(()=>document.querySelector("#coverPlayer").readyState>=1 && document.querySelector("#coverPlayer").currentTime>0.04,null,{timeout:6000});
+    assert.deepEqual(await laneIds(),original);
+    await page.setViewportSize({width:360,height:800});
+    for (const id of ["#coverRun","#coverPlayer","#coverSave","#coverSolo","#coverClear","#coverClose"]) {
+      const box = await page.locator(id).boundingBox();
+      assert.ok(box && box.x>=-1 && box.x+box.width<=361,id+" at 360px "+JSON.stringify(box));
+    }
+    for (const [id,name,channels,rate] of [
+      ["#coverSave","source-cover.wav",2,44100],
+      ["#coverSolo","source-cover-vocal.wav",1,22050],
+    ]) {
+      const requested = page.waitForEvent("download",{timeout:15000});
+      await page.locator(id).click();
+      const wav = await requested;
+      assert.equal(wav.suggestedFilename(),name);
+      const data = fs.readFileSync(await wav.path());
+      assert.equal(data.toString("ascii",0,4),"RIFF");
+      assert.equal(data.readUInt16LE(22),channels);
+      assert.equal(data.readUInt32LE(24),rate);
+      assert.equal(data.readUInt16LE(34),24);
+      assert.equal(data.length,44+7*rate*channels*3);
+      assert.ok(data.subarray(44).some(b=>b!==0),name+" is silent");
+    }
+    await page.locator("#coverClear").click();
+    await player.waitFor({state:"hidden",timeout:5000});
+    await page.locator("#coverClose").click();
+    await cover.waitFor({state:"hidden",timeout:5000});
+    assert.deepEqual(await laneIds(),original);
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(writes,[]);
+    console.log("PASS · direct offline cover, local playback, stereo and vocal downloads, mobile fit and unchanged lanes");
   } finally { await browser.close(); }
 }
 check().catch(e=>{ console.error(e); process.exitCode=1; });

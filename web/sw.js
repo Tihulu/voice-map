@@ -7,6 +7,7 @@ const shell = [
   "./mark.svg",
   "./studio.js",
   "./song-voice.js",
+  "./song-cover.js",
   "./reference-recorder.js",
   "./arranger.js",
   "./transfer.js",

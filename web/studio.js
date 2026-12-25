@@ -5,6 +5,7 @@ import { trackSelection, pickTrack, gainStep, checkedMix } from "./track-selecti
 import { jobTray } from "./job-tray.js";
 import { stemPanel, removeMusic, setStemMode } from "./stem-panel.js";
 import { createSingerCache, replaceSinger, singerMix } from "./song-voice.js";
+import { setupSongCover } from "./song-cover.js";
 import { referenceRecorder } from "./reference-recorder.js";
 import { transcriptPanel, closeTranscript, followTranscript, useBrowserWhisper } from "./transcript.js";
 import { cutTranscript } from "./words.js";
@@ -3465,6 +3466,7 @@ const referenceMic = referenceRecorder({
     }
   },
   onTake(file) {
+    if ($("coverDialog").open) return cover.acceptTake(file);
     // Background jobs can change focus while the dialog is open.
     const song = tracks.find(x => x.id === referenceSongId);
     if (!song) throw Error("The source track is no longer in this project.");
@@ -3473,6 +3475,8 @@ const referenceMic = referenceRecorder({
   report: (msg, error) => status(msg, undefined, error),
 });
 recording = () => trackRecording() || referenceMic.active();
+const cover = setupSongCover({ $, jobs, work, transport, processAudio, download, filename,
+  pause: pauseForRecording, recording, record: () => referenceMic.open() });
 resetHistory();
 initEngine(attached, () => jobs.busy || recording() || marketBusy());
 initMarket({desktop:()=>desktop, openProduction, engineSettings,

@@ -2281,3 +2281,28 @@ dialog::backdrop {
 #panel .speechPresets button { width:auto; flex:1 1 98px; margin:0; padding:6px; font-size:12px; }
 .narratorAudition .hint { overflow-wrap:anywhere; }
 .narratorAudition audio { width:100%; height:36px; margin:0 0 10px; }
+
+#rail #directSinger { color:#d5c9ff; background:#28253d; border:1px solid #443e66; }
+#rail #directSinger:hover { background:#383150; }
+#directSinger.coverReady::after { content:""; width:7px; height:7px; margin-left:auto; background:var(--mint); border-radius:50%; }
+#coverDialog { width:min(492px,95vw); }
+#coverDialog .dialogHead, #coverDialog .lineBtns { flex-wrap:wrap; gap:7px; }
+#coverDialog .coverFile {
+  display:flex; flex-direction:column; padding:14px; gap:4px;
+  position:relative; border:1px dashed #595471; border-radius:10px;
+  background:#1f1f30; color:#d0c4ff; cursor:pointer;
+}
+#coverDialog .coverFile span { overflow-wrap:anywhere; color:#bfc2d3; font-size:12px; }
+#coverDialog .coverFile input {
+  position:absolute; inset:0; width:100%; height:100%; opacity:0;
+  cursor:pointer; padding:0; margin:0;
+}
+#coverDialog .coverFile:is(:hover,:focus-within,.over) { background:#2c293f; border-color:var(--accent); }
+#coverDialog .coverFile:has(:disabled) { opacity:.64; }
+#coverPlayer, #coverProgress { display:block; width:100%; margin:12px 0; }
+#coverDialog #coverRun { flex:1; }
+#coverStatus { overflow-wrap:anywhere; }
+#coverDialog [aria-pressed=true]:not([data-master-mute]) { background:#382f55; color:#dbd1ff; }
+#coverDialog .dialogHead { padding:12px 16px; }
+#coverDialog .dialogContent { padding:15px 18px; }
+#coverDialog .dialogHead h2 { margin-right:auto; }

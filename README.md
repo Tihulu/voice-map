@@ -38,6 +38,8 @@ Starting in **0.7.15**, use the checkboxes in **Arrangement** or **Mixer**. Ctrl
 
 ## Change the voice in an existing song
 
+For a quick cover, open **Song cover** in the sidebar. Choose the song and a clear sample of a voice you have permission to use, or select **Record a voice** and review the recording. Click **Make cover**. Switch between **Full song** and **New vocal**, then save either WAV. Changing the voice can reuse the backing. **Clear** discards the temporary files from this tool. Your open project stays as it was.
+
 | What you have | Where to start | Result |
 | --- | --- | --- |
 | A finished mix and an installed RVC voice | [Desktop Vocal studio](#replace-a-singer-or-create-a-voice-weight) | Separate the vocals, change the voice and remix the song in one job. |
@@ -387,6 +389,8 @@ Yeni parçada **Channels after rendering → Selected instrument tracks → Isol
 0.7.15'te masaüstü uygulaması yeni kayıtları 24 bit WAV'a yazmadan önce 32 bit kayan noktalı ses üzerinde ölçer. Gerekirse iki kanalı birlikte kısar. Hedef üst sınırlar −2 dBTP ve yaklaşık −16 LUFS’tur. Ayrı enstrümanlar eklenirken toplam seviye de ölçülür. Eski bir dosya tek başına düşük seste bile cızırdıyorsa yeni sürümde tekrar üretmeyi dene. Kayda işlenmiş kırpılma sesi kısmakla düzelmez.
 
 ### Şarkının vokalini değiştirme
+
+Doğrudan denemek için yan menüden **Song cover** ekranını aç. Şarkıyı ve kullanma iznin olan temiz bir ses örneğini seç. İstersen **Record a voice** ile mikrofondan kaydet. **Make cover** düğmesine bas. **Full song** ile şarkının tamamını, **New vocal** ile yalnızca yeni vokali dinleyebilir ve ikisini ayrı WAV dosyaları olarak kaydedebilirsin. **Clear** geçici dosyaları temizler. Açık projendeki kanallar değişmez.
 
 Kendi sesini veya kullanma iznin olan bir sesi seç. Arka vokaller ana vokalle birlikte ayrılabildiği için sonucu dinlerken nakaratı da kontrol et.
 
