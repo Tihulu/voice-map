@@ -53,11 +53,19 @@ for scale in (0.5, 2):
                                [173, 173, 173*scale, 0, 173, 173])
 
 # Contradictory pitch estimates need strong evidence from the source period.
-for wrong, score in [(2, 0.28), (0.5, 0.97)]:
+for wrong, score in [(2, 0.28), (0.5, 0.97), (3, .32), (5, .47), (6, .05)]:
     with patch.object(tracker, "_periodicity", side_effect=[np.full(30, score), np.full(30, 0.99)]):
         np.testing.assert_allclose(refine([173*wrong]*30, [173]*30), 173)
     with patch.object(tracker, "_periodicity", side_effect=[np.ones(30), np.full(30, .67)]):
         np.testing.assert_allclose(refine([173*wrong]*30, [173]*30), 173*wrong)
+# Only a continuous, periodic vowel can corroborate missed neural frames.
+hole = np.array([146., 146., 0, 0, 0, 146., 146.])
+with patch.object(tracker, "_periodicity", return_value=np.full(3, .96)):
+    np.testing.assert_allclose(refine(hole, [146.]*7), 146.)
+    np.testing.assert_allclose(refine(hole, [146.]*7, .85), hole)
+    np.testing.assert_allclose(refine(hole, [146.,146.,146.,0,146.,146.,146.]), hole)
+    np.testing.assert_allclose(refine(hole, [146.,146.,146.,290.,146.,146.,146.]), hole)
+np.testing.assert_allclose(refine(hole, [146.]*7), hole)
 # A confirmed short leap survives the second, transient-only repair step.
 excursion = np.full(11, 150.0)
 excursion[4:7] *= 2

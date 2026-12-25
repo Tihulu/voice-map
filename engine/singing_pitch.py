@@ -57,7 +57,7 @@ def _periodicity(audio, frames, hz):
 
 
 def stabilize(primary, check, confidence, audio):
-    """Keep the neural voicing mask and continuous pitch, including vibrato."""
+    """Preserve continuous pitch, including vibrato, with acoustic checks."""
     hz = np.asarray(primary, dtype=np.float64).copy()
     check = np.asarray(check, dtype=np.float64)
     confidence = np.asarray(confidence, dtype=np.float64)
@@ -73,21 +73,42 @@ def stabilize(primary, check, confidence, audio):
     trust = np.clip((confidence[close] - 0.78) / 0.20, 0, 1) * 0.75
     hz[close] *= np.exp2(cents[close] * trust / 1200)
 
-    # Resolve sustained octave conflicts from the source waveform. A longer
-    # period alone is ambiguous: a high voice repeats after two periods too.
-    candidates = np.flatnonzero(reliable & (np.abs(np.abs(cents) - 1200) < 80))
+    # A strong vowel can put the neural estimate on a third, fifth or
+    # even higher harmonic. Check both periods against the actual samples.
+    # A longer period alone is ambiguous: high voices repeat after two
+    # cycles too. Require a clear advantage except for a confirmed octave up.
+    candidates = np.flatnonzero(reliable & (np.abs(cents) >= 70))
     if candidates.size:
         a = _periodicity(audio, candidates, hz[candidates])
         b = _periodicity(audio, candidates, check[candidates])
         supported_pitch[candidates[(a >= 0.91) & (b < a - 0.12)]] = True
-        up = cents[candidates] > 0
-        supported = (b >= 0.82) & np.where(up, (b >= 0.91) & (b >= a - 0.025), b > a + 0.12)
+        octave_up = np.abs(cents[candidates] - 1200) < 80
+        supported = (b >= 0.84) & (b > a + 0.12)
+        supported |= octave_up & (b >= 0.91) & (b >= a - 0.025)
         agree = np.zeros(len(hz), dtype=bool)
         agree[candidates[supported]] = True
         for first, last in _spans(agree):
             if last - first >= 3:
                 hz[first:last] = check[first:last]
                 supported_pitch[first:last] = True
+
+    # A neural dropout within a vowel can still have a clear period. Only
+    # recover it if both adjacent voiced frames agree, the measured contour
+    # is continuous and the waveform supports every missing estimate.
+    for start, stop in _spans(hz == 0):
+        if (start == 0 or stop == len(hz) or stop-start > 10 or
+                not supported_pitch[start-1] or not supported_pitch[stop]):
+            continue
+        span = slice(start, stop)
+        local = check[span]
+        if not np.all((local >= 50) & (local <= 1100) & (confidence[span] >= 0.90)):
+            continue
+        path = np.r_[hz[start-1], local, hz[stop]]
+        if np.max(np.abs(np.diff(np.log2(path)))) > 0.075:
+            continue
+        if np.all(_periodicity(audio, np.arange(start, stop), local) >= 0.9):
+            hz[span] = local
+            supported_pitch[span] = True
 
     # A very short octave error surrounded by continuous voicing can outlast
     # the acoustic tracker's analysis window. Keep intentional, corroborated
