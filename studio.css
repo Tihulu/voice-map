@@ -704,7 +704,7 @@ main {
 .cards {
   margin-top: 12px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 .cards button {
@@ -740,6 +740,15 @@ main {
 .cards button:nth-child(3) .glyph {
   color: #ffb085;
   background: #402d2a;
+}
+.cards button[data-start="singer"] .glyph {
+  color: #91caff;
+  background: #203348;
+}
+@media (max-width: 620px), (min-width: 781px) and (max-width: 900px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .cards strong {
   font-size: 13px;
@@ -2013,7 +2022,10 @@ dialog::backdrop {
 @media (max-width: 600px) {
   #workflowBar {
     gap: 4px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  #workflowBar #exportTrack { margin-left: 0; }
   #workflowBar button {
     flex: 1;
     padding: 7px 5px;

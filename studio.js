@@ -3,6 +3,7 @@ import { initMarket, marketBusy } from "./market.js";
 import { JobQueue } from "./jobs.js";
 import { jobTray } from "./job-tray.js";
 import { stemPanel, removeMusic, setStemMode } from "./stem-panel.js";
+import { replaceSinger, singerMix } from "./song-voice.js";
 import { transcriptPanel, closeTranscript, followTranscript, useBrowserWhisper } from "./transcript.js";
 import { cutTranscript } from "./words.js";
 import { bounds, fits, patch } from "./edits.js";
@@ -75,6 +76,8 @@ let tracks = [],
   voices = [],
   dirty = false;
 const references = new Map();
+const songOutputs = new WeakMap();
+let songTrackId;
 const transport = new Transport(() => tracks, updateClock, showError);
 let cancelClipMove;
 const timeline = createTimeline({
@@ -276,8 +279,6 @@ function renderMixer() {
   const full = tab === "mixer" && tracks.length > 0;
   $("timeline").hidden = full;
   $("workflowBar").hidden = full || !tracks.length;
-  for (const el of $("workflowBar").querySelectorAll("[data-start]"))
-    el.classList.toggle("active", el.dataset.start === tab);
   if (full) {
     $("editBar").hidden = $("editActions").hidden = true;
   }
@@ -1698,9 +1699,9 @@ async function makeTrack(blob, meta, name, index, signal) {
     rvc: {},
   };
 }
-async function importFiles(files) {
+async function importFiles(files, forSinger = false) {
   if (!files.length) return;
-  if (files.length === 1 && files[0].name.toLowerCase().endsWith(".vmap"))
+  if (!forSinger && files.length === 1 && files[0].name.toLowerCase().endsWith(".vmap"))
     return openSession(files[0]);
   await work("Reading audio…", async (signal) => {
     if (tracks.length + files.length > 256)
@@ -1723,7 +1724,12 @@ async function importFiles(files) {
     const job=validateCommit(signal);
     if (tracks.length+incoming.length>256) throw Error("A session supports up to 256 tracks.");
     tracks.push(...incoming);
+    const showSinger = forSinger && following(job);
     changedTracks(job, incoming[0].id, true);
+    if (showSinger) {
+      openSinger(incoming[0]);
+      return "Song ready. Choose a reference voice or an installed RVC weight.";
+    }
     return (
       incoming.length +
       " track" +
@@ -2004,6 +2010,7 @@ channelMenu.onclick = e => {
   if (i < 0 || jobs.exclusive) return;
   if (action === "rename") return renameChannel(t, rack);
   if (action === "send" || action === "send-all") return copyToProduction(action==="send" ? [t] : tracks);
+  if (action === "singer") return openSinger(t);
   if (action === "stems") {
     selected = t.id;
     setStemMode(t, "pair", transport.range);
@@ -2269,7 +2276,7 @@ async function addResults(
   source,
   results,
   signal,
-  { start = source.start, muted, paired = false, batch, preserveMute = false } = {},
+  { start = source.start, muted, paired = false, batch, preserveMute = false, muteReference, gainOffsets } = {},
 ) {
   const pair = paired
     ? crypto.randomUUID()
@@ -2310,8 +2317,9 @@ async function addResults(
   const sourceIndex = tracks.indexOf(source);
   if (sourceIndex<0) throw Error("The source clip was removed.");
   if (tracks.length+added.length>256) throw Error("A session supports up to 256 tracks.");
-  for (const track of added) {
+  for (const [i, track] of added.entries()) {
     Object.assign(track,{gain:source.gain,pan:source.pan,solo:source.solo});
+    if (gainOffsets) track.gain = Math.min(12, Math.max(-60, source.gain + (gainOffsets[i] ?? 0)));
     if (preserveMute) track.mute = source.mute;
   }
   if (muted) tracks[sourceIndex] = {...source,blob:muted.blob,meta:muted.meta,peaks:muted.peaks,
@@ -2319,6 +2327,10 @@ async function addResults(
   else {
     source.mute = true;
     source.solo = false;
+  }
+  if (muteReference) {
+    muteReference.mute = true;
+    muteReference.solo = false;
   }
   tracks.splice(sourceIndex + 1, 0, ...added);
   if (results.length === 1 && references.has(source.id))
@@ -2338,13 +2350,94 @@ function settings(t, k, v, field) {
   t.rvc[k] = v;
   mark(field);
 }
+function openSinger(t) {
+  if (jobs.exclusive) return;
+  if (!t) return $("songFile").click();
+  selected = songTrackId = t.id;
+  openTool("voice");
+  $("panel").querySelector('.toggleRow [aria-pressed="true"]')?.focus({preventScroll:true});
+}
+function singerActions(p, t, convert, { settings, resources }) {
+  const output = songOutputs.get(t) || { saveOnly: true, muteReference: true, vocalDb: 0 };
+  songOutputs.set(t, output);
+  function referenceTrack(ref) {
+    if (!ref) return;
+    if (ref.id) return tracks.find(x => x !== t && x.id === ref.id);
+    // A reopened project can preserve the audio but assign new track IDs.
+    const matches = tracks.filter(x => x !== t && x.blob === ref.blob);
+    if (matches.length === 1) return matches[0];
+  }
+  const mute = check("Mute the reference track when done", output.muteReference, v => { output.muteReference = v; });
+  mute.hidden = output.saveOnly;
+  const options = (preview = false) => {
+    const edit = !preview && !output.saveOnly;
+    if (edit && tracks.length > 254) throw Error("Make room for two new tracks before replacing the singer.");
+    const config = settings();
+    const ref = referenceTrack(config.target);
+    if (ref) config.target = { ...media(ref), id: ref.id, name: ref.name };
+    const muteRef = edit && output.muteReference ? ref : undefined;
+    return {
+      targets: muteRef ? [t, muteRef] : [t], wholeTrack: true, resources,
+      settings: { ...config, saveOnly: output.saveOnly, songName: t.name, muteRefId: muteRef?.id, vocalDb: output.vocalDb },
+    };
+  };
+  const render = (source, signal) =>
+    replaceSinger(source, signal, jobFor(signal).settings, processAudio, convert);
+  const preview = audition(t, async (source, signal) =>
+    singerMix(await render(source, signal), source, signal), "New mix", () => options(true));
+  const applyLabel = () => output.saveOnly ? "Save song WAV" : "Replace singer";
+  const apply = button(applyLabel(), () =>
+    work("Replacing singer…", async (signal, job) => {
+      const { songName, saveOnly, muteRefId } = job.settings;
+      const source = media(t);
+      const parts = await render(source, signal);
+      if (saveOnly) {
+        const wav = await singerMix(parts, source, signal, n => updateJob(signal, "Mixing song…", n));
+        signal.throwIfAborted();
+        const name = await download(wav, filename(songName).slice(0, 83) + "-new-singer.wav", signal);
+        return "Saved " + name + ". Your session is unchanged.";
+      }
+      for (const part of parts) part.name = songName + " · " + part.name;
+      await addResults(t, parts, signal, {
+        muteReference: job.targets.find(x => x.id === muteRefId),
+        gainOffsets: [job.settings.vocalDb, 0],
+      });
+      return "Added vocals and instrumental. Use Export mix to save the session or Undo to restore it.";
+    }, options()), "primary");
+  const note = textLine("");
+  function describeOutput() {
+    note.textContent = output.saveOnly
+      ? "Only the new vocal and backing go into this WAV. Other tracks and mixer settings stay out."
+      : "Adds two tracks with the source level and pan. The original is muted. Undo restores the previous mix.";
+  }
+  describeOutput();
+  p.append(slider("Vocal level", output.vocalDb, -12, 12, 0.5,
+    v => { output.vocalDb = v; }, v => (v > 0 ? "+" : "") + v.toFixed(1) + " dB"),
+    preview, select("Output", [
+    ["wav", "Song only · stereo WAV"],
+    ["edit", "Two editable tracks"],
+  ], output.saveOnly ? "wav" : "edit", value => {
+    output.saveOnly = value === "wav";
+    mute.hidden = output.saveOnly;
+    apply.textContent = applyLabel();
+    describeOutput();
+  }));
+  if (referenceTrack(settings().target)) p.append(mute);
+  p.append(apply, note);
+}
 function voice(p, t) {
   const mode = t.rvc.mode === "rvc" ? "rvc" : "ref";
+  const song = songTrackId === t.id;
+  const actions = song ? singerActions : effectActions;
   p.append(
-    node("h3", "Map a voice"),
-    textLine(
-      "The source supplies the words, phrasing and melody. Voice character controls the influence of the target voice.",
-    ),
+    actionRow([["solo", "Solo voice"], ["song", "Full song"]], song ? "song" : "solo", choice => {
+      songTrackId = choice === "song" ? t.id : undefined;
+      render();
+    }),
+    node("h3", song ? "Replace singer" : "Map a voice"),
+    textLine(song
+      ? "Use a voice you own or have permission to use. The full song keeps its backing. Backing vocals may also change."
+      : "The source supplies the words, phrasing and melody. Voice character controls the influence of the target voice."),
   );
   p.append(
     select(
@@ -2375,7 +2468,7 @@ function voice(p, t) {
     ),
   );
   if (mode === "rvc") {
-    nativeVoice(p, t);
+    nativeVoice(p, t, actions);
     return;
   }
   const ref = references.get(t.id);
@@ -2422,14 +2515,16 @@ function voice(p, t) {
     );
     return result.blob;
   }
-  effectActions(p, t, convert, {
+  actions(p, t, convert, {
     label: "Render mapped track", settings:()=>({target:references.get(t.id),character:t.character}),
     name: () => t.name + " → " + (references.get(t.id)?.name || "Source"),
     message: "Preparing reference voice…",
   });
-  p.append(textLine("OpenVoice downloads about 34 MB on first use."));
+  p.append(textLine(song
+    ? "First use downloads about 113 MB. Processing stays on this device. Saved projects include the reference recording."
+    : "OpenVoice downloads about 34 MB on first use."));
 }
-function nativeVoice(p, t) {
+function nativeVoice(p, t, actions) {
   const v = { ...rvcDefaults, ...t.rvc };
   if (!desktop)
     p.append(
@@ -2494,7 +2589,7 @@ function nativeVoice(p, t) {
     ),
   );
   const details = node("details", null, "advanced");
-  details.open = true;
+  details.open = songTrackId !== t.id;
   details.append(node("summary", "RVC settings"));
   const rs = (name, label, min, max, step, fmt, help) =>
     details.append(
@@ -2616,9 +2711,11 @@ function nativeVoice(p, t) {
       signal.throwIfAborted();
       const size = await desktop.renderMap(id),
         pieces = [];
+      if (!Number.isSafeInteger(size) || size <= 0) throw Error("No RVC audio was returned.");
       for (let pos = 0; pos < size; ) {
         signal.throwIfAborted();
         const bytes = await desktop.readMap(id, pos);
+        if (!bytes?.length || bytes.length > size - pos) throw Error("Incomplete RVC audio transfer.");
         pieces.push(new Blob([bytes]));
         pos += bytes.length;
       }
@@ -2630,7 +2727,7 @@ function nativeVoice(p, t) {
     }
   }
   if (desktop && voices.some((x) => x.id === v.model))
-    effectActions(p, t, convert, {
+    actions(p, t, convert, {
       label: "Render RVC track", resources:["rvc"],
       settings:()=>({model:voices.find(x=>x.id===t.rvc.model),settings:{...rvcDefaults,...t.rvc,character:t.character}}),
       name: () => t.name + " → " + voices.find((x) => x.id === v.model).name,
@@ -2696,6 +2793,9 @@ function inspector() {
       ),
     );
   }
+  const activeTool = tab === "voice" && selected && selected === songTrackId ? "singer" : tab;
+  for (const el of $("workflowBar").querySelectorAll("[data-start]"))
+    el.classList.toggle("active", el.dataset.start === activeTool);
   for (const b of document.querySelectorAll("[data-tab]"))
     b.setAttribute("aria-selected", String(b.dataset.tab === tab));
   if (tab === "narrate") return narrationPanel(p);
@@ -2704,7 +2804,7 @@ function inspector() {
     const hints = {
       tune: "Choose an isolated vocal or solo instrument to correct its pitch.",
       voice:
-        "Start with a solo vocal, then choose a reference recording or a local RVC weight.",
+        "Import a song and choose Full song to replace the singer, or start with an isolated vocal.",
       speakers:
         "Import a conversation to find speakers and separate overlapping voices.",
       transcript: "Import a recording to transcribe on this device or link timed captions from Hex Helper.",
@@ -2731,6 +2831,7 @@ function inspector() {
     }
     if (tab === "voice")
       p.append(
+        tile("Replace singer", "music-2", () => openSinger()),
         tile("Voice library", "library", () => openProduction("models")),
       );
     return;
@@ -2759,7 +2860,11 @@ function openTool(name) {
     el.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 for (const b of document.querySelectorAll("[data-tab],[data-start]"))
-  b.onclick = () => openTool(b.dataset.tab || b.dataset.start);
+  b.onclick = () => {
+    if (b.dataset.start === "singer") return openSinger(track());
+    if (b.dataset.start === "voice") songTrackId = undefined;
+    openTool(b.dataset.tab || b.dataset.start);
+  };
 // Production jobs use the same two audio slots, model folder, pause and
 // cancellation as the main editor, without targeting any mixer tracks.
 async function separateChannel(source, settings, report, signal) {
@@ -2827,7 +2932,7 @@ function copyToProduction(sources) {
     return "Copied "+snapshot.length+(snapshot.length===1?" track":" tracks")+" to Music production.";
   },{targets:[],lane:"file",name:"Editor"});
 }
-async function receiveFromProduction(file,external) {
+async function receiveFromProduction(file,external,singer = false) {
   external.throwIfAborted();
   if (recording() || jobs.exclusive || jobs.pending.length>=32)
     throw Error("The main editor is busy. Finish its current operation and try again.");
@@ -2841,8 +2946,10 @@ async function receiveFromProduction(file,external) {
       if (tracks.length+rows.length>256) throw Error("A session supports up to 256 tracks.");
       const job = validateCommit(local);
       tracks.push(...rows);
+      const showSinger = singer && rows.length === 1 && following(job);
       changedTracks(job,rows[0].id,true);
       committed = true;
+      if (showSinger) openSinger(rows[0]);
       return "Copied "+rows.length+(rows.length===1?" track":" tracks")+" from Music production.";
     } catch (e) { failure = e; throw e; }
   },{targets:[],lane:"file",name:"Editor"});
@@ -2880,8 +2987,8 @@ async function musicProduction(local = false) {
     };
     musicDesk = createArranger(host,{
       copy:()=>tracks, close, separate:separateChannel,
-      send:async (file,signal)=>{
-        await receiveFromProduction(file,signal);
+      send:async (file,signal,singer)=>{
+        await receiveFromProduction(file,signal,singer);
         close();
       },
       save:(blob,name)=>download(blob,name,new AbortController().signal),
@@ -2911,6 +3018,11 @@ $("audioFiles").onchange = (e) => {
   const files = [...e.target.files];
   e.target.value = "";
   importFiles(files).catch(showError);
+};
+$("songFile").onchange = (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  importFiles(files, true).catch(showError);
 };
 $("projectFile").onchange = (e) => {
   const f = e.target.files[0];
