@@ -61,7 +61,26 @@ jobs:
               assert.equal(await tracker.inputValue(),"rmvpe");
               await press("Singing");
               assert.equal(await tracker.inputValue(),"singing");
-              assert.equal(await panel.getByRole("button",{name:"Preview 6 s", exact:true}).count(),1);
+              const preview=panel.getByRole("button",{name:"Preview 6 s",exact:true});
+              assert.equal(await preview.count(),0);
+              assert.equal(await panel.getByRole("button",{name:"Connect local engine",exact:true}).count(),1);
+              await page.context().setOffline(true);
+              await page.addInitScript(()=>{window.voiceMapDesktop={
+                onProgress(){},listVoices:async()=>[{id:"0000000000000001",name:"Test weight"}]
+              }});
+              await page.goto("https://tihulu.github.io/voice-map/index.html");
+              await page.waitForFunction(()=>window.studioReady);
+              await page.locator("#audioFiles").setInputFiles("/tmp/blank.wav");
+              await page.waitForFunction(()=>document.querySelector(".lane") && !window.studioBusy());
+              await page.locator("[data-tab=voice]").first().click();
+              await select("Voice engine").selectOption("rvc");
+              await press("Full song");
+              await select("Target weight").selectOption("0000000000000001");
+              await press("Singing");
+              assert.equal(await tracker.inputValue(),"singing");
+              assert.equal(await select("Target weight").inputValue(),"0000000000000001");
+              await preview.waitFor({state:"visible"});
+              console.log("PASS · Public editor requires connection, offline cached UI shows preview when a test bridge lists an installed weight");
               assert.deepEqual(errors,[]);
               console.log("PASS · Public Chrome solo and song defaults, Speech, Singing, preview and offline cache");
             } finally {await b.close()}
