@@ -5,8 +5,32 @@ on:
 permissions:
   contents: read
 jobs:
-  singing:
-    uses: ./.github/workflows/validate-rvc.yml
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate source tracking and clock alignment on the existing speech fixture
+        env:
+          VM_DATA: ${{ runner.temp }}/voice-tests
+        run: |
+          python -m pip install --only-binary=:all: -q numpy==2.2.6 scipy==1.16.3 soundfile==0.13.1 soxr==1.0.0 praat-parselmouth==0.4.7
+          curl -fsSL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav -o /tmp/four.wav
+          python - <<'PY'
+          import soundfile as sf
+          import soxr
+          samples,sr=sf.read("/tmp/four.wav")
+          assert len(samples)>=sr*17
+          for rate in [16000,22050,40000,44100,48000]:
+              sf.write("/tmp/test-"+str(rate)+".wav",soxr.resample(samples[:17*sr],sr,rate),rate)
+          PY
+          for f in /tmp/test-*.wav; do python tests/check_singing.py "$f"; done
   controls:
     runs-on: ubuntu-22.04
     timeout-minutes: 10

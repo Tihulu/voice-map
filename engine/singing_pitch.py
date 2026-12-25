@@ -69,6 +69,7 @@ def stabilize(primary, check, confidence, audio):
 
     # Refine only small disagreements, never pull a note to a musical scale.
     close = reliable & (np.abs(cents) < 70)
+    supported_pitch = close.copy()
     trust = np.clip((confidence[close] - 0.78) / 0.20, 0, 1) * 0.75
     hz[close] *= np.exp2(cents[close] * trust / 1200)
 
@@ -78,6 +79,7 @@ def stabilize(primary, check, confidence, audio):
     if candidates.size:
         a = _periodicity(audio, candidates, hz[candidates])
         b = _periodicity(audio, candidates, check[candidates])
+        supported_pitch[candidates[(a >= 0.91) & (b < a - 0.12)]] = True
         up = cents[candidates] > 0
         supported = (b >= 0.82) & np.where(up, (b >= 0.91) & (b >= a - 0.025), b > a + 0.12)
         agree = np.zeros(len(hz), dtype=bool)
@@ -85,6 +87,7 @@ def stabilize(primary, check, confidence, audio):
         for first, last in _spans(agree):
             if last - first >= 3:
                 hz[first:last] = check[first:last]
+                supported_pitch[first:last] = True
 
     # A very short octave error surrounded by continuous voicing can outlast
     # the acoustic tracker's analysis window. Keep intentional, corroborated
@@ -98,7 +101,7 @@ def stabilize(primary, check, confidence, audio):
             if j - i > 3 or i < 2 or j + 2 > len(log_hz):
                 continue
             start, stop = begin + i, begin + j
-            if np.any(close[start:stop]):
+            if np.any(supported_pitch[start:stop]):
                 continue
             edges = log_hz[[i - 2, i - 1, j, j + 1]]
             if np.ptp(edges) > 0.12:
