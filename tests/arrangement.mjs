@@ -172,15 +172,22 @@ await assert.rejects(readTransfer(packet,token,1),/space/);
 await assert.rejects(readTransfer(packet.slice(0,-1),token,2),/Incomplete/);
 await assert.rejects(arrangementTransfer([track],controller.signal),{name:"AbortError"});
 // Exercise the actual MessagePort request/acknowledgement with no Electron.
-let delivered;
+let delivered, openSinger;
 globalThis.window = Object.assign(new EventTarget(),{
   postMessage(name,origin,[port]) {
     assert.equal(name,"vm:send-tracks");
-    receiveTransfer(port,async (file,signal)=>{delivered = await readTransfer(file,signal,2);});
+    receiveTransfer(port,async (file,signal,singer)=>{
+      delivered = await readTransfer(file,signal,2);
+      openSinger = singer;
+    });
   }
 });
 await sendTransfer(packet,token);
 assert.deepEqual(delivered.map(t=>t.name),[twoClips.name,second.name]);
+assert.equal(openSinger,false);
+await sendTransfer(await arrangementTransfer([twoClips],token),token,true);
+assert.deepEqual(delivered.map(t=>t.name),[twoClips.name]);
+assert.equal(openSinger,true);
 await assert.rejects(sendTransfer(packet.slice(0,-1),token),/Incomplete/);
 delete globalThis.window;
 console.log("PASS · Channel copy in both directions, trim boundaries, gaps, mixer settings and private ports.");

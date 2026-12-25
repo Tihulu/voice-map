@@ -145,6 +145,7 @@ export function createArranger(root, options) {
       case "up": return index > 0;
       case "down": return index < tracks.length - 1;
       case "duplicate": return tracks.length < limit && plan.length + t.clips.length <= limit;
+      case "singer":
       case "send": return !job && !!options.send && !!t.clips.length;
       case "send-all": return !job && !!options.send && !!plan.length;
       case "stems": return !job && !!options.separate && !!t.clips.length;
@@ -153,12 +154,12 @@ export function createArranger(root, options) {
     }
   }
   function editTrack(t,action) {
-    if (action === "send" || action === "send-all") {
-      const sources = action==="send" ? [t] : tracks.filter(x=>x.clips.length);
+    if (action === "send" || action === "send-all" || action === "singer") {
+      const sources = action === "send-all" ? tracks.filter(x=>x.clips.length) : [t];
       return run("Copying to editor…",async signal=>{
         const file = await arrangementTransfer(sources,signal,
           (name,n)=>say("Preparing "+name+" · "+Math.round(n*100)+"%"));
-        await options.send(file,signal);
+        await options.send(file,signal,action === "singer");
         return "Copied "+sources.length+(sources.length===1?" track":" tracks")+" to editor.";
       });
     }

@@ -31,7 +31,7 @@ Linux installs a **Voice Map** application entry and the `voice-map` command. Th
 | What you have | Where to start | Result |
 | --- | --- | --- |
 | A finished mix and an installed RVC voice | [Desktop Vocal studio](#replace-a-singer-or-create-a-voice-weight) | Separate the vocals, change the voice and remix the song in one job. |
-| A finished mix and a short reference recording | [Web or desktop editor](#use-a-reference-recording) | Split the mix, map the vocal and adjust the two tracks before exporting. |
+| A finished mix and a short reference recording | [Web or desktop editor](#use-a-reference-recording) | Choose **Quick start → Replace singer** to save a stereo WAV or edit two tracks. |
 | An isolated vocal | **Voice map → Choose reference recording** | Map the vocal directly. Skip separation. |
 
 Use recordings and voices you own or have permission to use. Backing singers can end up on the same vocal track as the lead. Listen for changes to harmonies or traces of the old vocal before exporting.
@@ -189,25 +189,32 @@ Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same in
 
 ## Use a reference recording
 
-These steps work in [Web Studio](https://tihulu.github.io/voice-map/) and the desktop editor in [0.7.12](https://github.com/Tihulu/voice-map/releases/tag/v0.7.12). OpenVoice uses a short, clean voice sample. You can do this without a desktop connection or a trained RVC voice.
+In [Web Studio](https://tihulu.github.io/voice-map/) and the desktop editor from **0.7.13**, you can replace the singer without training a model. Use recordings and voices you own or have permission to use.
+
+1. Choose **Quick start → Replace singer** and open the song. For an existing channel, choose **Replace singer** under the timeline, **⋯ → Replace singer** or **Voice map → Full song**. The Music production shortcut copies the selected channel to the main editor, preserving clip gaps.
+2. Choose **Reference audio · OpenVoice → Choose reference recording** and select a clear voice sample without music. You can also use a session track. For an installed **RVC** voice, use the desktop app or connect Web Studio to it. **Voice character** adjusts how strongly the target voice influences the result.
+3. Put the playhead near a sung line. Choose **Preview 6 s** and switch between **Original** and **New mix**. Adjust **Vocal level** by up to 12 dB in either direction and use **Update preview** to hear the change.
+
+### Full song preview
+
+**Full song** processes the entire channel even when a time range is selected. Use **Solo voice** for an isolated performance or to process just a selection.
+
+| Output | What happens |
+| --- | --- |
+| **Song only · stereo WAV → Save song WAV** | Saves only the new vocal and backing as a 44.1 kHz, 24-bit stereo file ending in `-new-singer.wav`. Other tracks, timeline offsets and mixer settings stay out of this file. The session is unchanged. |
+| **Two editable tracks → Replace singer** | Mutes the source and adds the vocal and backing at its position with its pan and level, including the vocal adjustment within the fader limits. A session reference is muted by default. **Undo** restores the previous mix. |
+
+The first run downloads about 79 MB for separation and 34 MB for OpenVoice. To save the result on an SSD, [choose the mixer export folder](#save-to-an-external-drive). Saved **.vmap** projects include the reference recording. Share the finished WAV to keep the reference file private.
+
+<details>
+<summary>Manual steps for 0.7.12 or separate control over each stage</summary>
 
 1. Choose **Import audio** and open the song. In its **⋯** menu, choose **Separate stems → Vocals + instrumental → Create 2 tracks**.
 2. Select the new **Vocals** track. Open **Voice map → Reference audio · OpenVoice → Choose reference recording**. Pick a clear excerpt of the target voice without music. **Voice character** adjusts how strongly the reference affects the vocal.
 3. Place the playhead on a sung line and choose **Preview 6 s**. Clear any time selection with **Esc** before choosing **Render mapped track** for the whole song.
 4. Keep the new vocal and **Instrumental** audible. Check that the source mix, old vocal and any separate reference track are muted. **Export mix** includes every audible track in a 44.1 kHz, 24-bit stereo WAV. Choose **Save** for an editable `.vmap` project.
 
-The first run downloads about 79 MB for separation and 34 MB for OpenVoice. To save the result on an SSD, [choose the mixer export folder](#save-to-an-external-drive).
-
-### Full song preview
-
-**The track menu shortcut is available in a local preview only.** The [0.7.12 release](https://github.com/Tihulu/voice-map/releases/tag/v0.7.12) uses the [manual steps above](#use-a-reference-recording) for reference recordings. The desktop [Vocal studio](#replace-a-singer-or-create-a-voice-weight) already supports a one-step RVC remix.
-
-In the preview, choose **⋯ → Replace singer** on the song or **Voice map → Full song**. In Music production this copies the selected channel to the main editor, preserving clip gaps. Select the target voice, then choose **Preview 6 s** to compare **Original** and **New mix**. **Full song** processes the entire channel even if a time range is selected.
-
-| Output | What happens |
-| --- | --- |
-| **Song only · stereo WAV → Save song WAV** | Saves only the new vocal and backing as a 44.1 kHz, 24-bit stereo file ending in `-new-singer.wav`. Other tracks, timeline offsets and mixer settings stay out of this file. The session is unchanged. |
-| **Two editable tracks → Replace singer** | Mutes the source and adds the vocal and backing at its position with its mixer settings. A session reference is muted by default. **Undo** restores the previous mix. |
+</details>
 
 ## Arrange, separate and map a performance
 
@@ -335,9 +342,10 @@ Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Applica
 Kendi sesini veya kullanma iznin olan bir sesi seç. Arka vokaller ana vokalle birlikte ayrılabildiği için sonucu dinlerken nakaratı da kontrol et.
 
 - **Kurulu bir RVC modelin varsa** masaüstünde **All workflows → Vocal studio → Replace singer and rebuild the mix** yolunu izle. Şarkıyı **Source audio or video**, hedef sesi **Output voice** alanında seç ve **Process vocal** düğmesine bas. Birleştirilmiş kayıt `song-mix.wav`, yeni vokal `voice_1.wav` ve eşlik `accompaniment.wav` olarak **Project folder** altında saklanır. [Model ekleme ve ses ayarları](#replace-a-singer-or-create-a-voice-weight)
-- **Kısa bir ses kaydın varsa** 0.7.12 sürümünde kanalın **⋯ → Separate stems → Vocals + instrumental → Create 2 tracks** menüsünü kullan. **Vocals** kanalında **Voice map → Choose reference recording** ile temiz bir ses örneği seç. **Preview 6 s** ile dinle. Şarkının tamamı için zaman seçimini **Esc** ile temizleyip **Render mapped track** düğmesine bas. Yalnızca yeni vokal ve eşlik açıkken **Export mix** ile tek WAV kaydet. Kanalları sonra düzenlemek için **Save** ile projeyi de sakla.
+- **Kısa bir ses kaydın varsa** Web Studio’da veya 0.7.13 ve üzeri masaüstü sürümünde **Quick start → Replace singer** ile şarkıyı aç. **Choose reference recording** ile müziksiz bir ses örneği seç. İmleci vokalin duyulduğu bir yere getir. **Preview 6 s** ile orijinali ve yeni miksi karşılaştır. **Vocal level** ile vokalin seviyesini ayarlayıp **Update preview** ile tekrar dinleyebilirsin.
+- **Tek dosya için** varsayılan **Save song WAV** düğmesine bas. Yalnızca yeni vokal ve eşlik 44,1 kHz, 24 bit stereo WAV olarak kaydedilir. **İki ayrı kanal için** **Output → Two editable tracks → Replace singer** seç. Orijinal kanal sessize alınır. **Undo** önceki miksi geri getirir.
 
-**Yerel önizlemede** kanalın **⋯ → Replace singer** kısayolu veya **Voice map → Full song** ile bir referans kaydı seçebilirsin. **Song only → Save song WAV** sadece yeni vokali ve eşliği kaydeder. **Two editable tracks** iki ayrı kanal ekler. Bu kısayol 0.7.12 paketlerinde ve yayımdaki Web Studio'da yoktur. [Önizleme ayrıntıları](#full-song-preview)
+Açık bir projede kanalın **⋯ → Replace singer** menüsünü veya **Voice map → Full song** seçeneğini kullan. Zaman aralığı seçili olsa bile şarkının tamamı işlenir. İlk kullanımda ayırma ve OpenVoice modelleri için yaklaşık 113 MB indirilir. İşlem cihazında yapılır. Kaydedilen `.vmap` projesi referans kaydını da içerir. [Çıktı seçenekleri](#full-song-preview)
 
 **Harici diske kayıt** için ana editörde **Engine settings → Storage → Projects and exports** klasörünü seç. **Models** ayrı bir ayardır. Production Studio kendi **Project folder** seçimini kullanır. [Klasör izinleri ve model taşıma](#save-to-an-external-drive)
 

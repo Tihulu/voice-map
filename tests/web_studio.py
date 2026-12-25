@@ -68,6 +68,8 @@ async function alignedChannel(expectedName,repeats,offset){
     'muted track missing, gain ignored or channel misplaced');
 }
 function fileInput(id,file){const dt=new w.DataTransfer();dt.items.add(file);get(id).files=dt.files;get(id).dispatchEvent(new w.Event('change'));}
+const {checkSinger}=await import('./singer_probe.js');
+await checkSinger({w,d,get,ok,until,interact,fileInput,captures});
 fileInput('audioFiles',new w.File([wav],'Calibration.wav',{type:'audio/wav'}));await interact();
 ok(d.querySelectorAll('.lane').length===1&&d.querySelector('canvas').width>0,'waveform missing');
 d.querySelector('[data-view="music"]').click();
@@ -296,14 +298,14 @@ tool('channel');checkOutside(origA,await channelSamples());
 get('clearRange').click();ok(get('editActions').hidden,'selection not cleared');
 const {checkMultitasking}=await import('./multitask_probe.js');
 await checkMultitasking({w,d,get,ok,until,interact,fileInput,tool,press,setTime,captures,dry});
-ok(!errors.length,'browser errors '+errors.join(';'));await fetch('./qa-result',{method:'POST',body:'PASS · editor and production channel menus, track order, copies, rename, delete/undo, isolated muted WAV exports, parallel jobs, queue, pause, cancellation, independent ranges, playback and edits, mixer, split, undo/redo, repair, MIDI, RVC presets, preview, WAV import, waveform, transport, 220→440 Hz, original length, voice bypass, mute/solo, pan, aligned 24-bit mix, portable project, stereo mics, selection swap and undo, silence, Auto tune, paired cleaning and intact surrounding samples'});
+ok(!errors.length,'browser errors '+errors.join(';'));await fetch('./qa-result',{method:'POST',body:'PASS · singer preview, failure recovery, song WAV, editable tracks, editor and production channel menus, track order, copies, rename, delete/undo, isolated muted WAV exports, parallel jobs, queue, pause, cancellation, independent ranges, playback and edits, mixer, split, undo/redo, repair, MIDI, RVC presets, preview, WAV import, waveform, transport, 220→440 Hz, original length, voice bypass, mute/solo, pan, aligned 24-bit mix, portable project, stereo mics, selection swap and undo, silence, Auto tune, paired cleaning and intact surrounding samples'});
 }catch(e){await fetch('./qa-result',{method:'POST',body:'FAIL '+e.stack});}</script>"""
 
 
 class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/multitask_probe.js":
-            blob = Path(__file__).with_name("multitask_probe.js").read_bytes()
+        if self.path in ("/multitask_probe.js", "/singer_probe.js"):
+            blob = Path(__file__).with_name(self.path[1:]).read_bytes()
             kind = "text/javascript"
         elif self.path == "/qa":
             blob, kind = page.encode(), "text/html"

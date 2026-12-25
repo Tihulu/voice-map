@@ -337,7 +337,12 @@
             <button data-start="voice">
               <span data-icon="mic-vocal" class="glyph"></span
               ><strong>Change a voice</strong>
-              <small>Match a reference or RVC weight</small>
+              <small>Match a solo voice to a reference</small>
+            </button>
+            <button data-start="singer">
+              <span data-icon="music-2" class="glyph"></span
+              ><strong>Replace singer</strong>
+              <small>Choose a song and keep its backing</small>
             </button>
           </div>
         </section>
@@ -347,6 +352,7 @@
           </button>
           <button data-start="repair" data-icon="wand-sparkles">Clean</button>
           <button data-start="voice" data-icon="mic-vocal">Map voice</button>
+          <button data-start="singer" data-icon="music-2">Replace singer</button>
           <button data-start="tune" data-icon="chart-spline">Auto tune</button>
           <button id="exportTrack" data-icon="download" title="Export the complete source clip without channel levels or timeline padding">WAV</button>
         </section>
@@ -390,6 +396,9 @@
       <div role="separator"></div>
       <button role="menuitem" tabindex="-1" data-channel-action="stems" data-icon="audio-lines">
         <span>Separate stems<small>Vocals and instruments</small></span>
+      </button>
+      <button role="menuitem" tabindex="-1" data-channel-action="singer" data-icon="mic-vocal">
+        <span>Replace singer<small>Keep the backing music</small></span>
       </button>
       <button role="menuitem" tabindex="-1" data-channel-action="send" data-icon="music-2"
         title="Append this track to Music production">Copy to Production</button>
@@ -518,9 +527,11 @@
         </p>
         <h3>Map a performance</h3>
         <p>
-          For a conversation use Speakers. For a song use Stem splitter. Select
-          a vocal track, choose Voice map, then select an isolated reference or
-          an installed RVC weight. Audition a short excerpt before rendering.
+          Choose Replace singer from the song’s track menu. Pick a clean reference
+          you have permission to use or an installed RVC weight. Preview 6 s compares
+          the original and the new mix. Save the song as a stereo WAV or add the
+          new vocal and backing as editable tracks. For an isolated vocal, choose
+          Voice map → Solo voice.
         </p>
         <h3>Engines and privacy</h3>
         <p>
@@ -555,6 +566,7 @@
       hidden
     />
     <input id="projectFile" type="file" accept=".vmap" hidden />
+    <input id="songFile" type="file" accept="audio/*,.wav,.wave,.aif,.aiff,.aifc,.flac,.m4a,.mp3,.ogg" hidden />
     <input
       id="referenceFile"
       type="file"
