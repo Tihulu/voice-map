@@ -36,7 +36,7 @@ export function createSingerCache() {
         slot.latest = undefined;
       }
     },
-    begin(source, { original = source.blob, first, preview, device }) {
+    begin(source, { original = source.blob, first, preview, device, quality = "detail" }) {
       // Preview blobs are freshly cut on each audition. Never guess where a
       // clip came from if the caller did not supply a valid frame offset.
       if (preview && (!Number.isSafeInteger(first) || first < 0)) return;
@@ -44,7 +44,7 @@ export function createSingerCache() {
       const slot = preview ? excerpt : song;
       const limit = (preview ? 8 : 256) * 1024 * 1024;
       const { rate, frames, channels } = source.meta;
-      const key = [device, preview ? first : 0, rate, frames, channels];
+      const key = [device, quality, preview ? first : 0, rate, frames, channels];
       const ticket = slot.latest = Symbol();
       const previous = slot.data?.get(original);
       if (previous && key.every((v, i) => previous.key[i] === v))
@@ -65,10 +65,11 @@ export function createSingerCache() {
 export async function replaceSinger(source, signal, settings, processAudio, convert, options = {}) {
   signal.throwIfAborted();
   const target = singerTarget(settings);
-  const entry = options.cache?.begin(source, options);
+  const quality = settings.quality ?? "detail";
+  const entry = options.cache?.begin(source, { ...options, quality });
   if (entry?.stems) options.onReuse?.();
   const stems = entry?.stems ?? await processAudio({
-    op: "split", track: source, settings: { mode: "pair" },
+    op: "split", track: source, settings: { mode: "pair", quality },
   }, signal);
   signal.throwIfAborted();
   const vocals = await checkedAudio(stems.find(x => x.name === "Vocals")?.blob, source, "vocal");

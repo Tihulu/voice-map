@@ -32,6 +32,25 @@ export const models = {
     "3cc59116cb7195946ab9596d8ca25984d09c0f8a70db8cf85d063132f97bc61d",
   ],
 };
+// Wide and Fast have separate file hashes, so existing Fast installs remain usable.
+export const wideStems = {
+  Vocals: [
+    base + split + "vocals.wide.fp16.onnx",
+    "13c7cd7a17d63ee8121dcb0f890ae7ff883b4e6235723a1e993fa5775924723e",
+  ],
+  Drums: [
+    base + split + "drums.wide.fp16.onnx",
+    "6249b765acde30520e9a5c0124aa0ffdae5c8615fa91da59b32653a3a5674764",
+  ],
+  Bass: [
+    base + split + "bass.wide.fp16.onnx",
+    "fa1c4ed68a97167c79908ee574ecf0bf97d667a9904a629a6103e5a63d8d4740",
+  ],
+  Other: [
+    base + split + "other.wide.fp16.onnx",
+    "3dcf5740d23f1c3c7ea925865dc5f08bc823a107b7b6257d39bbb00b4997f6c4",
+  ],
+};
 // The same GTCRN weights used by the desktop speech restoration engine.
 // https://github.com/Xiaobin-Rong/gtcrn
 export const noiseModel = [

@@ -500,6 +500,9 @@
           <input type="file" id="coverReference" accept="audio/*,.wav,.mp3,.flac,.aiff,.m4a,.ogg"/>
         </label>
         <button id="coverRecord" data-icon="mic">Record a voice</button>
+        <label for="coverQuality">Separation quality</label>
+        <select id="coverQuality" aria-describedby="coverQualityHint"></select>
+        <small id="coverQualityHint" aria-live="polite"></small>
         <div class="lineBtns">
           <button class="primary" id="coverRun" disabled>Make cover</button>
           <button id="coverCancel" hidden>Cancel job</button>

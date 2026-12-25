@@ -1,6 +1,8 @@
 import { stemNames, stemPlan } from "./stems.js";
+import { stemQualities, stemQualityHint } from "./channel-stems.js";
 
 const preferences = new WeakMap();
+let defaultQuality = "detail";
 // A channel action starts on the entire source. Keep a previously drawn
 // range available for playback and let a new selection opt back into edits.
 const ignoredRange = new WeakMap();
@@ -12,8 +14,32 @@ const modes = [
   ["custom", "Custom"],
 ];
 
+export function stemQuality(track) {
+  return preferences.get(track)?.quality ?? defaultQuality;
+}
+
+export function setStemQuality(track, quality) {
+  // AI Market can open the splitter before the first track is loaded.
+  if (!track) defaultQuality = quality;
+  else preferences.set(track, { ...preferences.get(track), quality });
+}
+
+export function stemQualityField(track, { node, select }, onChange) {
+  const quality = stemQuality(track);
+  const hint = node("small", stemQualityHint(quality));
+  hint.setAttribute("aria-live", "polite");
+  const field = select("Separation quality", stemQualities, quality, (value) => {
+    setStemQuality(track, value);
+    hint.textContent = stemQualityHint(value);
+    onChange(value);
+  });
+  field.querySelector("select").dataset.stemQuality = "";
+  field.append(hint);
+  return field;
+}
+
 export function setStemMode(track, mode, range = null) {
-  const previous = mode === "pair" ? {} : preferences.get(track);
+  const previous = mode === "pair" ? { quality: stemQuality(track) } : preferences.get(track);
   preferences.set(track, { ...previous, mode });
   if (range) ignoredRange.set(track, range);
   else ignoredRange.delete(track);
@@ -36,6 +62,7 @@ export function stemPanel(panel, track, ui) {
     mode: "auto",
     selected: [...stemNames],
     combine: false,
+    quality: stemQuality(track),
     ...preferences.get(track),
   };
   let selectedDevice = device;
@@ -167,12 +194,13 @@ export function stemPanel(panel, track, ui) {
     modeRow, description, parts, combine, summary,
     ...(range ? [scope] : []),
     hint,
+    stemQualityField(track, ui, (value) => { settings.quality = value; refresh(); }),
     select("Processing device", [
       ["auto", "Automatic · WebGPU / WASM"],
       ["wasm", "WASM · CPU"],
     ], selectedDevice, (value) => { selectedDevice = value; }),
     player, render,
-    textLine("About 79 MB on first separation. All four models contribute to each result."),
+    textLine("About 79 MB per pack on first use. All four models contribute to each result."),
   );
   refresh();
 }
