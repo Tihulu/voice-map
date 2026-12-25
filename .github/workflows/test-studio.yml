@@ -52,6 +52,9 @@ jobs:
                       out.setparams(src.getparams())
                       out.writeframes(pcm)
           PY
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Verify native float safety, exact length and unmodified source intervals
         env:
           VM_DATA: ${{ runner.temp }}/headroom
@@ -59,7 +62,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/leveltest"
           . "$RUNNER_TEMP/leveltest/bin/activate"
-          python -m pip install -q numpy==2.2.6 soundfile==0.13.1 imageio-ffmpeg==0.6.0
+          python -m pip install --only-binary=:all: -q numpy==2.2.6 soundfile==0.13.1 imageio-ffmpeg==0.6.0
           python tests/timeline_smoke.py engine /tmp/source.wav
       - name: Check editing, monitoring and offline exports in Chrome
         run: |

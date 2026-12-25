@@ -26,6 +26,16 @@ The installer verifies the download and app signature, updates `~/Applications/V
 
 Linux installs a **Voice Map** application entry and the `voice-map` command. The Mac installer places `Voice Map.app` in `~/Applications` and opens it. You can also drag the app from the DMG into Applications. The app is ad hoc signed. This release has no Apple Developer ID notarization. Python, model runtimes and voices are managed by the app. Use **Project folder** for Production Studio results and **Engine settings → Storage → Projects and exports** for [mixer exports](#save-to-an-external-drive).
 
+## Mix several tracks at once
+
+Starting in **0.7.15**, use the checkboxes in **Arrangement** or **Mixer**. Ctrl-click or Cmd-click a name to add or remove a track. Shift-click selects a range. **Select all** and **Clear** also work on touchscreens.
+
+- Use **Mute**, **Solo** and **±1 dB** to audition a group. If one fader reaches its limit, the group stops there to preserve the balance.
+- Choose **To Production** to copy just those channels. **Duplicate** and **Remove** work on the whole selection. Undo reverses a batch in one step.
+- **Bounce to track** creates one stereo track and mutes the originals. **Export WAV** in the selection bar saves the same combination with the full session length. Both include every checked track, even muted ones, and retain its timing, gain and pan. **Export mix** uses the session's mute and solo settings.
+
+**Master** controls listening volume from 0 to 100%. Click the speaker to mute playback and click the percentage to reset. The setting is remembered locally. Lowering Master leaves recordings, project levels, voice references and exported files unchanged.
+
 ## Change the voice in an existing song
 
 | What you have | Where to start | Result |
@@ -53,6 +63,19 @@ Open **Music production** in the sidebar. On desktop it opens the Production Stu
 3. Drag a clip to move it, or drag an edge to trim it. **Split** cuts the selected clip at the playhead. **Duplicate** adds a copy at the end of that channel. Set **BPM** and **Meter** for the grid and choose **Snap** to align edits. Grid settings leave playback speed and pitch unchanged.
 4. **Save** writes a portable `.vmap` with the full source recordings, including audio outside trimmed regions. Reopen it in Music production to keep editable clips, channel grouping, tempo and meter. The main editor shows one track per clip. If you only want to share what you hear, **Export WAV** writes the full mix as 24-bit stereo at 44.1 kHz, respecting mute, solo, gain and pan.
 5. On desktop, select **Project folder** for project saves and mixes. New files get a suffix if the name is taken. Open **Production tools** to work on additional takes or master a mix. **Add to arrangement** brings an exported WAV into the session without replacing existing tracks. Save before closing the window.
+
+### Rearrange a song and keep the lyrics
+
+1. In **Music production**, drag across the ruler and open **Sections**. Choose a part such as Verse or Chorus, then **Add section**. Without a range the first section covers the whole timeline. Adjust the start and end in seconds.
+2. Type or paste lyrics or notes. Add more parts, use **Repeat** for a second chorus and move sections with the arrows. **Copy lyrics** copies the text with section headings.
+3. Switch between **Original** and **Preview order** to hear the difference. **Keep sections** stores the list without moving clips. **Apply order** replaces the timeline with the listed ranges across all tracks, preserving their relative timing. Unlisted passages drop out. Use **Undo** to restore the previous arrangement.
+4. Save and reopen the `.vmap` in **Music production** to retain the section names, lyrics, times and audio. Each project supports up to 64 sections and 256 clips. Lyrics are project notes and may be included in the saved file. This editor rearranges existing recordings.
+
+### Keeping loud takes clean
+
+New desktop takes pass through a 32-bit floating-point intermediate. Before writing the stereo 24-bit WAV, Voice Map measures true peak and integrated loudness. It lowers both channels together when needed, aiming for at most −2 dBTP and about −16 LUFS. It leaves quiet takes alone. When adding takes to Music production, the editor also measures the audible layers together and leaves at least 3 dB of sample headroom in each incoming group.
+
+During playback, a stereo limiter catches peaks from overlapping groups in browsers with AudioWorklet support. The meters show the level before that limiter. If they turn red, select the loud tracks and reduce their gain together. If an old file crackles even when played quietly on its own, render a fresh take. Lowering the volume cannot restore peaks already clipped in a file.
 
 ### Copy channels between editors
 
@@ -340,6 +363,20 @@ Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Applica
 ## Türkçe
 
 [Kurulum ve güncelleme](#install) · [Web Studio](https://tihulu.github.io/voice-map/) · [Mac ve Linux paketleri](https://github.com/Tihulu/voice-map/releases/latest)
+
+### Toplu kanal düzenleme ve ana ses
+
+**Arrangement** veya **Mixer** ekranında kutuları işaretle. Ctrl veya Cmd ile ayrı kanalları, Shift ile bir aralığı seçebilirsin. **±1 dB** kanalların birbirine göre ses dengesini korur. Seçimi birlikte susturabilir, solo dinleyebilir, çoğaltabilir, silebilir veya **To Production** ile aktarabilirsin. **Undo** tüm işlemi tek adımda geri alır.
+
+**Bounce to track** seçimi tek stereo kanalda toplar ve kaynakları sessize alır. Seçim çubuğundaki **Export WAV** aynı karışımı proje uzunluğunda kaydeder. İkisi de sessize alınmış olanlar dahil işaretli tüm kanalları kullanır. **Master** yalnızca dinleme düzeyini değiştirir. Hoparlör düğmesi sesi kapatır, yüzdeye tıklamak düzeyi %100'e döndürür.
+
+### Bölümler ve şarkı sözleri
+
+**Music production → Sections** bölümünde kıta ve nakarat gibi kısımları **Add section** ile ekle. Zamanları saniye cinsinden düzenle, sözlerini yaz, **Repeat** ile tekrarla ve oklarla sırala. **Original** ile **Preview order** arasında geçerek karşılaştır. **Keep sections** listeyi saklar. **Apply order** tüm kanalları yalnızca listedeki aralıklardan oluşturur. **Undo** önceki düzeni geri getirir. Sözleri ve bölüm bilgilerini korumak için projeyi Music production içinde `.vmap` olarak kaydet ve orada aç.
+
+### Yüksek ses ve cızırtı
+
+0.7.15'te masaüstü uygulaması yeni kayıtları 24 bit WAV'a yazmadan önce 32 bit kayan noktalı ses üzerinde ölçer. Gerekirse iki kanalı birlikte kısar. Hedef üst sınırlar −2 dBTP ve yaklaşık −16 LUFS’tur. Ayrı enstrümanlar eklenirken toplam seviye de ölçülür. Eski bir dosya tek başına düşük seste bile cızırdıyorsa yeni sürümde tekrar üretmeyi dene. Kayda işlenmiş kırpılma sesi kısmakla düzelmez.
 
 ### Şarkının vokalini değiştirme
 

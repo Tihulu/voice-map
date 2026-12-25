@@ -70,6 +70,13 @@ async function check() {
     assert.equal(await button("Backing").count(),1);
     assert.equal(processors,2);
     console.log("PASS · real separation and OpenVoice preview with an accepted microphone reference");
+    for (const name of ["New vocal", "Backing", "Original", "New mix"]) {
+      await button(name).click();
+      await panel.getByRole("button",{name,exact:true,pressed:true}).waitFor({timeout:6000});
+    }
+    await button("New mix").click();
+    await panel.getByRole("button",{name:"New mix",exact:true,pressed:false}).waitFor({timeout:6000});
+    console.log("PASS · four local audition sources start, switch and stop via the monitor graph");
     await context.setOffline(true);
     const saved = page.waitForEvent("download");
     await run("Save song WAV");
