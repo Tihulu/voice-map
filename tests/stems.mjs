@@ -112,6 +112,9 @@ async function render(settings, { start = 0, channels = 1, silent = false, seam 
   assert.equal(inverse, channels * analyses * stemPlan(settings).length);
   assert(checkpoints > 0);
   const peaks = {};
+  const plan = stemPlan(settings);
+  const full = wide && tracks.length === plan.length && plan.flatMap(r=>r.parts).length === 4;
+  const sum = full && Array.from({length: channels}, () => new Float64Array(frames));
   for (const { name, blob } of tracks) {
     const meta = await inspectWave(blob);
     assert.equal(meta.channels, channels);
@@ -119,8 +122,19 @@ async function render(settings, { start = 0, channels = 1, silent = false, seam 
     assert.equal(meta.rate, 44100);
     const planes = await readFrames(blob, meta, start + 256, 1);
     peaks[name] = planes[0][0];
+    if (full) {
+      const pcm = await readFrames(blob, meta, 0, frames);
+      for (let c = 0; c < channels; c++)
+        for (let i = 0; i < frames; i++) sum[c][i] += pcm[c][i];
+    }
     if (channels === 2) assert(Math.abs(planes[1][0] + peaks[name] / 2) < 0.0001);
     if (start) assert.equal((await readFrames(blob, meta, 256, 1))[0][0], 0);
+  }
+  if (full) for (let c = 0; c < channels; c++) {
+    const expected = new Float64Array(frames);
+    if (!silent) expected[start + 256] = c ? -0.25 : 0.5;
+    if (seam) expected[start - 256] = c ? -0.25 : 0.5;
+    assert.equal(sum[c].findIndex((value, i) => value !== expected[i]), -1, "PCM24 sum");
   }
   return peaks;
 }
@@ -158,6 +172,8 @@ for (const [quality, exponent] of [["fast",2],["detail",2.5],["strong",3]]) {
   assert(Math.abs(individual.Vocals - group.Vocals) < 0.0001);
   assert(Math.abs(Object.values(individual).reduce((a,b)=>a+b) - 0.5) < 0.0001);
   if (quality === "fast") continue;
+  const isolated = await render({mode:"voice",quality});
+  assert(Math.abs(isolated.Vocals - group.Vocals) < 0.0001);
   const start = (quality === "detail" ? 448 : 384) * 1024;
   // Make adjacent windows disagree completely. The last partial window
   // is shorter than the fade and still has to align on both channels.

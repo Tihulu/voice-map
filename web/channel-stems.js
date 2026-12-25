@@ -218,13 +218,14 @@ export function takeWidth(mode = "mix",layers) {
   throw Error("Choose a supported track layout.");
 }
 
-export async function takeTracks(track,mode,options,progress,signal) {
+export async function takeTracks(track,mode,options,progress,signal,stemQuality="detail") {
   signal.throwIfAborted();
   const width = takeWidth(mode);
   if (width === 1) return [track];
   if (!options.separate || (mode === "four" && options.fullStems === false))
     throw Error("Open the desktop app to use this stem layout.");
   const settings = mode === "pair" ? {mode:"pair"} : {mode:"custom",selected:[...parts]};
+  settings.quality = stemQuality;
   const layers = await splitChannel(track,settings,options.separate,progress,signal);
   signal.throwIfAborted();
   const expected = mode === "pair" ? ["Vocals","Instrumental"] : parts;

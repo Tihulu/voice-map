@@ -43,3 +43,5 @@ jobs:
           for suite in stems song-voice web-market arrangement part-check browser-folders model_store jobs; do
             node "tests/$suite.mjs" target/web
           done
+          cargo +1.91.1 build --locked
+          node tests/ui_smoke.cjs target/debug/voice-map

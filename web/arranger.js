@@ -665,7 +665,7 @@ export function createArranger(root, options) {
                 channel.takePath=part.path;
                 group.push(channel);
               }
-            } else group = await takeTracks(t,item.outputMode,options,progress,signal);
+            } else group = await takeTracks(t,item.outputMode,options,progress,signal,item.stemQuality);
             // A second pass can add just one more part to a fixed-seed
             // take. Compare with the already imported parts as well.
             const parts = group.slice(1);

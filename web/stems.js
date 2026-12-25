@@ -172,6 +172,39 @@ function crossfade(planes, previous, count) {
   return tails;
 }
 
+// Round a complete set together to avoid leaving quantization noise in a
+// quiet stem. Route the residual to the loudest estimate with headroom.
+// Never put discarded instruments back into a partial or combined export.
+function quantizeMix(outputs, input, count) {
+  const scale = 8388608;
+  const pcm = x => Math.min(scale - 1, Math.max(-scale, Math.round(x * scale)));
+  const samples = new Int32Array(outputs.length);
+  for (let c = 0; c < input.length; c++) {
+    const planes = outputs.map(out => out[c]);
+    for (let i = 0; i < count; i++) {
+      let delta = pcm(input[c][margin + i]);
+      for (let k = 0; k < planes.length; k++) {
+        samples[k] = pcm(planes[k][i]);
+        delta -= samples[k];
+      }
+      while (delta) {
+        let best = -1;
+        for (let k = 0; k < samples.length; k++) {
+          if (delta > 0 ? samples[k] === scale - 1 : samples[k] === -scale) continue;
+          if (best < 0 || Math.abs(samples[k]) > Math.abs(samples[best])) best = k;
+        }
+        // The target lies within one PCM channel, so at least one of the
+        // estimates must have room in the required direction.
+        if (best < 0) throw Error("Stem level could not be reconciled.");
+        const next = Math.min(scale - 1, Math.max(-scale, samples[best] + delta));
+        delta -= next - samples[best];
+        samples[best] = next;
+      }
+      for (let k = 0; k < planes.length; k++) planes[k][i] = samples[k] / scale;
+    }
+  }
+}
+
 export async function separateStems(track, settings = {}, context) {
   const routes = stemPlan(settings);
   const quality = settings.quality ?? "fast";
@@ -184,6 +217,7 @@ export async function separateStems(track, settings = {}, context) {
   const stride = (quality === "strong" ? 384 : 448) * hop;
   const tails = [];
   const automatic = (settings.mode ?? "auto") === "auto";
+  const complete = routes.reduce((n, route) => n + route.parts.length, 0) === stemNames.length;
   if (routes.length === 1 && routes[0].parts.length === 4)
     return [{ name: "Full mix", blob: track.blob }];
   const { channels, frames } = track.meta;
@@ -244,10 +278,11 @@ export async function separateStems(track, settings = {}, context) {
           }
         }
       }
-      for (let i = 0; i < routes.length; i++) {
-        if (wide) tails[i] = crossfade(outputs[i], tails[i], count);
-        writers[i].append(input, count, outputs[i]);
+      if (wide) {
+        for (let i = 0; i < routes.length; i++) tails[i] = crossfade(outputs[i], tails[i], count);
+        if (complete) quantizeMix(outputs, input, count);
       }
+      for (let i = 0; i < routes.length; i++) writers[i].append(input, count, outputs[i]);
     }
     const result = [];
     for (let i = 0; i < routes.length; i++) {

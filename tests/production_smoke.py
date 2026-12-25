@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory() as work:
     assert midi.read_bytes()[:4] == b"MThd"
     with events.open() as f:
         assert {int(r["midi_note"]) for r in csv.DictReader(f)} == {60, 64, 67, 69}
-    vocal, backing = run("vocals", source=str(narration), mode="stems")
+    vocal, backing = run("vocals", source=str(narration), mode="stems", isolationQuality="detail")
     import struct
 
     def wave_format(path):
@@ -133,6 +133,8 @@ with tempfile.TemporaryDirectory() as work:
     mastered = run("music", mode="master", source=str(vocal), lufs=-14)[0]
     assert wave_format(mastered)[:2] == (48000, 2)
     python = next((root / "data" / "runtime").glob("v2-audio-*/bin/python"))
+    for check in ("isolation.py", "test_layers.py"):
+        subprocess.run([str(python), str(Path(__file__).with_name(check))], env=env, check=True)
     subprocess.run(
         [
             str(python),
