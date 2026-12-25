@@ -8,6 +8,7 @@ const paths = {
   rename: "m4 15 11-11 5 5L9 20l-6 1zM12 7l5 5M14 21h7",
   more: "M5 11a1 1 0 1 1 0 2 1 1 0 1 1 0-2m7 0a1 1 0 1 1 0 2 1 1 0 1 1 0-2m7 0a1 1 0 1 1 0 2 1 1 0 1 1 0-2",
   fill: "M10 3c1 6 2 7 8 8-6 1-7 2-8 9-1-7-2-8-8-9 6-1 7-2 8-8ZM19 2v5m-2.5-2.5h5m-3 11v5m-2.5-2.5h5",
+  sections: "M3 5h7v5H3zM14 5h7v5h-7zM3 14h12v5H3zM19 14h2v5h-2z",
   rangeTool: "M7 3H4v18h3m10-18h3v18h-3M8 11v2m4-5v8m4-6v4",
   open: "M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8z",
   save: "M5 3h12l4 4v14H3V3z M7 3v6h9V3M7 21v-8h10v8",
@@ -76,6 +77,7 @@ export function createView(root, options) {
           ${button("rangeTool","","Draw a region on a clip (R)")}
           ${button("split","Split","Split at playhead (S)")}${button("duplicate","","Duplicate region (⌘/Ctrl D)")}${button("delete","","Delete region (Delete)")}
           ${button("fill", options.fill ? "AI Fill" : "Fill", "Fill the selected range or clip (F)")}
+          ${button("sections","Sections","Song sections and lyrics")}
         </div>
         <div class="daw-buttons">
           <label>Snap<select data-snap aria-label="Snap" title="Snap regions and selections to the grid"><option value="0">Off</option><option value="1">Beat</option><option value="0.5">½ beat</option><option value="0.25">¼ beat</option><option value="bar">Bar</option></select></label>

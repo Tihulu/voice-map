@@ -62,6 +62,17 @@ export async function weights(name, progress, asset = models[name], { persist = 
   signal?.throwIfAborted();
   const [url, sha] = asset;
   const folder = await modelFolder();
+  // A verified, in-memory model can still finish this render if caching
+  // fails. Explicit installs must always report the failed write.
+  async function cacheVerified(bytes) {
+    try { await folder.writeModel(sha,bytes); }
+    catch (error) {
+      signal?.throwIfAborted();
+      if (persist || error.name === "AbortError") throw error;
+      progress?.("Using "+name+" in memory. Could not save it to the models folder.");
+    }
+    signal?.throwIfAborted();
+  }
   if (folder) {
     progress?.("Reading " + name + " from the model folder");
     const stored = await folder.readModel(sha);
@@ -82,7 +93,7 @@ export async function weights(name, progress, asset = models[name], { persist = 
     const bytes=new Uint8Array(await hit.arrayBuffer());
     await verifyModel(bytes,sha);
     signal?.throwIfAborted();
-    if (folder) await folder.writeModel(sha,bytes);
+    if (folder) await cacheVerified(bytes);
     return bytes;
   }
   const res = await fetch(url, {
@@ -115,7 +126,7 @@ export async function weights(name, progress, asset = models[name], { persist = 
   signal?.throwIfAborted();
   if (folder) {
     const data=new Uint8Array(bytes);
-    await folder.writeModel(sha,data);
+    await cacheVerified(data);
     return data;
   }
   try {

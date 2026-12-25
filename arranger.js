@@ -1,11 +1,11 @@
 import { arrangementTransfer, readTransfer } from "./transfer.js";
-import { stemPicker, splitChannel, stemTracks, takeTracks, takeWidth, sameMedia } from "./channel-stems.js";
+import { stemPicker, splitChannel, stemTracks, takeTracks, takeWidth, sameMedia, findRepeatedPart } from "./channel-stems.js";
 import { regionPanel } from "./region-panel.js";
-import { importAudio, peakEnvelope, mixdown, endTime, clamp } from "./media.js";
-import { Transport } from "./transport.js";
+import { importAudio, peakEnvelope, mixdown, endTime, clamp, takeTrim } from "./media.js";
+import { Transport, mountMaster } from "./transport.js";
 import { recorder } from "./recorder.js";
 import { bindTimelineZoom } from "./timeline-zoom.js";
-import { newTrack, splitClip, flatten, cloneTracks, duplicateTrack, channelPlan, packArrangement, unpackArrangement } from "./arrangement.js";
+import { newTrack, splitClip, flatten, cloneTracks, duplicateTrack, channelPlan, packArrangement, unpackArrangement, arrangeSections } from "./arrangement.js";
 import { createView, createTrackMenu, palette, stamp, span, ticks, waveform } from "./arranger-view.js";
 
 const element = (cls, parent, tag = "div") => {
@@ -28,7 +28,7 @@ export function createArranger(root, options) {
   const scroll = $(".daw-scroll"), content = $(".daw-content"), ruler = $(".daw-ruler");
   const lanes = $(".daw-lanes"), head = $(".daw-playhead"), range = $(".daw-range");
   const output = [...root.querySelectorAll(".daw-master i")], status = $(".daw-status");
-  let tracks = [], selected, bpm = 120, meter = 4, title = get("title").value;
+  let tracks = [], sections = [], selected, bpm = 120, meter = 4, title = get("title").value;
   let plan = [], length = 0, extent = 16, drawId = 0, drag, playing, job;
   let version = 0, serial = 0, saved = 0, session = 0, placing = 0;
   let takeQueue = Promise.resolve();
@@ -46,8 +46,46 @@ export function createArranger(root, options) {
     status.classList.toggle("error", !!error);
   }
   const fail = err => say(err.message || String(err), true);
-  let fill, rangeMode = false;
-  const transport = new Transport(() => plan, update, fail);
+  let fill, rangeMode = false, listening, monitorPlan;
+  const transport = new Transport(() => monitorPlan || plan, update, e => {
+    endListen();
+    fail(e);
+  });
+  function pausePlayers() {
+    for (const player of document.querySelectorAll("#production audio, audio.player"))
+      if (!player.paused) player.pause();
+  }
+  // Keep the normal plan intact for WAV exports. Preserve every scheduled
+  // clip during A/B switches and change only the temporary monitor gains.
+  function refreshPlan() {
+    plan = flatten(tracks);
+    if (listening && !tracks.includes(listening)) listening = null;
+    const ids = listening && new Set(listening.clips.map(c => c.id));
+    monitorPlan = ids && plan.map(c => ({...c, mute:!ids.has(c.id), solo:false}));
+  }
+  function endListen() {
+    if (!listening) return;
+    listening = monitorPlan = null;
+    updateStrips();
+    if (!job) say(hint);
+  }
+  function pause(rewind = false) {
+    transport.pause(rewind);
+    endListen();
+  }
+  function listen(t) {
+    if (recording() || drag || job?.opening || !tracks.includes(t) || !t.clips.length) return;
+    if (listening === t) return pause();
+    fill.stop();
+    pausePlayers();
+    listening = t;
+    syncMix();
+    if (!job) say("Listening only to " + t.name + " · Press headphones again to stop");
+    if (!transport.playing) transport.play().then(() => {
+      if (listening === t && !transport.playing) endListen();
+    }).catch(e => { endListen(); fail(e); });
+  }
+  mountMaster(get("add"));
   const zoom = bindTimelineZoom({
     timeline: scroll, transport, duration: () => extent, queue, cancelDrag,
     ruler, content, menu: get("zoom"), zoomRange: get("focus"),
@@ -56,12 +94,12 @@ export function createArranger(root, options) {
   const recording = recorder({
     button: get("record"), other: null, report: say,
     busy: () => !!job || !!fill?.busy(),
-    pause: () => { trackMenu.close(); fill?.stop(); transport.pause(); recordStart = transport.position; },
+    pause: () => { trackMenu.close(); fill?.stop(); pause(); recordStart = transport.position; },
     onTake: file => addFiles([file], recordStart),
   });
   const unsaved = () => saved !== version && !!tracks.length;
-  const busy = () => !!placing || recording() || !!job || unsaved() || fill.busy();
-  const snapshot = () => ({tracks:cloneTracks(tracks), selected, bpm, meter, title, version});
+  const busy = () => !!placing || recording() || !!job || unsaved() || fill.busy() || song.open;
+  const snapshot = () => ({tracks:cloneTracks(tracks), sections, selected, bpm, meter, title, version});
   function mark(prev = snapshot()) {
     undo.push(prev);
     if (undo.length > 50) undo.shift();
@@ -72,7 +110,7 @@ export function createArranger(root, options) {
   function history(from,to) {
     if (!from.length || drag || job?.opening) return;
     to.push(snapshot());
-    ({tracks, selected, title, bpm, meter, version} = from.pop());
+    ({tracks, sections, selected, title, bpm, meter, version} = from.pop());
     render();
   }
   function state() {
@@ -86,6 +124,7 @@ export function createArranger(root, options) {
     }
     get("record").disabled = !!job || fill?.busy();
     get("open").disabled = !!job || fill?.busy() || recording();
+    get("sections").disabled = !length || !!job || fill?.busy() || recording();
     get("cancel").hidden = !job || !!job.writing;
   }
   function select(id) {
@@ -104,8 +143,8 @@ export function createArranger(root, options) {
     trackMenu.close();
     cancelDrag();
     fill?.stop();
-    if (transport.playing && !keepPlayback) transport.pause();
-    plan = flatten(tracks);
+    if (!keepPlayback && (transport.playing || listening)) pause();
+    refreshPlan();
     if (keepPlayback) transport.syncTracks();
     length = endTime(plan);
     const bar = meter*beat();
@@ -122,6 +161,7 @@ export function createArranger(root, options) {
     clips.clear();
     strips.clear();
     tracks.forEach(makeTrack);
+    updateStrips();
     if (!length) zoom.reset();
     for (const key of ["play","loop","stop","home","zoom"]) get(key).disabled = !length;
     if (!job && !recording()) say(length ? hint : "Local audio  ·  24-bit stereo export  ·  44.1 kHz");
@@ -130,11 +170,16 @@ export function createArranger(root, options) {
     queue();
   }
   function syncMix() {
-    plan = flatten(tracks);
+    refreshPlan();
     transport.levels();
+    updateStrips();
+  }
+  function updateStrips() {
     const solo = tracks.some(t=>t.solo);
     for (const [t,strip] of strips) {
-      strip.classList.toggle("is-muted", t.mute || (solo && !t.solo));
+      strip.classList.toggle("is-muted", listening ? listening !== t : t.mute || (solo && !t.solo));
+      strip.classList.toggle("is-listening", listening === t);
+      pressed(strip.querySelector("[data-listen]"), listening === t);
       for (const key of ["mute","solo"]) pressed(strip.querySelector("[data-"+key+"]"), t[key]);
     }
   }
@@ -239,7 +284,6 @@ export function createArranger(root, options) {
     const row = element("daw-track",lanes), color = palette[t.color];
     row.dataset.track = t.id;
     row.style.setProperty("--color",color);
-    row.classList.toggle("is-muted",t.mute || (tracks.some(v=>v.solo) && !t.solo));
     strips.set(t,row);
     const strip = element("laneHead daw-strip",row);
     const top = element("daw-channel",strip);
@@ -255,6 +299,7 @@ export function createArranger(root, options) {
       mark();
       name.title = t.name = value;
       menu.setAttribute("aria-label","Track actions for " + value);
+      phones.setAttribute("aria-label","Listen only to " + value);
     };
     name.onkeydown = e => {
       if (e.isComposing || !["Enter","Escape"].includes(e.key)) return;
@@ -265,6 +310,13 @@ export function createArranger(root, options) {
       name.blur();
       menu.focus({preventScroll:true});
     };
+    const phones = element("daw-switch",top,"button");
+    phones.dataset.listen = "";
+    phones.type = "button";
+    phones.title = "Listen to this track only · Press again to stop";
+    phones.setAttribute("aria-label","Listen only to " + t.name);
+    phones.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16v-4a9 9 0 0 1 18 0v4M3 14h5v7H6a3 3 0 0 1-3-3zM21 14h-5v7h2a3 3 0 0 0 3-3z"/></svg>';
+    phones.onclick = () => listen(t);
     for (const key of ["mute","solo"]) {
       const b = element("daw-switch",top,"button");
       b.dataset[key] = "";
@@ -273,14 +325,14 @@ export function createArranger(root, options) {
       b.title = key === "mute" ? "Mute track" : "Solo track";
       b.setAttribute("aria-label",b.title);
       pressed(b,t[key]);
-      b.onclick = () => { mark(); t[key] = !t[key]; syncMix(); };
+      b.onclick = () => { endListen(); mark(); t[key] = !t[key]; syncMix(); };
     }
     const menu = trackMenu.attach(strip,t);
     for (const key of ["gain","pan"]) {
       const group = element("daw-fader",strip,"label"), pan = key === "pan";
       element("",group,"span").textContent = pan ? "Pan" : "Vol";
       const input = element("",group,"input");
-      Object.assign(input,{type:"range", min:pan?-1:-60, max:pan?1:12, step:pan ? .01 : .5, value:t[key]});
+      Object.assign(input,{type:"range", min:pan?-1:-60, max:pan?1:12, step:pan ? .01 : .1, value:t[key]});
       input.title = pan ? "Stereo balance" : "Channel gain";
       const value = element("",group,"output");
       const show = () => value.textContent = pan ? (t.pan ? (t.pan<0?"L ":"R ")+Math.round(Math.abs(t.pan)*100) : "C") : t.gain.toFixed(1)+" dB";
@@ -320,6 +372,7 @@ export function createArranger(root, options) {
     head.style.left = `calc(var(--strip) + (100% - var(--strip)) * ${pos/extent})`;
     if (playing !== !!transport.playing) {
       playing = !!transport.playing;
+      if (!playing && !transport.loop && pos >= transport.end) endListen();
       const play = get("play");
       pressed(play,playing);
       play.innerHTML = playIcon(playing);
@@ -405,7 +458,7 @@ export function createArranger(root, options) {
     if (!d.moved && Math.abs(e.clientX-d.x)<4) return;
     if (!d.moved) {
       d.moved = true;
-      transport.pause();
+      pause();
       d.prev = snapshot();
     }
     if (!d.item) {
@@ -483,14 +536,17 @@ export function createArranger(root, options) {
   for (const action of ["split","duplicate","delete"]) get(action).onclick = () => edit(action);
   get("undo").onclick = () => history(undo,redo);
   get("redo").onclick = () => history(redo,undo);
-  get("clear").onclick = () => { transport.pause(); transport.range = null; update(); };
+  get("clear").onclick = () => { pause(); transport.range = null; update(); };
   get("play").onclick = () => {
     if (recording()) return;
     fill.stop();
-    if (transport.playing) transport.pause();
-    else transport.play().catch(fail);
+    if (transport.playing || listening) pause();
+    else {
+      pausePlayers();
+      transport.play().catch(fail);
+    }
   };
-  get("stop").onclick = () => { fill.stop(); transport.pause(true); };
+  get("stop").onclick = () => { fill.stop(); pause(true); };
   get("home").onclick = () => transport.seek(transport.range?.from || 0).catch(fail);
   get("loop").onclick = () => {
     const resume = transport.playing;
@@ -517,7 +573,7 @@ export function createArranger(root, options) {
     const controller = new AbortController();
     job = {controller, opening};
     if (opening) {
-      transport.pause();
+      pause();
       $(".daw-transport").inert = $(".daw-edit").inert = scroll.inert = get("title").inert = true;
     }
     state();
@@ -535,10 +591,15 @@ export function createArranger(root, options) {
     }
   }
   get("cancel").onclick = () => job?.controller.abort();
-  function add(newTracks, keepPlayback = false) {
+  function add(newTracks, keepPlayback = false, muteSources) {
     if (!newTracks.length) throw Error("No tracks to import.");
     if (plan.length+newTracks.length > limit) throw Error("A project supports up to 256 regions.");
     mark();
+    if (muteSources?.size) for (const t of tracks) {
+      if (!muteSources.has(t.takeSource)) continue;
+      t.mute = true;
+      t.solo = false;
+    }
     tracks.push(...newTracks);
     if (!fill.isOpen()) selected = newTracks[0].clips[0].id;
     render(keepPlayback);
@@ -603,6 +664,34 @@ export function createArranger(root, options) {
                 group.push(channel);
               }
             } else group = await takeTracks(t,item.outputMode,options,progress,signal);
+            // A second pass can add just one more part to a fixed-seed
+            // take. Compare with the already imported parts as well.
+            const parts = group.slice(1);
+            if (item.outputMode==="layers") {
+              for (const part of item.layers) {
+                const prior = tracks.find(track=>track.takePath===part.path);
+                if (prior?.clips.length===1) parts.push(prior);
+              }
+            }
+            if (parts.length > 1) {
+              // A valid isolated voice can equal a speech-only source. For
+              // ordinary two/four-way splits compare only sibling stems.
+              if (item.outputMode==="layers") parts.unshift(group[0]);
+              progress("Comparing the separated parts");
+              const match = await findRepeatedPart(parts,signal);
+              if (match) throw Error(parts[match.second].name+" sounds nearly identical to "+
+                parts[match.first].name+". Choose a different separation in Latest takes.");
+            }
+            for (const part of group) part.takeSource = item.path;
+            // Check each take before alternatives are muted. A guide that is
+            // already muted contributes neither audio nor gain to the group.
+            const trim = await takeTrim(flatten(group), n=>progress("Checking levels",n), signal);
+            if (trim < 0) for (const channel of group) {
+              if (channel.mute) continue;
+              if (channel.gain + trim < -60)
+                throw Error("This take is too loud for the available fader range.");
+              channel.gain += trim;
+            }
             ready.push(group);
             color += group.length;
           } catch (error) {
@@ -621,13 +710,13 @@ export function createArranger(root, options) {
           const prior=tracks.find(t=>t.takePath===(item.key || item.path));
           if (prior && item.outputMode!=="layers") return [];
           const alternate=tracks.some(t=>t.takeSource===item.path && t.takePath!==(item.key || item.path));
-          if (item!==unique[0] || alternate || (prior && !prior.mute))
+          if (!item.replaceLayout && (item!==unique[0] || alternate || (prior && !prior.mute)))
             for (const t of group) t.mute=true;
           return group.filter(t=>!t.takePath || !hasTake(t.takePath));
         });
         if (!next.length) return "Music already in the arrangement.";
         if (tracks.length+next.length>limit) throw Error("A project supports up to 256 tracks.");
-        add(next, true);
+        add(next, true, new Set(fresh.filter(item=>item.replaceLayout).map(item=>item.path)));
         added = next.length;
         reveal(next[0]);
         if (width>fresh.length) return "Added "+added+" tracks · Original mixes muted · Undo to remove";
@@ -665,7 +754,7 @@ export function createArranger(root, options) {
       signal.throwIfAborted();
       fill.reset();
       session++;
-      ({tracks,title,bpm,meter} = next);
+      ({tracks,title,bpm,meter,sections = []} = next);
       version = saved = ++serial;
       undo.length = redo.length = 0;
       transport.range = null;
@@ -684,7 +773,7 @@ export function createArranger(root, options) {
     const sources = channel ? channelPlan(channel) : plan, duration = length;
     return run(mix ? "Mixing…" : "Saving…",async signal => {
       const blob = mix ? await mixdown(sources,0,duration,n=>say("Mixing · "+Math.round(n*100)+"%"),signal)
-        : packArrangement(tracks,{title,bpm,meter},signal);
+        : packArrangement(tracks,{title,bpm,meter,sections},signal);
       signal.throwIfAborted();
       job.writing = true;
       state();
@@ -719,7 +808,7 @@ export function createArranger(root, options) {
   }
   if (options.copy) get("copy").onclick = () => receive(options.copy()).catch(fail);
   fill = regionPanel({
-    root, get, options, message:say, pause:()=>transport.pause(), onState:state,
+    root, get, options, message:say, pause:()=>{ pausePlayers(); pause(); }, onState:state,
     session:()=>({tracks,item:clips.get(selected),range:transport.range,bpm,meter,
       blocked:!!(drag || recording() || job?.opening)}),
     commit(next,id,r) {
@@ -732,6 +821,33 @@ export function createArranger(root, options) {
       render();
     },
   });
+  const song = songEditor(root, get, {
+    session: () => ({tracks, sections, length, range:transport.range, version}),
+    save(next, revision) {
+      if (revision !== version || job || recording() || fill.busy() || drag)
+        throw Error("The arrangement changed. Close Sections and review the current audio first.");
+      if (!next.tracks && JSON.stringify(next.sections) === JSON.stringify(sections)) return;
+      mark();
+      sections = next.sections;
+      if (next.tracks) {
+        tracks = next.tracks;
+        transport.range = null;
+        transport.pause(true);
+        zoom.reset();
+        render();
+      }
+      say(next.tracks ? "Applied song order to all tracks. Undo restores the previous arrangement."
+        : "Sections updated. Save the project to keep the lyrics and time ranges.");
+    },
+  });
+  get("sections").onclick = () => {
+    if (!length || job || drag || recording() || fill.busy()) return;
+    trackMenu.close();
+    fill.close();
+    pausePlayers();
+    pause();
+    song.show();
+  };
   if (options.tools) get("tools").onclick = options.tools;
   if (options.close) get("close").onclick = options.close;
   // Keep the ruler drag and the first finger of a pinch transactional even
@@ -747,7 +863,7 @@ export function createArranger(root, options) {
     addFiles([...e.dataTransfer.files]);
   };
   document.addEventListener("keydown", e => {
-    if (!root.getClientRects().length || root.querySelector(".daw-stems[open]") || e.target.closest("input,textarea,select,summary,[contenteditable=true]") ||
+    if (!root.getClientRects().length || song.open || root.querySelector(".daw-stems[open]") || e.target.closest("input,textarea,select,summary,[contenteditable=true]") ||
         e.altKey || job?.opening || (options.blockKeys?.())) return;
     const key = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
     if (key==="escape" && fill.isOpen()) {
@@ -765,5 +881,209 @@ export function createArranger(root, options) {
   });
   render();
   return { busy, recording, receive, addFiles, addTakes, hasTake, sessionId:()=>session, refresh:queue, closeFill:fill.close,
-    pause:()=>{ trackMenu.close(); fill.stop(); transport.pause(); }, toolsButton:get("tools") };
+    pause:()=>{ trackMenu.close(); fill.stop(); song.stop(); pause(); }, toolsButton:get("tools") };
+}
+
+// A draft holds time ranges, words and order only. Preview uses the same
+// frame-accurate edit as Apply and leaves the original clips untouched.
+function songEditor(root, get, {session, save}) {
+  const box = element("daw-song", root, "dialog");
+  box.setAttribute("aria-label", "Song sections and lyrics");
+  box.innerHTML = `
+    <div class="song-head">
+      <h2>Song sections</h2>
+      <button data-song-close type="button" aria-label="Close song sections">×</button>
+    </div>
+    <p>Choose a section, set its source times and add lyrics. Repeat or reorder sections across every track.</p>
+    <div class="song-add">
+      <select data-song-type aria-label="New section type">
+        <option>Verse</option><option>Chorus</option><option>Intro</option><option>Pre-chorus</option>
+        <option>Bridge</option><option>Instrumental</option><option>Outro</option>
+      </select>
+      <button data-song-add>Add section</button>
+      <span data-song-range></span>
+    </div>
+    <div class="song-work">
+      <div class="song-list" data-song-list aria-label="Song order"></div>
+      <div data-song-fields>
+        <label>Section name<input type="text" data-song-name maxlength="64" required></label>
+        <div class="song-times">
+          <label>From (seconds)<input type="number" min="0" step="any" data-song-from required></label>
+          <label>To (seconds)<input type="number" min="0" step="any" data-song-to required></label>
+        </div>
+        <label>Lyrics or notes<textarea data-song-lyrics maxlength="4000" rows="5"
+          placeholder="Write or paste the words for this section…"></textarea></label>
+        <div class="song-actions">
+          <button data-song-up aria-label="Move section up" title="Move up">↑</button>
+          <button data-song-down aria-label="Move section down" title="Move down">↓</button>
+          <button data-song-repeat>Repeat</button>
+          <button data-song-delete>Remove</button>
+        </div>
+      </div>
+      <div data-song-empty>Drag on the ruler before opening Sections to start with a time range. You can also add the full song and edit its start and end here.</div>
+    </div>
+    <div class="song-actions song-playback">
+      <button data-song-original>Original</button>
+      <button data-song-preview>Preview order</button>
+      <span data-song-time></span>
+    </div>
+    <div data-song-now></div>
+    <p data-song-status role="status"></p>
+    <p>Keep sections saves the list in this session. Apply order replaces the timeline with only the listed ranges. You can undo either edit.</p>
+    <div class="song-actions">
+      <button data-song-copy>Copy lyrics</button>
+      <button data-song-save>Keep sections</button>
+      <button data-song-apply>Apply order</button>
+    </div>`;
+  const field = key => get("song-" + key);
+  mountMaster(field("close"));
+  const list = field("list"), status = field("status");
+  const keys = ["name","from","to","lyrics"];
+  let draft, source, index, mode, preview = [], markers = [];
+  const fail = e => { status.textContent = e.message || String(e); };
+  const audition = new Transport(() => preview, () => {
+    const active = audition.playing;
+    const time = audition.position;
+    field("original").textContent = active && mode === "original" ? "Stop" : "Original";
+    field("preview").textContent = active && mode === "preview" ? "Stop" : "Preview order";
+    field("time").textContent = active ? stamp(time) : "";
+    const now = active && markers.find(m => time >= m.from && time < m.to);
+    const text = now ? [now.name,now.lyrics].filter(Boolean).join(" · ") : "";
+    if (field("now").textContent !== text) field("now").textContent = text;
+  }, fail);
+  function stop() {
+    audition.pause(true);
+    preview = markers = [];
+  }
+  function change(fn) {
+    return () => {
+      stop();
+      status.textContent = "";
+      try { fn(); } catch (e) { fail(e); }
+    };
+  }
+  function caption(row, i) {
+    row.textContent = (i+1) + " · " + (draft[i].name.trim() || "Untitled");
+    const {from,to} = draft[i];
+    element("", row, "small").textContent = Number.isFinite(from) && Number.isFinite(to)
+      ? stamp(from) + " – " + stamp(to) : "Enter both times";
+  }
+  function showRow(next) {
+    index = next;
+    const item = draft[index];
+    list.replaceChildren();
+    draft.forEach((s,i) => {
+      const row = element("",list,"button");
+      row.dataset.songRow = i;
+      pressed(row, i === index);
+      caption(row,i);
+      row.onclick = change(() => showRow(i));
+    });
+    field("fields").hidden = !item;
+    field("empty").hidden = !!item;
+    for (const key of ["preview","apply","copy"]) field(key).disabled = !item;
+    field("repeat").disabled = field("add").disabled = draft.length >= 64;
+    field("up").disabled = index <= 0;
+    field("down").disabled = index >= draft.length-1;
+    if (!item) return;
+    for (const key of keys) {
+      const input = field(key);
+      input.value = item[key];
+      input.oninput = () => {
+        if (audition.playing) stop();
+        status.textContent = "";
+        item[key] = input.type === "number" ? input.valueAsNumber : input.value;
+        if (key !== "lyrics") caption(list.children[index],index);
+      };
+    }
+    list.children[index].scrollIntoView({block:"nearest"});
+  }
+  function validated() {
+    return draft.map((s,i) => {
+      if (!s.name.trim() || !Number.isFinite(s.from) || !Number.isFinite(s.to) ||
+          s.from < 0 || s.to <= s.from || s.to > 86400) {
+        showRow(i);
+        throw Error("Check section " + (i+1) + ". Enter a name and increasing times between 0 and 86400 seconds.");
+      }
+      return {...s, name:s.name.trim()};
+    });
+  }
+  function arrange() {
+    const rows = validated();
+    if (rows.some(s => s.to > source.length + 0.0001))
+      throw Error("A section extends beyond the source. The current timeline ends at " + stamp(source.length) + ".");
+    return arrangeSections(source.tracks, rows);
+  }
+  field("add").onclick = change(() => {
+    const {from, to} = source.range || {from:0,to:Math.min(source.length,86400)};
+    draft.push({name:field("type").value,from,to,lyrics:""});
+    showRow(draft.length-1);
+  });
+  field("repeat").onclick = change(() => {
+    draft.splice(index+1, 0, {...draft[index]});
+    showRow(index+1);
+  });
+  for (const [key,step] of [["up",-1],["down",1]]) field(key).onclick = change(() => {
+    const [item] = draft.splice(index,1);
+    draft.splice(index+step,0,item);
+    showRow(index+step);
+  });
+  field("delete").onclick = change(() => {
+    draft.splice(index,1);
+    showRow(Math.min(index,draft.length-1));
+  });
+  for (const key of ["original","preview"]) field(key).onclick = () => {
+    const same = mode === key && audition.playing;
+    change(() => {
+      if (same) return;
+      const next = key === "original" ? source : arrange();
+      preview = flatten(next.tracks);
+      markers = next.sections;
+      mode = key;
+      audition.play().catch(fail);
+    })();
+  };
+  field("copy").onclick = async () => {
+    try {
+      const text = validated().map(s => "["+s.name+"]\n"+s.lyrics).join("\n\n");
+      await navigator.clipboard.writeText(text);
+      status.textContent = "Copied the sections and lyrics.";
+    } catch (e) { fail(e); }
+  };
+  for (const key of ["save","apply"]) field(key).onclick = change(() => {
+    save(key === "apply" ? arrange() : {sections:validated()}, source.version);
+    box.close();
+  });
+  const cancel = () => {
+    if (JSON.stringify(source.sections) !== JSON.stringify(draft) &&
+        !confirm("Discard the edits to this section list?")) return;
+    stop();
+    box.close();
+  };
+  field("close").onclick = cancel;
+  box.oncancel = e => { e.preventDefault(); cancel(); };
+  box.onclose = () => {
+    if (!box.open) {
+      stop();
+      draft = source = null;
+      list.replaceChildren();
+      for (const key of keys) {
+        field(key).value = "";
+        field(key).oninput = null;
+      }
+    }
+  };
+  return {
+    stop, get open() { return box.open; },
+    show() {
+      source = session();
+      draft = source.sections.map(s=>({...s}));
+      status.textContent = "";
+      field("range").textContent = source.range
+        ? stamp(source.range.from)+" – "+stamp(source.range.to)
+        : "Full timeline · "+stamp(source.length);
+      box.showModal();
+      showRow(0);
+    },
+  };
 }

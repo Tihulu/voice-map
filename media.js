@@ -402,35 +402,63 @@ export async function mixRange(tracks, first, count, rate = MIX_RATE, signal) {
   }
   return planes;
 }
-export async function mixdown(tracks, from, to, onProgress, signal) {
-  const first = Math.round(from * MIX_RATE),
-    length = Math.round(to * MIX_RATE) - first;
-  if (length <= 0) throw Error("Select audio to export.");
-  pcmHeader(MIX_RATE, 2, length);
-  // Freeze both passes at the same fader settings. Do not copy peak maps,
-  // undo history, transcripts or references into the export worker.
-  tracks = tracks.map(({ blob, meta, start, gain, pan, mute, solo }) =>
-    ({ blob, meta, start, gain, pan, mute, solo }));
-  const job = backgroundMedia(
-    length * tracks.length, { op: "mix", tracks, from, to }, signal, onProgress,
-  );
-  if (job) return job;
+// Keep one set of fader settings for every block. Avoid copying peak maps,
+// undo history, transcripts or references into the media worker.
+const mixSnapshot = tracks => tracks.map(({ blob, meta, start, gain, pan, mute, solo }) =>
+  ({ blob, meta, start, gain, pan, mute, solo }));
+const mixBlock = 65536;
+async function mixPeak(tracks, first, length, onProgress, signal) {
   let peak = 0;
-  const block = 65536;
-  // One project-wide gain preserves the fader balance and avoids clipped exports.
-  for (let pos = 0; pos < length; pos += block) {
+  for (let pos = 0; pos < length; pos += mixBlock) {
     signal?.throwIfAborted();
     const x = await mixRange(
       tracks,
       first + pos,
-      Math.min(block, length - pos),
+      Math.min(mixBlock, length - pos),
       MIX_RATE, signal,
     );
     for (const ch of x)
       for (let i = 0; i < ch.length; i++)
         peak = Math.max(peak, Math.abs(ch[i]));
-    onProgress?.(0.5 * Math.min(1, (pos + block) / length));
+    onProgress?.(Math.min(1, (pos + mixBlock) / length));
   }
+  signal?.throwIfAborted();
+  return peak;
+}
+
+// Measure the actual stereo sum at the playback rate. Keep 3 dB of headroom
+// on a new take without boosting quiet material or changing its stereo image.
+export async function takeTrim(tracks, onProgress, signal) {
+  signal?.throwIfAborted();
+  const solo = tracks.some(t => t.solo);
+  tracks = mixSnapshot(tracks.filter(t => !t.mute && (!solo || t.solo)));
+  if (!tracks.length) return 0;
+  const length = Math.max(...tracks.map(t =>
+    Math.round(t.start * MIX_RATE) + Math.round(duration(t) * MIX_RATE)));
+  const job = backgroundMedia(
+    length * tracks.length, { op: "takeTrim", tracks }, signal, onProgress,
+  );
+  if (job) return job;
+  const peak = await mixPeak(tracks, 0, length, onProgress, signal);
+  if (!Number.isFinite(peak)) throw Error("The generated take exceeds the mixer range.");
+  if (peak <= 10 ** (-3 / 20)) return 0;
+  // Round down to the next fader step so the result stays below the ceiling.
+  return Math.floor((-3 - 20 * Math.log10(peak)) * 10) / 10;
+}
+
+export async function mixdown(tracks, from, to, onProgress, signal) {
+  const first = Math.round(from * MIX_RATE),
+    length = Math.round(to * MIX_RATE) - first;
+  if (length <= 0) throw Error("Select audio to export.");
+  pcmHeader(MIX_RATE, 2, length);
+  tracks = mixSnapshot(tracks);
+  const job = backgroundMedia(
+    length * tracks.length, { op: "mix", tracks, from, to }, signal, onProgress,
+  );
+  if (job) return job;
+  // One project-wide gain preserves the fader balance and avoids clipped exports.
+  const block = mixBlock;
+  const peak = await mixPeak(tracks, first, length, n => onProgress?.(0.5 * n), signal);
   const scale = Math.min(1, 0.999 / Math.max(peak, 1e-12)),
     writer = new WaveWriter(MIX_RATE, 2);
   for (let pos = 0; pos < length; pos += block) {
