@@ -34,6 +34,7 @@ jobs:
           node tests/group.mjs target/web
           node tests/stems.mjs target/web
           node tests/song-voice.mjs target/web
+          node tests/reference-recorder.mjs target/web
           node tests/words.mjs target/web
       - name: Publish the built site to the GitHub Pages branch
         env:

@@ -1,0 +1,58 @@
+name: Test singer replacement with Chromium, microphone input and offline models
+on:
+  push:
+    branches: [studio-0.7.14-checks]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build browser studio
+        env:
+          RUSTUP_TOOLCHAIN: 1.91.1
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown
+          python3 packaging/build-web.py
+      - name: Exercise browser import, mixing, transposition and project round-trip
+        run: |
+          python3 tests/web_studio.py target/web
+          python3 tests/tune_smoke.py target/web
+          node tests/jobs.mjs target/web
+          node tests/responsive.mjs target/web
+          node tests/repair_smoke.mjs target/web
+          node tests/studio_voice.mjs target/web
+          node tests/browser-folders.mjs target/web
+          node tests/aiff.mjs target/web
+          node tests/group.mjs target/web
+          node tests/stems.mjs target/web
+          node tests/song-voice.mjs target/web
+          node tests/reference-recorder.mjs target/web
+          node tests/words.mjs target/web
+          node tests/arrangement.mjs target/web
+          node tests/bridge.cjs
+      - name: Select two excerpts from the existing speaker test fixture
+        run: |
+          curl -fsSL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav -o /tmp/four.wav
+          python3 - <<'PY'
+          import wave
+          with wave.open('/tmp/four.wav') as src:
+              rate = src.getframerate()
+              assert src.getnchannels()==1 and src.getsampwidth()==2
+              for name,start,seconds in [('source',0,7),('target',32.2,3)]:
+                  src.setpos(round(start*rate))
+                  pcm=src.readframes(seconds*rate)
+                  assert len(pcm)==seconds*rate*2
+                  with wave.open('/tmp/'+name+'.wav','wb') as out:
+                      out.setparams(src.getparams())
+                      out.writeframes(pcm)
+          PY
+      - name: Preview online and export offline in Chrome
+        run: |
+          npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          python3 -m http.server 8431 --bind 127.0.0.1 --directory target/web >/dev/null 2>&1 &
+          trap 'kill "$!"' EXIT
+          for i in {1..20}; do curl -fsS http://127.0.0.1:8431/ >/dev/null && break || sleep 1; done
+          LOCAL_CHECK=1 CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/qa/node_modules" node tests/singer_live.cjs

@@ -3,7 +3,8 @@ import { initMarket, marketBusy } from "./market.js";
 import { JobQueue } from "./jobs.js";
 import { jobTray } from "./job-tray.js";
 import { stemPanel, removeMusic, setStemMode } from "./stem-panel.js";
-import { replaceSinger, singerMix } from "./song-voice.js";
+import { createSingerCache, replaceSinger, singerMix } from "./song-voice.js";
+import { referenceRecorder } from "./reference-recorder.js";
 import { transcriptPanel, closeTranscript, followTranscript, useBrowserWhisper } from "./transcript.js";
 import { cutTranscript } from "./words.js";
 import { bounds, fits, patch } from "./edits.js";
@@ -77,6 +78,8 @@ let tracks = [],
   dirty = false;
 const references = new Map();
 const songOutputs = new WeakMap();
+const singerCache = createSingerCache();
+window.addEventListener("pagehide", () => singerCache.clear());
 let songTrackId;
 const transport = new Transport(() => tracks, updateClock, showError);
 let cancelClipMove;
@@ -477,6 +480,9 @@ function previewSource(t, signal) {
           Math.round((jobFor(signal).cursor - t.start) * t.meta.rate),
         ),
       );
+  // The cut itself gets a new Blob each time. Identify the excerpt by its
+  // position in the immutable input, using the cursor captured at submission.
+  jobFor(signal).previewFirst = pos;
   return clipPart(t, pos, pos + length, signal);
 }
 const pairRow = (...els) => {
@@ -1763,6 +1769,7 @@ async function openSession(file) {
       );
     }
     signal.throwIfAborted();
+    singerCache.clear();
     references.clear();
     for (const t of p.tracks)
       if (t.reference) {
@@ -1974,6 +1981,7 @@ function removeTrack(t) {
   rememberSelection();
   transport.pause();
   tracks.splice(index, 1);
+  if (!tracks.length) singerCache.clear();
   references.delete(t.id);
   for (const [id, ref] of references)
     if (ref.id === t.id) references.set(id, {...ref, id:undefined, file:true});
@@ -2358,7 +2366,7 @@ function openSinger(t) {
   $("panel").querySelector('.toggleRow [aria-pressed="true"]')?.focus({preventScroll:true});
 }
 function singerActions(p, t, convert, { settings, resources }) {
-  const output = songOutputs.get(t) || { saveOnly: true, muteReference: true, vocalDb: 0 };
+  const output = songOutputs.get(t) || { type: "wav", muteReference: true, vocalDb: 0 };
   songOutputs.set(t, output);
   function referenceTrack(ref) {
     if (!ref) return;
@@ -2367,10 +2375,8 @@ function singerActions(p, t, convert, { settings, resources }) {
     const matches = tracks.filter(x => x !== t && x.blob === ref.blob);
     if (matches.length === 1) return matches[0];
   }
-  const mute = check("Mute the reference track when done", output.muteReference, v => { output.muteReference = v; });
-  mute.hidden = output.saveOnly;
   const options = (preview = false) => {
-    const edit = !preview && !output.saveOnly;
+    const edit = !preview && output.type === "edit";
     if (edit && tracks.length > 254) throw Error("Make room for two new tracks before replacing the singer.");
     const config = settings();
     const ref = referenceTrack(config.target);
@@ -2378,52 +2384,82 @@ function singerActions(p, t, convert, { settings, resources }) {
     const muteRef = edit && output.muteReference ? ref : undefined;
     return {
       targets: muteRef ? [t, muteRef] : [t], wholeTrack: true, resources,
-      settings: { ...config, saveOnly: output.saveOnly, songName: t.name, muteRefId: muteRef?.id, vocalDb: output.vocalDb },
+      settings: {
+        ...config, outputType: output.type, songName: t.name,
+        muteRefId: muteRef?.id, vocalDb: output.vocalDb,
+      },
     };
   };
-  const render = (source, signal) =>
-    replaceSinger(source, signal, jobFor(signal).settings, processAudio, convert);
-  const preview = audition(t, async (source, signal) =>
-    singerMix(await render(source, signal), source, signal), "New mix", () => options(true));
-  const applyLabel = () => output.saveOnly ? "Save song WAV" : "Replace singer";
-  const apply = button(applyLabel(), () =>
+  function renderSong(source, signal) {
+    const job = jobFor(signal);
+    return replaceSinger(source, signal, job.settings, processAudio, convert, {
+      cache: singerCache, original: t.blob, device: job.device,
+      preview: job.previewFirst !== undefined, first: job.previewFirst,
+      onReuse: () => updateJob(signal, "Reusing separated tracks. Converting vocal…"),
+    });
+  }
+  const preview = audition(t, async (source, signal) => {
+    const parts = await renderSong(source, signal);
+    const mix = await singerMix(parts, source, signal);
+    return [
+      { previewLabel: "New mix", blob: mix },
+      { previewLabel: "New vocal", blob: parts[0].blob },
+      { previewLabel: "Backing", blob: parts[1].blob },
+    ];
+  }, "New mix", () => options(true));
+  preview.classList.add("singerPreview");
+  const apply = button("", () =>
     work("Replacing singer…", async (signal, job) => {
-      const { songName, saveOnly, muteRefId } = job.settings;
+      const { songName, outputType, muteRefId, vocalDb } = job.settings;
       const source = media(t);
-      const parts = await render(source, signal);
-      if (saveOnly) {
-        const wav = await singerMix(parts, source, signal, n => updateJob(signal, "Mixing song…", n));
+      const parts = await renderSong(source, signal);
+      if (outputType !== "edit") {
+        // Leave the isolated vocal at the engine's original rate and bit depth.
+        const vocal = outputType === "vocal";
+        const wav = vocal ? parts[0].blob
+          : await singerMix(parts, source, signal, n => updateJob(signal, "Mixing song…", n));
         signal.throwIfAborted();
-        const name = await download(wav, filename(songName).slice(0, 83) + "-new-singer.wav", signal);
+        const suffix = vocal ? "-new-vocal.wav" : "-new-singer.wav";
+        const name = await download(wav, filename(songName).slice(0, 83) + suffix, signal);
         return "Saved " + name + ". Your session is unchanged.";
       }
       for (const part of parts) part.name = songName + " · " + part.name;
       await addResults(t, parts, signal, {
         muteReference: job.targets.find(x => x.id === muteRefId),
-        gainOffsets: [job.settings.vocalDb, 0],
+        gainOffsets: [vocalDb, 0],
       });
       return "Added vocals and instrumental. Use Export mix to save the session or Undo to restore it.";
     }, options()), "primary");
+  const mute = check("Mute the reference track when done", output.muteReference, v => { output.muteReference = v; });
   const note = textLine("");
-  function describeOutput() {
-    note.textContent = output.saveOnly
-      ? "Only the new vocal and backing go into this WAV. Other tracks and mixer settings stay out."
-      : "Adds two tracks with the source level and pan. The original is muted. Undo restores the previous mix.";
+  const formats = {
+    wav: ["Song only · stereo WAV", "Save song WAV", "Saves the new vocal and backing together, excluding other tracks and mixer settings."],
+    vocal: ["New vocal only · WAV", "Save vocal WAV", "Saves the isolated voice at the model’s original level and sample rate. Vocal level adjusts the mix only."],
+    edit: ["Two editable tracks", "Replace singer", "Adds two tracks at the original position and mutes the source. Undo restores the previous mix."],
+  };
+  function selectFormat(value) {
+    output.type = value;
+    mute.hidden = value !== "edit";
+    apply.textContent = formats[value][1];
+    note.textContent = formats[value][2];
   }
-  describeOutput();
-  p.append(slider("Vocal level", output.vocalDb, -12, 12, 0.5,
-    v => { output.vocalDb = v; }, v => (v > 0 ? "+" : "") + v.toFixed(1) + " dB"),
-    preview, select("Output", [
-    ["wav", "Song only · stereo WAV"],
-    ["edit", "Two editable tracks"],
-  ], output.saveOnly ? "wav" : "edit", value => {
-    output.saveOnly = value === "wav";
-    mute.hidden = output.saveOnly;
-    apply.textContent = applyLabel();
-    describeOutput();
-  }));
+  selectFormat(output.type);
+  p.append(
+    slider("Vocal level", output.vocalDb, -12, 12, 0.5,
+      v => { output.vocalDb = v; }, v => (v > 0 ? "+" : "") + v.toFixed(1) + " dB"),
+    preview,
+    select("Output", Object.entries(formats).map(([k, row]) => [k, row[0]]), output.type, selectFormat),
+  );
   if (referenceTrack(settings().target)) p.append(mute);
-  p.append(apply, note);
+  const clear = button("Clear separated audio", () => {
+    singerCache.clear();
+    inspector();
+    status("Separation cache cleared. Your project tracks are unchanged.");
+  });
+  clear.id = "clearSingerCache";
+  p.append(apply, note, tweaks("Separation cache",
+    textLine("Try another voice without splitting the same song again. This session keeps one song and one preview in memory, up to 256 MiB and 8 MiB respectively."),
+    clear));
 }
 function voice(p, t) {
   const mode = t.rvc.mode === "rvc" ? "rvc" : "ref";
@@ -2473,18 +2509,26 @@ function voice(p, t) {
   }
   const ref = references.get(t.id);
   const other = tracks.filter((x) => x !== t);
-  p.append(
-    button(
-      ref && ref.file
-        ? "Change reference recording"
-        : "Choose reference recording",
-      () => $("referenceFile").click(),
-    ),
-    textLine(
-      ref?.name ||
-        "Choose an isolated target voice. A short, clean excerpt works best.",
-    ),
-  );
+  const pick = button(ref?.file ? "Change reference recording" : "Choose reference recording",
+    () => $("referenceFile").click());
+  if (song) {
+    const record = button("Record reference", () => {
+      if (recording()) throw Error("Finish the current recording first.");
+      referenceSongId = t.id;
+      referenceMic.open();
+    });
+    record.prepend(icon("mic"));
+    const buttons = group(pick, record);
+    buttons.classList.add("singerReference");
+    if (ref) buttons.append(button("Remove reference", () => {
+      rememberSelection();
+      references.delete(t.id);
+      mark();
+      inspector();
+    }));
+    p.append(buttons);
+  } else p.append(pick);
+  p.append(textLine(ref?.name || "Choose an isolated target voice. A short, clean excerpt works best."));
   if (other.length)
     p.append(
       select(
@@ -3029,20 +3073,27 @@ $("projectFile").onchange = (e) => {
   e.target.value = "";
   openSession(f).catch(showError);
 };
-$("referenceFile").onchange = async (e) => {
-  const t = track(),
-    f = e.target.files[0];
-  e.target.value = "";
+async function loadReference(t, f, microphone = false) {
   if (!f || !t) return;
   await work("Reading target recording…", async (signal) => {
     const x = await importAudio(f, () => transport.context(), signal);
-    signal.throwIfAborted();
+    if (microphone) {
+      if (duration(x) < 0.6) throw Error("Record a longer reference. Try a few seconds of clear voice.");
+      const peaks = await peakEnvelope(x.blob, x.meta, signal);
+      if (!peaks.some(v => v >= 0.003))
+        throw Error("The reference is too quiet. Check your microphone and try again.");
+    }
     validateCommit(signal);
     references.set(t.id, { ...x, name: f.name, file: true });
     mark();
     if (selected === t.id && tab === "voice") inspector();
     return "Reference ready.";
   }, {lane:"file",targets:[t]});
+}
+$("referenceFile").onchange = (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  loadReference(track(), f).catch(showError);
 };
 $("title").oninput = () => mark($("title"));
 $("ruler").onclick = (e) => seek(e, $("ruler"));
@@ -3244,15 +3295,31 @@ if (
   location.protocol === "https:"
 )
   navigator.serviceWorker.register("./sw.js").catch(() => {});
-recording = recorder({
-  pause: () => {
-    comparison?.pause();
-    transport.pause();
-  },
-  busy: () => jobs.exclusive,
+function pauseForRecording() {
+  comparison?.pause();
+  transport.pause();
+}
+let referenceSongId;
+const trackRecording = recorder({
+  pause: pauseForRecording,
+  busy: () => jobs.exclusive || referenceMic.active(),
   onTake: (file) => importFiles([file]),
   report: (msg, error) => status(msg, undefined, error),
 });
+const referenceMic = referenceRecorder({
+  beforeStart() {
+    if (trackRecording() || jobs.exclusive) throw Error("Finish recording or opening the project first.");
+    pauseForRecording();
+  },
+  onTake(file) {
+    // Background jobs can change focus while the dialog is open.
+    const song = tracks.find(x => x.id === referenceSongId);
+    if (!song) throw Error("The source track is no longer in this project.");
+    return loadReference(song, file, true);
+  },
+  report: (msg, error) => status(msg, undefined, error),
+});
+recording = () => trackRecording() || referenceMic.active();
 resetHistory();
 initEngine(attached, () => jobs.busy || recording() || marketBusy());
 initMarket({desktop:()=>desktop, openProduction, engineSettings,

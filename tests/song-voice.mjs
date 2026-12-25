@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const load = name => import(pathToFileURL(join(process.argv[2] || "web", name)));
-const { replaceSinger, singerMix } = await load("song-voice.js");
+const { createSingerCache, replaceSinger, singerMix } = await load("song-voice.js");
 const { pcmHeader, inspectWave, MIX_RATE } = await load("media.js");
 
 async function silence(rate, frames, channels = 1) {
@@ -93,3 +93,88 @@ for (const stage of ["before", "split", "convert"]) {
   }), { name: "AbortError" });
 }
 console.log("Song voice replacement, alignment, preview, validation and cancellation passed.");
+
+const cache = createSingerCache();
+const other = { ...source, blob: new Blob([source.blob]) };
+let splits = 0, reuses = 0, conversions = 0;
+const cached = (input, config = {}, voice = reference) => replaceSinger(
+  input, signal, voice, () => { splits++; return stems; },
+  x => {
+    conversions++;
+    assert.equal(x.blob, vocals.blob, "The converter must always get the raw vocal");
+    return new Blob([x.blob]);
+  },
+  { cache, device: "wasm", onReuse: () => reuses++, ...config },
+);
+const first = await cached(source);
+const second = await cached(source, {}, rvc);
+assert.notEqual(first[0].blob, second[0].blob);
+assert.equal(second[0].name, "Vocals → Weight");
+assert.deepEqual([splits, reuses, conversions], [1, 1, 2]);
+await assert.rejects(cached(source, {}, {}), /reference recording/);
+assert.equal(reuses, 1, "Validate the target even on a hit");
+
+// A freshly cut preview can match an earlier excerpt but never a full render.
+const preview = { preview: true, original: source.blob, first: 0 };
+await cached(other, preview);
+await cached({ ...other, blob: new Blob([other.blob]) }, preview);
+await cached(other, { ...preview, first: 10 });
+await cached(other, preview); // previous excerpt evicted
+await cached(source);
+assert.deepEqual([splits, reuses], [4, 3]);
+await cached(other);
+await cached(source);
+await cached(source, {device:"auto"});
+assert.equal(splits, 7, "Source identity, eviction and device changes");
+cache.clear();
+await cached(source, {device:"auto"});
+await cached(other, preview);
+assert.equal(splits, 9, "Clear both entries");
+
+for (const stage of ["split", "convert"]) {
+  cache.clear();
+  const stop = new AbortController();
+  await assert.rejects(replaceSinger(source, stop.signal, reference, () => {
+    if (stage === "split") stop.abort();
+    return stems;
+  }, () => {
+    stop.abort();
+    return vocals.blob;
+  }, {cache, device:"wasm"}), { name:"AbortError" });
+  const before = splits;
+  await cached(source);
+  assert.equal(splits, before + 1, "Cancelled work must never populate the cache");
+}
+
+for (const clear of [false, true]) {
+  cache.clear();
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const stale = replaceSinger(source, signal, reference, () => waiting, () => vocals.blob,
+    {cache, device:"wasm"});
+  if (clear) cache.clear();
+  else await cached(other);
+  release(stems);
+  await stale;
+  const before = splits;
+  if (!clear) await cached(other);
+  assert.equal(splits, before, "A late render must not evict newer stems");
+  await cached(source);
+  assert.equal(splits, before + 1, "An old job cannot undo a clear or a newer render");
+}
+
+// Share the underlying silent block instead of allocating hundreds of MiB.
+const megabyte = new Blob([new Uint8Array(1024 * 1024)]);
+for (const [options, blocks] of [[{},128], [preview,4]]) {
+  const frames = blocks * megabyte.size / 2;
+  const blob = new Blob([pcmHeader(44100, 1, frames, 16), ...Array(blocks).fill(megabyte)]);
+  const long = { blob, meta: await inspectWave(blob) };
+  let calls = 0;
+  for (let i = 0; i < 2; i++)
+    await replaceSinger(long, signal, reference, () => {
+      calls++;
+      return stems.map(({name}) => ({ name, blob }));
+    }, () => blob, {cache, ...options});
+  assert.equal(calls, 2, "Over-budget separations render normally without being cached");
+}
+console.log("PASS · bounded song and preview stem reuse, new targets, invalidation and cancellation.");
