@@ -141,6 +141,12 @@ function audio(p) {
   const a = el("audio", undefined, "player");
   a.controls = true;
   a.preload = "none";
+  a.addEventListener("play", () => {
+    if (!a.closest("#prodOutput")) return;
+    musicDesk?.pause();
+    for (const other of document.querySelectorAll("#prodOutput audio"))
+      if (other !== a && !other.paused) other.pause();
+  });
   monitorReady.then(monitor => monitor.monitor(a)).catch(e => console.warn(e.message));
   a.src = audioURL(p);
   return a;

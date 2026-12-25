@@ -96,6 +96,15 @@ else:
         assert info.frames == 480000 and info.subtype == "PCM_24"
         assert not Path(t["audio"]).with_name("take0.wav").exists()
     assert run(**args)["files"] == res["files"]
+    # Distinct output paths alone are insufficient. Check the task and
+    # instrument sent to the native separator for every requested channel.
+    config = {**args, "takes": 1, "outputMode": "layers", "instruments": ["vocals", "drums"]}
+    parts = run(**config)["takes"][0]["layers"]
+    assert len({p["path"] for p in parts}) == 2
+    for instrument, part in zip(config["instruments"], parts):
+        settings = json.loads(Path(part["path"]).with_name("settings.json").read_text())
+        assert settings["task_type"] == "extract" and settings["track"] == instrument
+    print("Selected instruments routed to separate extraction jobs on the same take.")
     working = project / "reference.wav"
     production.convert(source, working, 48000, 2)
     original = sf.read(working, dtype="int32")[0]

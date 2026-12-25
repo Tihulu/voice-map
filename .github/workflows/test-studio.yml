@@ -33,6 +33,7 @@ jobs:
           node tests/track-selection.mjs target/web
           node tests/sections.mjs target/web
           node tests/headroom.mjs target/web
+          node tests/part-check.mjs target/web
           node tests/words.mjs target/web
           node tests/arrangement.mjs target/web
           node tests/bridge.cjs

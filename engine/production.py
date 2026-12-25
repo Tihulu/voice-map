@@ -396,6 +396,12 @@ def music(tmp, args, src):
         "extend": "repaint",
         "restyle": "cover",
     }[mode]
+    # "lego" adds a performance in context. To recover an instrument from
+    # the finished take, request the engine's source-isolation task instead.
+    if mode == "layer" and args.get("extractStem") is True:
+        if not src or args.get("stemOnly") is not True:
+            raise ValueError("Instrument isolation requires an existing mix.")
+        task = "extract"
     caption = args.get("prompt", "").strip()
     lyrics = args.get("lyrics", "").strip()
     if not caption or len(caption) > 4000 or len(lyrics) > 12000:
@@ -475,6 +481,10 @@ def music(tmp, args, src):
             req["track"] = args.get("instrument", "guitar")
             if req["track"] not in TRACKS:
                 raise ValueError("Choose an available instrument.")
+            if task == "extract":
+                req["caption"] = req["track"].replace("_", " ")
+                req["lyrics"] = ""
+                status("Isolating " + req["caption"] + " from the original mix…")
         elif mode == "rework":
             a = number(args.get("start", 0), 0, length, "Start")
             b = number(args.get("end", min(10, length)), 0, length, "End")

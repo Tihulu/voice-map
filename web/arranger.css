@@ -304,6 +304,9 @@ dialog#musicDesk::backdrop { background:#090c10e8; }
 .vm-daw .daw-track.is-current { background:#b9daff06; }
 .vm-daw .daw-strip { border-left:4px solid var(--color); padding:10px; }
 .vm-daw .is-current .daw-strip { background:#2a3541; }
+.vm-daw .is-listening .daw-strip { background:#1b3d39; box-shadow:inset 0 0 0 1px #449a83; }
+.vm-daw button[data-listen][aria-pressed=true] { background:var(--d-accent); color:#102923; }
+.vm-daw button[data-listen] svg { width:15px; height:15px; }
 .vm-daw .daw-channel { gap:5px; margin-bottom:6px; }
 .vm-daw .daw-index { color:var(--color); font-size:11px; font-weight:660; }
 .vm-daw .daw-name {
@@ -437,6 +440,7 @@ dialog#musicDesk::backdrop { background:#090c10e8; }
   .vm-daw .daw-board { --strip:190px; }
   .vm-daw .daw-transport { padding:10px; gap:6px; }
   .vm-daw .daw-master { display:none; }
+  .vm-daw .daw-index { display:none; }
   .vm-daw .daw-actions button { padding:0 7px; }
 }
 @container daw (max-width:680px) {
@@ -457,7 +461,11 @@ dialog#musicDesk::backdrop { background:#090c10e8; }
   .vm-daw .daw-lcd label { display:flex; align-items:center; gap:2px; }
   .vm-daw .daw-counter small { display:none; }
   .vm-daw .daw-board { --strip:132px; }
-  .vm-daw .daw-fader { grid-template-columns:1fr 44px; gap:1px; }
+  .vm-daw .daw-strip { padding-block:4px; }
+  .vm-daw .daw-channel { flex-wrap:wrap; gap:2px; margin-bottom:2px; }
+  .vm-daw .daw-name { flex-basis:100%; height:21px; }
+  .vm-daw .daw-channel .daw-switch { flex:1; height:25px; }
+  .vm-daw .daw-fader { grid-template-columns:1fr 44px; gap:1px; height:22px; }
   .vm-daw .daw-fader span, .vm-daw .daw-index, .vm-daw .rulerLabel span { display:none; }
   .vm-daw .daw-empty { left:0; background:#141c23ee; }
   .vm-daw .daw-empty .daw-waves { gap:2px; }

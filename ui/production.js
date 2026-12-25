@@ -437,7 +437,7 @@ function outputControls(mode,draft) {
   const box=el("div");
   const layout=field("Channels after rendering","outputMode","select","mix",[
     ["mix","Stereo mix"],
-    ...(mode==="compose" ? [["layers","Generate separate instrument tracks"]] : []),
+    ...(mode==="compose" ? [["layers","Selected instrument tracks"]] : []),
     ["pair","Split mix · vocals + instrumental"],
     ...(window.voiceMapStemPort ? [["four","Split mix · vocals, drums, bass, other"]] : []),
   ]);
@@ -445,12 +445,17 @@ function outputControls(mode,draft) {
   if (select.selectedIndex<0) select.value="mix";
   const tip=el("p","","hint");
   const group=el("fieldset",null,"layerChoices");
+  const method=field("Source of each part","partMode","select","extract",[
+    ["extract","Isolate from this mix"],
+    ["perform","New performance using this mix"],
+  ]);
+  const partMode=method.querySelector("select");
   const choices=el("div",null,"instruments");
   const parts=draft.instruments || ["vocals","drums","bass","guitar"];
   const count=el("p","","hint");
   function summary() {
     const n=choices.querySelectorAll("input:checked").length;
-    count.textContent=n ? "Per take · 1 guide + "+n+" separate renders using "+(marketSelections.edit?.name || "ACE-Step 1.5 Base")+". First use downloads missing models." : "Choose at least one instrument.";
+    count.textContent=n ? "Per take · 1 mix + "+n+" separate passes using "+(marketSelections.edit?.name || "ACE-Step 1.5 Base")+". First use downloads missing models." : "Choose at least one instrument.";
   }
   for (const part of instrumentChoices) {
     const label=el("label",null,"checkLine"), input=el("input");
@@ -465,17 +470,20 @@ function outputControls(mode,draft) {
     label.append(input,document.createTextNode(partTitle(part)));
     choices.append(label);
   }
-  group.append(el("legend","Parts to generate"),choices,count);
+  group.append(el("legend","Parts to include"),method,choices,count);
   function refresh() {
     group.hidden=select.value!=="layers";
     tip.textContent=select.value==="layers"
-      ? "Each part is a new performance based on the same muted guide. It may differ from the mix. Add lyrics for sung words. Without them vocal parts may be silent or wordless."
+      ? partMode.value==="extract"
+        ? "Isolate the selected sounds from the finished mix. Choose parts you can hear. Some bleed or silence is possible. Use headphones on each track to check it."
+        : "Each part is a new performance based on the same muted guide. It may differ from the mix. Add lyrics for sung words."
       : select.value==="mix" ? "One track per take. Alternative takes start muted."
       : "Separate the finished mix. The source stays muted for comparison. Some sounds may overlap.";
     summary();
   }
   box.append(layout,tip,group);
   select.addEventListener("change",refresh);
+  partMode.addEventListener("change",refresh);
   refresh();
   return box;
 }
@@ -906,7 +914,7 @@ function currentRecipe() {
   if (goal==="music" && args.mode!=="master") Object.assign(args,marketMusicArgs(args.mode));
   if (goal==="music" && args.outputMode==="layers") {
     args.instruments=Array.from($("prodControls").querySelectorAll(".instruments input:checked"),c=>c.value);
-    if (!args.instruments.length) throw Error("Choose at least one part to generate.");
+    if (!args.instruments.length) throw Error("Choose at least one part.");
     if (marketSelections.edit) args.layerModel=marketSelections.edit.id;
   }
   return args;
@@ -996,6 +1004,22 @@ function drawProductionOutputs() {
           btn("Extend this take", () => use("extend"), "compact"),
           btn("Restyle this take", () => use("restyle"), "compact"),
         );
+        if (r.recipe?.mode !== "layer") {
+          // Re-separate an existing export without running synthesis again.
+          const split = async outputMode => {
+            const item = musicTake(take,{...r.recipe,outputMode});
+            const desk = await mountMusic();
+            if (desk.hasTake(item.key)) {
+              showMusicTools(false);
+              return note("These stems are already in the arrangement. Use headphones to check one at a time.");
+            }
+            showMusicTools(false);
+            await placeTakes([{...item,replaceLayout:true}], project, desk.sessionId());
+          };
+          actions.append(btn("Split vocals + backing", () => split("pair"), "compact"));
+          if (window.voiceMapStemPort)
+            actions.append(btn("Split into 4 stems", () => split("four"), "compact"));
+        }
         section.append(head, outputRows(take.files,take.layers ? r.labels : {},musicTake(take,r.recipe)), actions);
         card.append(section);
       }

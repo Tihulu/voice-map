@@ -98,10 +98,12 @@ Use **Channels after rendering** to choose what lands in the arrangement.
 | Choice | Result |
 | --- | --- |
 | Stereo mix | One WAV track per take |
-| Generate separate instrument tracks | A muted guide plus one new performance per selected part. Choose from lead vocals, backing vocals, drums, bass, guitar, keyboard, percussion, strings, synth, brass, woodwinds and FX. |
+| Selected instrument tracks | A muted guide plus one track per selected part. Choose from lead vocals, backing vocals, drums, bass, guitar, keyboard, percussion, strings, synth, brass, woodwinds and FX. |
 | Split mix | The completed take separated into vocals and backing, or vocals, drums, bass and other instruments in Electron. The reference mix is muted. |
 
-**Generate separate instrument tracks** is available for new songs. Each selected part uses the same guide and a separate Base model pass. Four instruments and two takes require ten passes including the guides. Start with one take and a short duration. Add lyrics for sung words. The new performances can differ from the guide and may contain bleed. Use **Split mix** to keep the original performance. For a finished mix, guitar and keyboards generally share the **Other** stem. The separate instrument files are available under **Latest takes**. Use **Export track WAV** to print an edited channel with its timeline position.
+With **Selected instrument tracks**, **Isolate from this mix** is the default. Each pass targets one instrument in the finished recording. Pick sounds present in the song. **New performance using this mix** keeps the alternate workflow for a new part based on the guide. Neither method guarantees perfect isolation. The editor checks several points across the decoded channels and warns before importing near-identical parts together. This can miss shifted copies or bleed, and a single-instrument song can match its own stem.
+
+Click the headphones on a channel to hear only that part. Click a different pair to switch at the current position. This leaves mute, solo and exports unchanged. In **Latest takes**, **Split vocals + backing** and the Electron app’s **Split into 4 stems** work on an existing mix without making a new song. The previous layout for that take is muted. Undo restores it.
 
 An added instrument gets its own track with the chosen layer gain. Extending a take adds the full extension once. The additional mix or tail is still available in **Latest takes**. **AI Fill** keeps its preview and apply step. If you open a different project while rendering, the previous job cannot add tracks to your new session. Check **Activity** for the files.
 
@@ -373,6 +375,12 @@ Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Applica
 ### Bölümler ve şarkı sözleri
 
 **Music production → Sections** bölümünde kıta ve nakarat gibi kısımları **Add section** ile ekle. Zamanları saniye cinsinden düzenle, sözlerini yaz, **Repeat** ile tekrarla ve oklarla sırala. **Original** ile **Preview order** arasında geçerek karşılaştır. **Keep sections** listeyi saklar. **Apply order** tüm kanalları yalnızca listedeki aralıklardan oluşturur. **Undo** önceki düzeni geri getirir. Sözleri ve bölüm bilgilerini korumak için projeyi Music production içinde `.vmap` olarak kaydet ve orada aç.
+
+### Birbirine benzeyen kanalları ayırma
+
+Yeni parçada **Channels after rendering → Selected instrument tracks → Isolate from this mix** seç. Duyduğun enstrümanları işaretle. Kulaklık düğmesi yalnızca o kanalı dinletir. Başka bir kanala geçtiğinde çalma konumu korunur. Birden fazla kanal aynı sesi taşıyorsa editör otomatik eklemeyi durdurup uyarı gösterir. Zamanı kaymış kopyalar ve hafif sızıntılar gözden kaçabilir.
+
+Önceden üretilen kayıt için **Production tools → Latest takes → Split vocals + backing** veya masaüstünde **Split into 4 stems** seç. İkinci seçenek vokal, davul, bas ve diğer sesleri ayırır. Şarkıyı yeniden üretmez. Aynı kaydın önceki kanal düzeni sessize alınır. **Undo** ile geri dönebilirsin.
 
 ### Yüksek ses ve cızırtı
 

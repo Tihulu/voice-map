@@ -24,6 +24,56 @@ async function check() {
   };
   const first = {name:"Part A",from:0,to:2,lyrics:"First line\nİkinci satır"};
   const second = {name:"Part B",from:4,to:7,lyrics:"Second excerpt"};
+  async function checkListening() {
+    const tracks = daw.locator(".daw-track");
+    const phones = i => tracks.nth(i).locator("[data-listen]");
+    const pan = i => tracks.nth(i).locator(".daw-fader input").last();
+    const time = async () => Number((await daw.locator("[data-clock]").innerText()).split(":")[1]);
+    // The muted second lane must be individually audible while the original
+    // solo/mute settings remain intact. Read the actual two output meters.
+    const only = async i => {
+      await page.waitForFunction(i => {
+        const values = Array.from(document.querySelectorAll(".daw-master i"),
+          el => Number(el.style.transform.slice(7, -1)));
+        return values[i] > .15 && values[1-i] < .01;
+      }, i);
+      assert.equal(await phones(i).getAttribute("aria-pressed"), "true");
+      assert.equal(await phones(1-i).getAttribute("aria-pressed"), "false");
+    };
+    const mixFlags = () => tracks.evaluateAll(rows => rows.map(t =>
+      ["mute","solo"].map(key=>t.querySelector("[data-"+key+"]").getAttribute("aria-pressed"))));
+    await pan(0).fill("-1");
+    await pan(1).fill("1");
+    await tracks.nth(1).locator("[data-mute]").click();
+    await tracks.nth(0).locator("[data-solo]").click();
+    const original = [["false","true"],["true","false"]];
+    assert.deepEqual(await mixFlags(), original);
+    await phones(1).click();
+    await only(1);
+    await page.waitForFunction(()=>document.querySelector(".daw-counter output").textContent >= "00:00.500");
+    const before = await time();
+    await phones(0).click();
+    await only(0);
+    assert.ok(await time() >= before, "Switching headphones reset the playhead");
+    await phones(0).click();
+    assert.equal(await daw.locator("[data-play]").getAttribute("aria-pressed"), "false");
+    assert.deepEqual(await mixFlags(), original);
+    await phones(1).click();
+    await only(1);
+    await page.keyboard.press("Escape");
+    await page.locator("#musicDesk").waitFor({state:"hidden"});
+    await page.locator('#rail [data-view="music"]').click();
+    assert.equal(await daw.locator("[data-play]").getAttribute("aria-pressed"), "false");
+    assert.equal(await phones(1).getAttribute("aria-pressed"), "false");
+    assert.deepEqual(await mixFlags(), original);
+    // Only the two pan settings, mute and solo have undo entries.
+    for (let i=0; i<4; i++) await action("undo");
+    assert.deepEqual(await mixFlags(), [["false","false"],["false","false"]]);
+    assert.equal(await pan(0).inputValue(),"0");
+    assert.equal(await pan(1).inputValue(),"0");
+    await action("stop");
+    console.log("PASS · exclusive headphones switch live, isolate a muted lane, stop on close and preserve mix/undo");
+  }
   async function edit(marker) {
     for (const key of ["name","lyrics","to","from"]) {
       await field(key).fill(String(marker[key]));
@@ -44,6 +94,7 @@ async function check() {
     await daw.locator("[data-files]").setInputFiles(["One","Two"].map(name=>
       ({name:name+".wav",mimeType:"audio/wav",buffer:source})));
     await clips.nth(1).waitFor();
+    await checkListening();
     await open();
     await field("add").click();
     assert.equal(await rows.count(),1);
@@ -137,6 +188,33 @@ async function check() {
     await verify(1,placed[1]);
     assert.deepEqual(errors,[]);
     console.log("PASS · saved project reopens with new ranges, lyrics, channel order and source trims");
+    const playback = await page.evaluate(async () => {
+      const {createArranger} = await import("./arranger.js");
+      const host = document.createElement("div");
+      document.body.append(host);
+      const desk = createArranger(host,{});
+      const picker = document.createElement("input");
+      picker.type="file";
+      picker.id="checkTake";
+      document.body.append(picker);
+      window.testParts = async () => {
+        const sample = picker.files[0];
+        const take = {path:"mix.wav", name:"Mix", outputMode:"layers", load:async()=>sample,
+          layers:["Voice","Drums"].map(name=>({name,path:name+".wav",load:async()=>sample}))};
+        let issue;
+        try { await desk.addTakes([take],()=>true); }
+        catch (e) { issue=e.message; }
+        return [issue,host.querySelectorAll(".daw-track").length];
+      };
+      return true;
+    });
+    assert.ok(playback);
+    await page.locator("#checkTake").setInputFiles("/tmp/source.wav");
+    const [message,count] = await page.evaluate(()=>window.testParts());
+    assert.match(message,/nearly identical/);
+    assert.equal(count,0);
+    assert.deepEqual(errors,[]);
+    console.log("PASS · identical speech under distinct instrument paths rejected without altering the timeline");
   } catch (error) {
     console.error("Sections state",await dialog.textContent({timeout:1000}).catch(()=>""),errors);
     throw error;
