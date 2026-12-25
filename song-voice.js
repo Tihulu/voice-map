@@ -25,11 +25,49 @@ async function checkedAudio(blob, source, label) {
   return { blob, meta };
 }
 
+// Keep only the latest full separation and one short audition in memory.
+// Weak keys let discarded projects release their sources and stems together.
+export function createSingerCache() {
+  const song = {}, excerpt = {};
+  return {
+    clear() {
+      for (const slot of [song, excerpt]) {
+        slot.data = undefined;
+        slot.latest = undefined;
+      }
+    },
+    begin(source, { original = source.blob, first, preview, device }) {
+      // Preview blobs are freshly cut on each audition. Never guess where a
+      // clip came from if the caller did not supply a valid frame offset.
+      if (preview && (!Number.isSafeInteger(first) || first < 0)) return;
+      if (!preview && original !== source.blob) return;
+      const slot = preview ? excerpt : song;
+      const limit = (preview ? 8 : 256) * 1024 * 1024;
+      const { rate, frames, channels } = source.meta;
+      const key = [device, preview ? first : 0, rate, frames, channels];
+      const ticket = slot.latest = Symbol();
+      const previous = slot.data?.get(original);
+      if (previous && key.every((v, i) => previous.key[i] === v))
+        return { stems: previous.stems };
+      return {
+        save(vocals, backing) {
+          // A clear, a newer job or a newer hit supersedes in-flight work.
+          if (slot.latest !== ticket || vocals.size + backing.size > limit) return;
+          const stems = [{ name: "Vocals", blob: vocals }, { name: "Instrumental", blob: backing }];
+          slot.data = new WeakMap([[original, { key, stems }]]);
+        },
+      };
+    },
+  };
+}
+
 // Keep the intermediate stems private until both stages have succeeded.
-export async function replaceSinger(source, signal, settings, processAudio, convert) {
+export async function replaceSinger(source, signal, settings, processAudio, convert, options = {}) {
   signal.throwIfAborted();
   const target = singerTarget(settings);
-  const stems = await processAudio({
+  const entry = options.cache?.begin(source, options);
+  if (entry?.stems) options.onReuse?.();
+  const stems = entry?.stems ?? await processAudio({
     op: "split", track: source, settings: { mode: "pair" },
   }, signal);
   signal.throwIfAborted();
@@ -40,6 +78,7 @@ export async function replaceSinger(source, signal, settings, processAudio, conv
   signal.throwIfAborted();
   const voice = await checkedAudio(mapped, vocals, "converted vocal");
   signal.throwIfAborted();
+  entry?.save?.(vocals.blob, backing.blob);
   return [
     { ...voice, name: "Vocals → " + target, gain: settings.vocalDb ?? 0 },
     { ...backing, name: "Instrumental" },
