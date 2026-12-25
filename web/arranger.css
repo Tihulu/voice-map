@@ -605,3 +605,117 @@ dialog#musicDesk::backdrop { background:#090c10e8; }
 .vm-daw .daw-name[readonly]:hover { color:var(--color); }
 .vm-daw .daw-track-menu [data-track-action^=send],
 .vm-daw .daw-track-menu [data-track-action=stems] { color:#b9c9ff; }
+
+/* Both studios share the control and the same output bus level. */
+:is(.transport,.daw-transport,.song-head) .masterVolume {
+  --level-color: var(--d-accent, var(--accent, #b5a2ff));
+  display:grid;
+  grid-template-columns:30px minmax(40px,1fr) 42px;
+  grid-template-rows:17px 19px;
+  align-items:center;
+  column-gap:4px;
+  flex:0 1 152px;
+  min-width:121px;
+  margin-inline:4px;
+  color:var(--d-sub,var(--dim,#a7b5c5));
+  font:550 11px/1.1 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+.masterVolume.silent { --level-color:#ff9a9f !important; }
+.masterVolume [data-master-mute][aria-pressed=false] .cross,
+.masterVolume [data-master-mute][aria-pressed=true] .waves { display:none; }
+:is(.transport,.daw-transport,.song-head) .masterVolume button {
+  background:transparent; color:var(--level-color); border:0; padding:0;
+  white-space:nowrap; min-width:0; width:100%; font:inherit;
+}
+:is(.transport,.daw-transport,.song-head) .masterVolume button:hover { background:#ffffff12; }
+:is(.transport,.daw-transport,.song-head) .masterVolume [data-master-mute] { grid-row:1/3; height:32px; }
+:is(.transport,.daw-transport,.song-head) .masterVolume [data-master-reset] { height:18px; font-weight:650; }
+:is(.transport,.daw-transport,.song-head) .masterVolume input[type=range] {
+  grid-column:2/4; width:100%; height:19px; margin:0; padding:0;
+  accent-color:var(--level-color); cursor:pointer; touch-action:pan-y;
+}
+.arrangement { container: mixer / inline-size; }
+@container mixer (max-width:620px) {
+  .transport { flex-wrap:wrap; gap:4px; padding-block:7px; }
+  .transport .mainMeter { display:none; }
+  .transport .masterVolume { margin-left:auto; }
+  .transport .zoom { margin-left:0; }
+  .transport .zoom svg { display:none; }
+}
+@container mixer (max-width:525px) {
+  .transport .masterVolume {
+    order:10; flex-basis:100%; grid-template-columns:30px auto minmax(50px,1fr) 46px;
+    grid-template-rows:32px; column-gap:7px; margin:0;
+  }
+  .transport .masterVolume [data-master-mute] { grid-row:1; }
+  .transport .masterVolume input[type=range] { grid-column:3; grid-row:1; height:30px; }
+  .transport .masterVolume [data-master-reset] { grid-column:4; height:29px; }
+  .transport .zoom { margin-left:auto; }
+}
+@container daw (max-width:890px) {
+  .vm-daw .daw-transport { flex-wrap:wrap; gap:5px; }
+  .vm-daw .daw-master { display:none; }
+  .vm-daw .daw-transport [data-add] span { display:none; }
+  .vm-daw .daw-transport .masterVolume { flex-basis:126px; }
+}
+@container daw (max-width:680px) {
+  .vm-daw .daw-transport { justify-content:center; padding:5px; }
+  .vm-daw .daw-transport .daw-lcd { order:-1; width:100%; padding:2px; }
+  .vm-daw .daw-lcd label { display:flex; align-items:center; gap:2px; }
+  .vm-daw .daw-counter small { display:none; }
+}
+@container daw (max-width:375px) {
+  .vm-daw .daw-transport .masterVolume { order:5; flex-basis:82%; }
+}
+
+.vm-daw .daw-edit { flex-wrap:wrap; }
+.vm-daw .daw-edit [data-sections] { color:#7ee6c4; }
+@container daw (max-width:520px) {
+  .vm-daw .daw-edit .daw-buttons:first-child { flex-wrap:wrap; }
+  .vm-daw .daw-edit .daw-buttons [data-fill] span { display:none; }
+}
+.vm-daw dialog.daw-song {
+  margin:auto; padding:20px; width:min(680px,calc(100vw - 20px));
+  max-width:100%; max-height:calc(100dvh - 26px); overflow:auto;
+  color:#edf2f7; background:#1b222d; border:1px solid #495568;
+  border-radius:15px; box-shadow:0 20px 70px #03070fa6; text-align:left; font:inherit;
+}
+.vm-daw .daw-song::backdrop { background:#060b14ac; }
+.vm-daw .daw-song :is(.song-head,.song-add,.song-actions,.song-times) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:7px;
+}
+.vm-daw .song-head h2 { font-size:19px; margin:0 auto 0 0; color:inherit; }
+.vm-daw .song-head [data-song-close] { font-size:22px; }
+.vm-daw .daw-song p { color:#b9c5d3; font:13px/1.5 system-ui; margin:10px 0 14px; }
+.vm-daw .song-work { display:grid; grid-template-columns: minmax(170px, .7fr) 1fr; gap:18px; margin-block:14px; }
+.vm-daw .song-list {
+  border-radius:9px; background:#10171e; padding:6px; max-height:315px; overflow:auto;
+}
+.vm-daw .song-list button {
+  justify-content:flex-start; display:block; font-size:13px; text-align:left; height:auto;
+  border-color:transparent; background:transparent; width:100%; overflow:hidden; padding:9px; text-overflow:ellipsis;
+}
+.vm-daw .song-list button[aria-pressed=true] { border-color:#468572; color:#8af1d1; background:#20433e; }
+.vm-daw .song-list small { display:block; font-size:11px; color:#b9c5d3; margin-top:4px; }
+.vm-daw .daw-song label { display:block; font:550 12px/1.5 system-ui; color:#c2d0db; }
+.vm-daw .daw-song :is(input[type=text],input[type=number],select,textarea) {
+  display:block; width:100%; background:#111720; color:white; border:1px solid #43505f;
+  border-radius:6px; margin:4px 0 9px; padding:7px; font:13px/1.4 system-ui; user-select:text;
+}
+.vm-daw .daw-song select { margin:0; width:auto; }
+.vm-daw .daw-song textarea { resize:vertical; min-height:82px; }
+.vm-daw .song-times label { flex:1; min-width:90px; }
+.vm-daw .song-playback { padding-top:13px; border-top:1px solid #394552; }
+.vm-daw .daw-song [data-song-empty] { align-self:center; color:var(--d-sub); padding:15px; line-height:1.55; }
+.vm-daw .daw-song [data-song-apply] { color:#122e28; background:var(--d-accent); margin-left:auto; }
+.vm-daw .daw-song [data-song-range] { margin-left:auto; color:var(--d-sub); font-size:12px; }
+.vm-daw .daw-song [data-song-now] { color:#8af1d1; margin-top:8px; max-height:115px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+.vm-daw .daw-song [data-song-status] { color:#ffcd9e; }
+@media (max-width:580px) {
+  .vm-daw dialog.daw-song { padding:13px; }
+  .vm-daw .song-work { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .vm-daw .song-list { max-height:116px; }
+  .vm-daw .song-list:empty { display:none; }
+  .vm-daw .song-head h2 { font-size:15px; }
+}

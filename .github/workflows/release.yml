@@ -91,6 +91,8 @@ jobs:
           node tests/arrangement.mjs target/web
           node tests/song-voice.mjs target/web
           node tests/reference-recorder.mjs target/web
+          node tests/track-selection.mjs target/web
+          node tests/sections.mjs target/web
           node tests/web-market.mjs target/web
           node tests/regions.mjs target/web
           node tests/turkish.mjs target/web
@@ -149,7 +151,7 @@ jobs:
             echo "Version $tag is already published; bump the version for a new immutable package."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Open Quick start and choose Replace singer. Record and review a reference voice, compare the new vocal and backing in isolation, and export the converted vocal as a separate WAV. Changing voices can reuse the most recent separation of the same song. Use Separation cache to clear it. Saved projects include the chosen reference." *.deb *.dmg SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Adjust Master volume during playback without changing exported files. In Arrangement and Mixer, select multiple tracks to adjust levels, mute, solo, duplicate, bounce, export or send them together to Music production. Open Music production → Sections to add lyrics, compare a new order with the original and rearrange all tracks in one undoable edit. Save the .vmap in Music production to keep section details." *.deb *.dmg SHA256SUMS
   verify-installers:
     needs: publish
     uses: ./.github/workflows/validate-install.yml

@@ -243,6 +243,34 @@ ipcMain.on("studio:transfer",event=>{
   target.show();
   target.focus();
 });
+// Both editors have independent origins. Only the local top-level renderers
+// share the listening level. The mixer supplies the stored value on startup.
+let masterVolume;
+function masterWindow(win) {
+  const prefix = win === mixer ? studio : backend && backend.origin + "/";
+  if (!prefix || !win || win.isDestroyed()) return;
+  const contents = win.webContents;
+  if (!contents.isDestroyed() && contents.getURL().startsWith(prefix)) return contents;
+}
+function masterSender(event) {
+  if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return;
+  for (const win of [mixer, production]) {
+    if (event.sender === masterWindow(win) &&
+        event.senderFrame.url.startsWith(win === mixer ? studio : backend.origin + "/"))
+      return win;
+  }
+}
+ipcMain.handle("studio:master-current", event => masterSender(event) && masterVolume);
+ipcMain.on("studio:master-set", (event, value) => {
+  const sender = masterSender(event);
+  if (!sender || !value || Object.getPrototypeOf(value) !== Object.prototype ||
+      Object.keys(value).length !== 2 || !Number.isInteger(value.level) ||
+      value.level < 0 || value.level > 100 || typeof value.muted !== "boolean") return;
+  const { level, muted } = value;
+  if (masterVolume?.level === level && masterVolume.muted === muted) return;
+  masterVolume = { level, muted };
+  masterWindow(sender === mixer ? production : mixer)?.send("studio:master", masterVolume);
+});
 const handlers = new Map();
 let progressMessage = "";
 function register(name, fn, desktopOnly = false) {
@@ -649,6 +677,19 @@ function createMixer() {
           "(async()=>{if(!window.studioReady||!document.querySelector('#timeline')||!window.voiceMapDesktop||typeof (await window.voiceMapDesktop.hexStatus()).available!=='boolean')return false;const {instance}=await WebAssembly.instantiateStreaming(fetch('./vendor/studio-dsp.wasm'));if(typeof instance.exports.spectrum!=='function')return false;const info=await window.voiceMapDesktop.storageInfo();return 'models' in info && 'exports' in info && Array.isArray(await window.voiceMapDesktop.listVoices())})()",
         );
         if (!ok) throw Error("Studio failed to initialize.");
+        const volume = await mixer.webContents.executeJavaScript(`
+          new Promise(resolve => {
+            const timer = setTimeout(() => resolve(null), 3000);
+            const stop = window.voiceMapMaster.listen(value => {
+              clearTimeout(timer);
+              stop();
+              resolve(value);
+            });
+          })
+        `);
+        if (!volume || volume.level !== masterVolume?.level || volume.muted !== masterVolume.muted)
+          throw Error("Master volume IPC failed to initialize.");
+        console.log("Electron master volume snapshot passed.");
         console.log("Electron mixer, local WASM and native IPC passed.");
         if (child) await api("quit", {});
         app.exit(0);

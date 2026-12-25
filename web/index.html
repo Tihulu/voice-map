@@ -93,6 +93,10 @@
               <h1 id="workspaceName">Arrangement</h1>
               <span id="trackCount">0 tracks</span>
             </div>
+            <button id="selectTracks" hidden aria-controls="trackBatch"
+              title="Select all tracks (Ctrl or Cmd + A). Use the checkboxes to select individual tracks.">
+              Select all
+            </button>
             <button id="jobToggle" aria-expanded="false" aria-controls="jobDrawer">Jobs</button>
             <div class="history">
               <button
@@ -179,6 +183,22 @@
               </select></label
             >
           </div>
+          <section id="trackBatch" hidden aria-label="Selected tracks">
+            <div class="batchControls">
+              <strong id="batchCount" role="status"></strong>
+              <button data-batch="mute">Mute</button>
+              <button data-batch="solo">Solo</button>
+              <button data-batch="down" aria-label="Lower selected tracks by 1 dB">−1 dB</button>
+              <button data-batch="up" aria-label="Raise selected tracks by 1 dB">+1 dB</button>
+              <button data-batch="duplicate">Duplicate</button>
+              <button data-batch="send" title="Copy checked tracks to Music production">To Production</button>
+              <button data-batch="bounce" title="Combine into one stereo track and mute the originals">Bounce to track</button>
+              <button data-batch="export" title="Save one stereo file aligned to the full session">Export WAV</button>
+              <button data-batch="remove">Remove</button>
+              <button data-batch="clear" aria-label="Clear track selection">Clear</button>
+            </div>
+            <small>Bounce and WAV include every checked track, even muted ones. Bounce mutes the originals.</small>
+          </section>
           <div id="editBar" class="editBar" hidden>
             <div class="seg" role="group" aria-label="Editing tool">
               <button
