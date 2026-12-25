@@ -593,6 +593,7 @@ async function run() {
   );
   await setField("p_source", "/take.wav");
   await setField("p_target", "0000000000000001");
+  assert.equal(await evaluate("currentRecipe().method"), "rmvpe");
   assert.equal(
     await evaluate(
       "document.querySelectorAll('#prodControls [data-setting]').length",
@@ -632,6 +633,25 @@ async function run() {
     ),
     "true",
   );
+  await evaluate("window.navigateProduction('vocals')");
+  await setField("p_mode", "replace");
+  await setField("p_target", "0000000000000001");
+  assert.equal(await evaluate("currentRecipe().method"), "singing");
+  const preset = label => evaluate(
+    `[...document.querySelectorAll('#prodControls button')].find(b=>b.textContent===${JSON.stringify(label)}).click()`,
+  );
+  await preset("Speech preset");
+  await setField("p_target", "0000000000000002");
+  assert.equal(await evaluate("currentRecipe().method"), "rmvpe");
+  await setField(await evaluate("[...document.querySelectorAll('#prodControls label')].find(l=>l.textContent==='Weight speaker ID').htmlFor"), "3");
+  await preset("Singing preset");
+  assert.deepEqual(await evaluate("[currentRecipe().method,currentRecipe().target,currentRecipe().speakerId]"),
+    ["singing", "0000000000000002", 3]);
+  await setField(await evaluate("document.querySelector('#prodControls .voiceTune select').id"), "fcpe");
+  await setField("p_mode","stems");
+  await setField("p_mode","replace");
+  assert.equal(await evaluate("currentRecipe().method"), "fcpe");
+  console.log("PASS · Singing tracker follows the workflow, keeps speaker identity and respects manual overrides.");
   await evaluate("document.querySelector('nav [data-goal=music]').click()");
   await setField("p_mode", "extend");
   await setField("p_takes", "3");

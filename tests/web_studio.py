@@ -253,7 +253,31 @@ try {
 await mode('speakers');ok(control('Number of speakers').value==='0','detect speaker count');
 await mode('overlap');ok(picked()==='4 voices','remember overlap choice');
 await mode('group');ok(control('Number of speakers').value==='0','preserve auto count');
-tool('voice');adjust('Voice engine','change','rvc');adjust('Pitch tracker','change','pm');adjust('Fine tuning','input',23);press('Save preset');await sleep(40);press('Reset');await sleep(40);press('Recall preset');await sleep(40);ok(control('Fine tuning').value==='23'&&control('Pitch tracker').value==='pm','RVC recall');adjust('Voice engine','change','ref');
+tool('voice');adjust('Voice engine','change','rvc');
+{
+  const tracker=()=>control('Pitch tracker').value;
+  const choose=async name=>{press(name);await sleep(0);};
+  ok(tracker()==='rmvpe','Solo default');
+  await choose('Full song');
+  ok(tracker()==='singing','Fresh full song default');
+  await choose('Save preset');await choose('Solo voice');
+  ok(tracker()==='rmvpe','Opening Full song changed solo');
+  await choose('Recall preset');
+  ok(tracker()==='singing','Saved implicit singing tracker');
+  await choose('Speech');await choose('Full song');
+  ok(tracker()==='rmvpe','Song replaced speech preset');
+  adjust('Speaker ID in weight','change',3);adjust('Pitch transpose','input',2);
+  await choose('Singing');
+  ok(tracker()==='singing'&&control('Speaker ID in weight').value==='3'&&control('Pitch transpose').value==='0','Singing preset');
+  adjust('Pitch tracker','change','pm');adjust('Fine tuning','input',23);
+  await choose('Solo voice');await choose('Full song');
+  ok(tracker()==='pm'&&control('Fine tuning').value==='23','Song replaced manual tracker');
+  await choose('Save preset');await choose('Reset');
+  ok(tracker()==='rmvpe','Reset tracker');
+  await choose('Recall preset');await choose('Solo voice');
+  ok(control('Fine tuning').value==='23'&&tracker()==='pm','RVC recall');
+}
+adjust('Voice engine','change','ref');
 tool('channel');
 adjust('Pitch shift','input',12);press('Apply transposition');await sleep(50);await interact();
 press('Export channel WAV');await until(()=>captures.length===1,'track download');const pitched=await(await fetch(captures.pop()[1])).blob(),m=await inspectWave(pitched);ok(m.frames===88200,'transpose changed duration');

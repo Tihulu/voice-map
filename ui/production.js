@@ -704,7 +704,10 @@ function drawProduction() {
           ),
         ),
       );
-    if (mode === "replace" && d.target) fields.push(voiceTuner(d, d.target));
+    if (mode === "replace" && d.target) {
+      d.method ??= "singing";
+      fields.push(voiceTuner(d, d.target));
+    }
     if (mode === "learn")
       fields.push(
         field("New voice name", "name", "text", ""),

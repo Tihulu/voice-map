@@ -27,6 +27,7 @@ from common import (
     workspace,
 )
 from voice_controls import DEFAULTS, controls, neural_settings
+from singing_pitch import FPS, analyse, block_pitch, correct_render, frame_at
 
 RATE = 40000
 
@@ -343,6 +344,12 @@ def create_converter():
 
     class StudioPipeline(Pipeline):
         retrieval = None
+        source_pitch = None
+
+        def source_f0(self, x, length):
+            if "rmvpe" not in self.f0_models:
+                self.f0_models.clear()
+            return super().get_f0(x, length, "rmvpe")[1]
 
         def get_f0(
             self,
@@ -355,6 +362,12 @@ def create_converter():
             proposed_pitch,
             proposed_pitch_threshold,
         ):
+            if f0_method == "singing":
+                if self.source_pitch is None:
+                    raise ValueError("The source pitch timeline is missing.")
+                guide, first = self.source_pitch
+                hz = block_pitch(guide, first, p_len, self.t_pad // self.window)
+                return self.pitch_bins(hz)
             # Keep a single tracker resident even if different tracks use the
             # same target voice with different F0 methods.
             if f0_method not in self.f0_models:
@@ -384,6 +397,9 @@ def create_converter():
                 proposed_pitch_threshold if proposed_pitch else 0,
                 pitch,
             )
+            return self.pitch_bins(hz)
+
+        def pitch_bins(self, hz):
             # RVC expects a continuous F0 and its 255-bin mel representation.
             mel = 1127 * np.log1p(hz / 700)
             scale = 254 / (self.f0_mel_max - self.f0_mel_min)
@@ -395,6 +411,7 @@ def create_converter():
             # blocks instead of reconstructing every example at every boundary.
             if not params["pitch_guidance"] and (
                 params["pitch"]
+                or params["f0_method"] == "singing"
                 or params["f0_autotune"]
                 or params["proposed_pitch"]
                 or self.radius
@@ -446,6 +463,10 @@ def create_converter():
             )
 
     class ResidentConverter(VoiceConverter):
+        radius = 0
+        spread = 1.0
+        source_pitch = None
+
         def cleanup_model(self):
             # Keep the active model for adjacent blocks. Release once at job end.
             pass
@@ -462,13 +483,36 @@ def create_converter():
                 )
             self.vc.radius = self.radius
             self.vc.spread = self.spread
+            self.vc.source_pitch = self.source_pitch
             if not 0 <= sid < count:
                 raise ValueError(f"This weight contains speaker IDs 0–{count - 1}.")
 
-        def convert_audio(self, *args, filter_radius=0, pitch_range=1.0, **kwargs):
+        def singing_guide(self, reader, model, settings):
+            self.get_vc(str(model / "voice.pth"), settings.get("sid", 0), "torch")
+            if not self.use_f0:
+                raise ValueError(
+                    "Singing needs an F0-guided .pth. Choose a pitch-guided weight "
+                    "or use RMVPE with pitch adjustments off for this voice."
+                )
+            # Transposition, register and expression apply once to the entire
+            # take. Crossfading blocks then share the same pitch at every hop.
+            raw = analyse(reader, self.vc.source_f0, status)
+            return tune_pitch(
+                raw, settings.get("filter_radius", 0), settings.get("pitch_range", 1.0),
+                settings.get("f0_autotune_strength", 0),
+                settings.get("proposed_pitch_threshold", 0), settings["pitch"],
+            )
+
+        def convert_audio(self, *args, filter_radius=0, pitch_range=1.0, source_pitch=None, **kwargs):
             self.radius = filter_radius
             self.spread = pitch_range
-            return super().convert_audio(*args, **kwargs)
+            self.source_pitch = source_pitch
+            try:
+                return super().convert_audio(*args, **kwargs)
+            finally:
+                self.source_pitch = None
+                if isinstance(self.vc, StudioPipeline):
+                    self.vc.source_pitch = None
 
         def close(self):
             super().cleanup_model()
@@ -487,7 +531,7 @@ def create_converter():
     return ResidentConverter(config=configuration)
 
 
-def convert_part(reader, start, end, model, settings, engine, tmp):
+def convert_part(reader, start, end, model, settings, engine, tmp, guide=None):
     import soxr
 
     sr = reader.samplerate
@@ -505,6 +549,11 @@ def convert_part(reader, start, end, model, settings, engine, tmp):
     margin = sr // 5
     lo = max(0, int(active[0]) - margin)
     hi = min(len(audio), int(active[-1]) + 1 + margin)
+    if guide is not None:
+        # A leading trim must not move this block off the shared 10 ms grid.
+        first = (left + lo) * FPS // sr
+        lo = max(0, round(first * sr / FPS) - left)
+        settings = {**settings, "source_pitch": (guide, frame_at(left + lo, sr))}
     clip = audio[lo:hi]
     padded = np.pad(clip, (0, max(0, sr - len(clip))))
     src = tmp / "in.wav"
@@ -527,6 +576,8 @@ def convert_part(reader, start, end, model, settings, engine, tmp):
     expected = at(len(padded), sr)
     if abs(len(new) - expected) > int(0.35 * RATE) or not np.isfinite(new).all():
         raise ValueError("The converted block has an invalid length or level.")
+    if guide is not None:
+        new = correct_render(new, RATE, guide[settings["source_pitch"][1]:])
     new = np.pad(new, (0, max(0, expected + 2 - len(new))))
     new = mask(padded, sr, new)
     restored = np.zeros(at(len(audio), sr) + 2, dtype=np.float32)
@@ -547,11 +598,14 @@ def write_track(src, model, settings, engine, cache, dest):
         step = f.samplerate * seconds
         total = len(f)
         peak = 0.0
+        guide = None
         for start in range(0, total, step):
             end = min(start + step, total)
             part = cache / f"{start}.npy"
             if not part.is_file():
-                data = convert_part(f, start, end, model, settings, engine, tmp)
+                if settings.get("f0_method") == "singing" and guide is None:
+                    guide = engine.singing_guide(f, model, settings)
+                data = convert_part(f, start, end, model, settings, engine, tmp, guide)
                 pending = tmp / "part.npy"
                 np.save(pending, data, allow_pickle=False)
                 os.replace(pending, part)

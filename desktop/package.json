@@ -1,7 +1,7 @@
 {
   "name": "voice-map-studio",
   "productName": "Voice Map",
-  "version": "0.7.15",
+  "version": "0.7.17",
   "description": "Local multitrack voice production studio",
   "main": "main.cjs"
 }

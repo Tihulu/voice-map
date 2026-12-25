@@ -2711,7 +2711,12 @@ function voice(p, t) {
     : "OpenVoice downloads about 34 MB on first use."));
 }
 function nativeVoice(p, t, actions) {
-  const v = { ...rvcDefaults, ...t.rvc };
+  // The song workflow separates the vocal first. Leave an explicit tracker
+  // alone and avoid changing a track just by opening the other workflow.
+  const song = songTrackId === t.id;
+  const defaults = song ? { ...rvcDefaults, method: "singing" } : rvcDefaults;
+  const current = () => ({ ...defaults, ...t.rvc });
+  const v = current();
   if (!desktop)
     p.append(
       textLine(
@@ -2742,28 +2747,38 @@ function nativeVoice(p, t, actions) {
     );
   const presetName = "vm-rvc-" + (v.model || "default");
   const applyPreset = (changes) => {
-    t.rvc = { ...rvcDefaults, mode: "rvc", model: v.model, ...changes };
+    t.rvc = { ...rvcDefaults, ...changes, mode: "rvc", model: v.model };
     t.character = changes.character ?? 1;
     mark();
     inspector();
   };
+  const trackerHint = textLine("");
+  function showTracker(method) {
+    trackerHint.textContent = (method === "singing"
+      ? "Singing follows the source vocal with an F0-guided .pth. Preview for pitch drift. Reset restores RMVPE."
+      : "The Singing preset resets pitch edits to follow the original vocal with an F0-guided .pth.") +
+      (song ? "" : " For a mixed recording, choose Full song to isolate vocals first.");
+  }
+  showTracker(v.method);
   p.append(
     group(
       button("Speech", () =>
         applyPreset({ dynamics: 0.9, filterRadius: 2, protection: 0.65 }),
       ),
       button("Singing", () =>
-        applyPreset({ dynamics: 1, indexRate: 0.45, protection: 0.4 }),
+        applyPreset({ method: "singing", speakerId: t.rvc.speakerId ?? 0,
+          dynamics: 1, indexRate: 0.45, protection: 0.4 }),
       ),
       button("Reset", () => applyPreset({})),
     ),
+    trackerHint,
   );
   p.append(
     group(
       button("Save preset", () => {
         localStorage.setItem(
           presetName,
-          JSON.stringify({ ...t.rvc, character: t.character }),
+          JSON.stringify({ ...current(), character: t.character }),
         );
         status("RVC preset saved locally.");
       }),
@@ -2775,7 +2790,7 @@ function nativeVoice(p, t, actions) {
     ),
   );
   const details = node("details", null, "advanced");
-  details.open = songTrackId !== t.id;
+  details.open = !song;
   details.append(node("summary", "RVC settings"));
   const rs = (name, label, min, max, step, fmt, help) =>
     details.append(
@@ -2828,13 +2843,17 @@ function nativeVoice(p, t, actions) {
     select(
       "Pitch tracker",
       [
+        ["singing", "Singing · follow source"],
         ["rmvpe", "RMVPE"],
         ["fcpe", "FCPE"],
         ["pm", "Praat · PM"],
         ["crepe", "CREPE"],
       ],
       v.method,
-      (x) => settings(t, "method", x),
+      (x) => {
+        settings(t, "method", x);
+        showTracker(x);
+      },
     ),
     input(
       "Speaker ID in weight",
@@ -2915,7 +2934,7 @@ function nativeVoice(p, t, actions) {
   if (desktop && voices.some((x) => x.id === v.model))
     actions(p, t, convert, {
       label: "Render RVC track", resources:["rvc"],
-      settings:()=>({model:voices.find(x=>x.id===t.rvc.model),settings:{...rvcDefaults,...t.rvc,character:t.character}}),
+      settings:()=>({model:voices.find(x=>x.id===t.rvc.model),settings:{...current(),character:t.character}}),
       name: () => t.name + " → " + voices.find((x) => x.id === v.model).name,
       message: "Starting the local RVC engine…",
     });

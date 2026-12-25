@@ -91,6 +91,7 @@ jobs:
           node tests/jobs.mjs target/web
           node tests/responsive.mjs target/web
           node tests/arrangement.mjs target/web
+          node tests/stems.mjs target/web
           node tests/song-voice.mjs target/web
           node tests/reference-recorder.mjs target/web
           node tests/track-selection.mjs target/web
@@ -155,7 +156,7 @@ jobs:
             echo "Version $tag is already published; bump the version for a new immutable package."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Open Song cover, choose a song and a voice file or microphone recording, then click Make cover. Listen and save the full mix or vocal without changing your project. This release also fixes temporary file checks when writing models and projects on removable drives. Adjust Master volume during playback without changing exported files. In Arrangement and Mixer, select multiple tracks to adjust levels, mute, solo, duplicate, bounce, export or send them together to Music production. Open Music production → Sections to add lyrics, compare a new order with the original and rearrange all tracks in one undoable edit. Save the .vmap in Music production to keep section details. New takes use floating-point intermediates and stereo level checks before 24-bit export. Generated layers are measured together when added to a session. Selected instrument tracks now default to source isolation. Use the headphones to check a single channel, or split an existing mix in Latest takes." *.deb *.dmg SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Voice Map $version" --notes "Choose Separate stems → Separation quality on a track. Detailed uses a wider frequency range and smooths transitions. For more isolation, try Strong, which uses two passes and may soften quiet parts. Fast keeps the original model pack. Song cover, Replace singer and Latest takes also offer quality settings. Vocal studio adds two-pass UVR. Switching layouts mutes the previous channels from that take. See the README for a guide in English and Turkish." *.deb *.dmg SHA256SUMS
   verify-installers:
     needs: publish
     uses: ./.github/workflows/validate-install.yml
