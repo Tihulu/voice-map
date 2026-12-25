@@ -64,7 +64,40 @@ async function check() {
     await page.locator("#referenceCancel").click();
     assert.match(await panel.innerText(),/Reference[.](webm|m4a|ogg)/);
     console.log("PASS · microphone capture, review, use and cancel without extra mixer tracks");
+    // Emulate the desktop bridge returning the reported write error for every
+    // verified model. The real model fetch, processing, UI and WAV export run.
+    await page.evaluate(() => {
+      window.cacheProbe = {writes:0, hints:0, active:true};
+      const NativeWorker = window.Worker;
+      window.Worker = class extends NativeWorker {
+        constructor(url, options) {
+          super(url, options);
+          if (!String(url).endsWith("/process.js") || !window.cacheProbe.active) return;
+          const {port1,port2} = new MessageChannel();
+          port1.onmessage = ({data:{id,method,bytes}}) => {
+            if (method === "active") port1.postMessage({id,value:{name:"QA removable drive",available:true}});
+            else if (method === "read") port1.postMessage({id,value:null});
+            else if (method === "write" && bytes.byteLength) {
+              window.cacheProbe.writes++;
+              port1.postMessage({id,error:"Error invoking remote method 'studio:writeModel': Error: The temporary file changed during export."});
+            } else throw Error("Unexpected model operation "+method);
+          };
+          this.addEventListener("message",e=>{
+            if (e.data.type==="progress" && e.data.message.includes("in memory")) window.cacheProbe.hints++;
+          });
+          this.postMessage({op:"model-store",port:port2},[port2]);
+          this.storeProbe=port1;
+        }
+        terminate() {
+          this.storeProbe?.close();
+          return super.terminate();
+        }
+      };
+    });
     await run("Preview 6 s");
+    const downloaded = await page.evaluate(()=>{window.cacheProbe.active=false;return window.cacheProbe.writes;});
+    console.log("New models continued after",downloaded,"write errors during preview.");
+    assert.ok(downloaded>=2);
     assert.equal(await button("New mix").count(),1);
     assert.equal(await button("New vocal").count(),1);
     assert.equal(await button("Backing").count(),1);
@@ -77,7 +110,7 @@ async function check() {
     await button("New mix").click();
     await panel.getByRole("button",{name:"New mix",exact:true,pressed:false}).waitFor({timeout:6000});
     console.log("PASS · four local audition sources start, switch and stop via the monitor graph");
-    await context.setOffline(true);
+    // Let one full render populate the normal cache.
     const saved = page.waitForEvent("download");
     await run("Save song WAV");
     const file = await saved;
@@ -91,9 +124,11 @@ async function check() {
     let energy=0;
     for(let i=44; i<bytes.length; i+=3) energy+=(bytes.readIntLE(i,3)/8388608)**2;
     assert.ok(energy/(7*44100*2)>1e-8, "Unexpected silent export");
-    console.log("PASS · offline render, 7 second non-silent stereo 24-bit 44.1 kHz WAV");
+    console.log("PASS · full mix, 7 second non-silent stereo 24-bit 44.1 kHz WAV");
     assert.equal(await page.locator("#lanes .lane").count(),1);
     assert.equal(processors,4);
+    await context.setOffline(true);
+    await page.evaluate(()=>{window.cacheProbe.active=true;});
     await button("Remove reference").click();
     await choose(button("Choose reference recording"), "/tmp/target.wav");
     await panel.getByLabel("Output",{exact:true}).selectOption("vocal");
@@ -187,6 +222,10 @@ async function check() {
     assert.deepEqual(await laneIds(),original);
     assert.deepEqual(errors,[]);
     assert.deepEqual(writes,[]);
+    const probe = await page.evaluate(()=>window.cacheProbe);
+    console.log("Cache fault totals", probe);
+    assert.ok(probe.writes>downloaded);
+    assert.ok(probe.hints>0);
     console.log("PASS · direct offline cover, local playback, stereo and vocal downloads, mobile fit and unchanged lanes");
   } finally { await browser.close(); }
 }
