@@ -163,3 +163,64 @@ def block_pitch(guide, first, length, padding):
     if len(actual) < body:
         actual = np.pad(actual, (0, body - len(actual)))
     return np.pad(actual, (padding, padding), mode="reflect")
+
+
+def correct_render(samples, rate, target):
+    """Check the converted vocal against its guide, leaving matching frames alone."""
+    import parselmouth
+    from parselmouth.praat import call
+    from scipy.ndimage import uniform_filter1d
+    import soxr
+
+    size = min(len(target), int(len(samples) * FPS // rate))
+    if size < 12:
+        return samples
+    target = target[:size]
+
+    def measure(x):
+        pcm = soxr.resample(x, rate, RATE) if rate != RATE else x
+        observed, strength = _praat(pcm, size)
+        valid = ((observed > 0) & (strength >= 0.70)
+                 & (target >= 50) & (target <= 1100))
+        drift = np.zeros(size)
+        drift[valid] = 1200 * np.log2(observed[valid] / target[valid])
+        return valid, drift
+
+    valid, before = measure(samples)
+    # Brief disagreements often come from timing differences at onsets.
+    # Require consistent direction for most of a 90 ms window.
+    off = valid & (np.abs(before) > 48) & (np.abs(before) < 1700)
+    direction = np.where(off, np.sign(before), 0.0)
+    persistent = np.abs(uniform_filter1d(direction, 9, mode="constant")) > 0.72
+    if not np.any(persistent & off):
+        return samples
+
+    # PSOLA moves existing periods of the converted voice. No dry vocal is
+    # mixed back into the output. Only validated islands are used below.
+    sound = parselmouth.Sound(samples, sampling_frequency=rate)
+    try:
+        edit = call(sound, "To Manipulation", 0.01, 50.0, 1100.0)
+        tier = call(edit, "Extract pitch tier")
+        call(tier, "Remove points between", 0.0, sound.duration)
+        for i in np.flatnonzero(valid):
+            call(tier, "Add point", float(i) / FPS, float(target[i]))
+        call([tier, edit], "Replace pitch tier")
+        corrected = call(edit, "Get resynthesis (overlap-add)").values[0]
+    except parselmouth.PraatError:
+        # Some short, noisy passages have too few reliable glottal pulses.
+        return samples
+    if len(corrected) != len(samples) or not np.isfinite(corrected).all():
+        return samples
+    post_valid, after = measure(corrected)
+    improved = off & post_valid & (np.abs(after) < 60)
+    improved &= np.abs(after) + 18 < np.abs(before)
+    keep = np.zeros(size)
+    for start, stop in _spans(improved):
+        if stop - start >= 5 and persistent[start:stop].any():
+            keep[start:stop] = 1
+            keep[start] = keep[stop-1] = 0.5
+    if not keep.any():
+        return samples
+    wet = np.interp(np.arange(len(samples)), np.arange(size)*rate/FPS, keep,
+                    left=0.0, right=0.0)
+    return (samples + wet*(corrected - samples)).astype(samples.dtype)

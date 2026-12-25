@@ -140,3 +140,27 @@ if len(sys.argv) > 1:
     delta = 1200 * np.log2(shifted[contour>0]/contour[contour>0])
     assert np.ptp(delta) < 1e-6
     print("PASS · multi-window source tracking, single register and silence")
+
+    # Compare against a controlled detuning of the reference pitch on the
+    # already available test recording. No new audio files are created.
+    import soxr
+    samples, sr = sf.read(source, dtype="float32", always_2d=True)
+    samples = samples.mean(axis=1)
+    def measure(x):
+        pcm = soxr.resample(x, sr, tracker.RATE) if sr != tracker.RATE else x
+        return tracker._praat(pcm, len(contour))
+
+    reference_hz, confidence = measure(samples)
+    for target in (np.zeros_like(contour), reference_hz):
+        np.testing.assert_array_equal(tracker.correct_render(samples, sr, target), samples)
+    for factor in (1.08, 1 / 1.08):
+        target = reference_hz * factor
+        corrected = tracker.correct_render(samples, sr, target)
+        assert np.isfinite(corrected).all() and corrected.shape == samples.shape
+        result_hz, reliability = measure(corrected)
+        good = ((confidence > .78) & (reference_hz > 0) &
+                (reliability > .70) & (result_hz > 0))
+        residual = np.abs(1200 * np.log2(result_hz[good] / target[good]))
+        recovered = int(np.count_nonzero(residual < 60))
+        print(f"Output check · factor {factor:.3f} · {recovered}/{len(residual)} frames within 60 cents")
+        assert recovered >= 5

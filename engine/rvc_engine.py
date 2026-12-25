@@ -27,7 +27,7 @@ from common import (
     workspace,
 )
 from voice_controls import DEFAULTS, controls, neural_settings
-from singing_pitch import FPS, analyse, block_pitch, frame_at
+from singing_pitch import FPS, analyse, block_pitch, correct_render, frame_at
 
 RATE = 40000
 
@@ -576,6 +576,8 @@ def convert_part(reader, start, end, model, settings, engine, tmp, guide=None):
     expected = at(len(padded), sr)
     if abs(len(new) - expected) > int(0.35 * RATE) or not np.isfinite(new).all():
         raise ValueError("The converted block has an invalid length or level.")
+    if guide is not None:
+        new = correct_render(new, RATE, guide[settings["source_pitch"][1]:])
     new = np.pad(new, (0, max(0, expected + 2 - len(new))))
     new = mask(padded, sr, new)
     restored = np.zeros(at(len(audio), sr) + 2, dtype=np.float32)
