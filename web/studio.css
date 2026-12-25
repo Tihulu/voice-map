@@ -1554,6 +1554,38 @@ dialog::backdrop {
 .audition button:first-child {
   flex-basis: 100%;
 }
+#panel .singerPreview,
+#panel .singerReference {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.singerPreview button:first-child,
+.singerReference button:first-child,
+.singerReference button:last-child:nth-child(2) {
+  grid-column: 1 / -1;
+}
+#panel .singerReference button {
+  min-height: 34px;
+  padding-inline: 5px;
+  overflow-wrap: anywhere;
+}
+.singerReference button:nth-child(2) svg {
+  color: #ff939d;
+  flex: none;
+  width: 15px;
+}
+#referenceClock {
+  font-variant-numeric: tabular-nums;
+  color: var(--mint);
+}
+#referencePlayback {
+  width: 100%;
+}
+#clearSingerCache {
+  margin-top: 10px;
+}
+
 .audition button[aria-pressed="true"] {
   background: var(--track, #b4a1ff);
   color: #101117;

@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-version=0.7.13
+version=0.7.14
 releases="https://github.com/Tihulu/voice-map/releases"
 fail() { echo "$*" >&2; exit 1; }
 remove_old=0
