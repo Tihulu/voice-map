@@ -1,6 +1,7 @@
 import { clamp } from "./media.js";
 
 const paths = {
+  singer: "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8",
   stems: "M3 9v6m4-9v12m5-15v18m5-15v12m4-9v6",
   up: "M5 10 12 3l7 7M12 3v18",
   down: "M5 14l7 7 7-7M12 3v18",
@@ -135,7 +136,7 @@ export function createTrackMenu(root, enabled, perform, send) {
   const actions = [
     ["rename","Rename track"], ["up","Move up"], ["down","Move down"],
     ["duplicate","Duplicate track"], ["stems","Separate stems"],
-    ...(send ? [["send","Copy to editor"],["send-all","Copy all to editor"]] : []),
+    ...(send ? [["singer","Replace singer"],["send","Copy to editor"],["send-all","Copy all to editor"]] : []),
     ["export","Export track WAV"], ["remove","Remove track"],
   ].map(([key,label]) => {
     const b = document.createElement("button");
@@ -145,6 +146,7 @@ export function createTrackMenu(root, enabled, perform, send) {
     b.dataset.trackAction = key;
     b.innerHTML = icon(key === "remove" ? "delete" : key.startsWith("send") ? "wave" : key);
     if (key.startsWith("send")) b.title = "Append to the main editor. Each channel becomes one track, including gaps.";
+    if (key === "singer") b.title = "Copy this track to the editor and choose a new singing voice.";
     b.append(label);
     if (key === "export") b.title = "Aligned from zero to project end, with volume and pan. Ignores mute and solo.";
     if (key === "remove") b.title = "Remove all clips on this track. Undo to restore.";

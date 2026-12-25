@@ -45,7 +45,7 @@ export async function readTransfer(file, signal, capacity, progress) {
 
 // Electron relays only a single-use MessagePort between the two renderers.
 // Wait for the destination to commit its entire batch before reporting success.
-export function sendTransfer(file, signal) {
+export function sendTransfer(file, signal, singer = false) {
   signal.throwIfAborted();
   return new Promise((resolve,reject)=>{
     const {port1,port2} = new MessageChannel();
@@ -70,7 +70,7 @@ export function sendTransfer(file, signal) {
     port1.onmessage = ({data})=>{
       if (data.ready) {
         clearTimeout(timer);
-        try { port1.postMessage({file}); } catch (e) { finish(e); }
+        try { port1.postMessage({file, singer}); } catch (e) { finish(e); }
       } else if (data.done) finish();
       else finish(Error(data.error || "Could not copy the tracks."));
     };
@@ -87,7 +87,7 @@ export function receiveTransfer(port, apply) {
     if (data?.cancel) { cancel(); port.close(); return; }
     port.onmessage = cancel;
     try {
-      await apply(data.file,controller.signal);
+      await apply(data.file,controller.signal,data.singer === true);
       port.postMessage({done:true});
     } catch (e) { port.postMessage({error:e.message}); }
     finally { port.close(); }

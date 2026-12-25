@@ -1,6 +1,6 @@
 # Voice Map Studio
 
-Voice Map is a local multitrack audio studio. **[Open Web Studio](https://tihulu.github.io/voice-map/)** to separate overlapping voices, clean up recordings and edit tracks directly in your browser.
+Voice Map is a local multitrack audio studio. **[Open Web Studio](https://tihulu.github.io/voice-map/)** to [replace the singer in a song](#replace-the-singer-in-a-song), separate overlapping voices, clean up recordings and edit tracks directly in your browser.
 
 The Electron desktop app includes a Rust engine for long recordings, production and RVC. It runs on Debian, Ubuntu and Pop!_OS on x86-64 and on Apple Silicon Macs with macOS 14 or newer. Models download on demand. Imported recordings, voice references and renders stay on your device.
 
@@ -174,6 +174,18 @@ Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same in
 **Connect the browser to the desktop engine.** On the same computer, open **Engine settings → Create pairing code** in Electron. In the web studio open **Engine settings**, paste the code and select **Connect local engine**. Allow local network access and pop-ups for the studio if prompted. Codes work once within two minutes. Keep Electron running. Access is limited to this session for up to eight hours. Reloading the browser drops the in-memory key. Disconnect from Electron to revoke access. Only pair your own browser on the official site. Close any open production tabs when finished.
 
 **Edit a session.** Use the red record button for a take, or drop files into Arrangement. Use Select (R) to drag a range, I and O to mark its edges, Esc to clear it and Move (V) to reposition a clip. Click the ruler to seek and choose **Split at playhead** to create two independent clips. Switch to **Mixer** for live meters, faders, pan, mute and solo. Space toggles playback, Home rewinds, Ctrl/Cmd+Z undoes and Ctrl/Cmd+Shift+Z redoes. Save a portable project before closing the session.
+
+## Replace the singer in a song
+
+1. Choose **Quick start → Replace singer** and open a song you have the right to edit. For an existing channel, use **Replace singer** below the timeline or in its track menu. The Music production shortcut copies the selected channel to the main editor, including gaps between clips.
+2. Choose **Reference audio · OpenVoice → Choose reference recording** and select a clean, unaccompanied sample of your own voice or one you have permission to use. You can also use a session track. For an installed **RVC** voice, use the desktop app or connect Web Studio to it. **Voice character** adjusts how strongly the target voice influences the result.
+3. Put the playhead near a sung line. Choose **Preview 6 s** and switch between **Original** and **New mix**. Adjust **Vocal level** by up to 12 dB in either direction and use **Update preview** to hear the change.
+4. Choose **Save song WAV** for a single stereo file at 44.1 kHz and 24 bits. The default **Song only** output contains the new vocal and backing. It ignores other channels and session faders. The selected export folder applies.
+5. For editing, choose **Output → Two editable tracks → Replace singer**. Both tracks start at the original position and inherit its level and pan, with the vocal level adjustment applied within the mixer's gain limits. The original is muted. A session reference is muted by default, with an option to keep it audible. **Undo** restores the prior mix in one step. **Export mix** includes all audible session tracks.
+
+**Full song** processes the entire channel even when a range is selected. The splitter groups all vocals, so backing singers may change too. Bleed is possible. Use **Solo voice** for an already isolated performance or to process just a selection.
+
+The first use downloads about 79 MB for separation and 34 MB for OpenVoice. Processing runs locally. Saved **.vmap** projects include the reference recording. Share the finished WAV to keep the reference file private.
 
 ## Arrange, separate and map a performance
 
