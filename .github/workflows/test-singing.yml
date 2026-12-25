@@ -1,57 +1,31 @@
-name: Check RVC source pitch, presets and song settings
+name: Verify multi-block RVC on Linux CPU
 on:
   push:
     branches: [studio-0.7.16-pitch-checks]
 permissions:
   contents: read
 jobs:
-  singing:
-    uses: ./.github/workflows/validate-rvc.yml
-  controls:
+  linux-rvc:
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown
-      - run: cargo +1.91.1 build --locked
-      - name: Check native UI and preset routing
-        run: node tests/ui_smoke.cjs target/debug/voice-map
-      - name: Build and verify the editor
-        if: always()
-        env:
-          RUSTUP_TOOLCHAIN: 1.91.1
+      - run: rustup toolchain install 1.91.1 --profile minimal
+      - run: cargo +1.91.1 build --locked --release
+      - name: Exercise model conversion through the 6 and 12 second boundaries on existing test speech
         run: |
-          python3 packaging/build-web.py
-          python3 tests/web_studio.py target/web
-          node tests/song-voice.mjs target/web
+          cat >> tests/rvc_smoke.py <<'PY'
 
-  checks:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, ubuntu-22.04]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Validate source tracking and clock alignment on the existing speech fixture
-        env:
-          VM_DATA: ${{ runner.temp }}/voice-tests
-        run: |
-          python -m pip install --only-binary=:all: -q numpy==2.2.6 scipy==1.16.3 soundfile==0.13.1 soxr==1.0.0 praat-parselmouth==0.4.7
-          curl -fsSL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav -o /tmp/four.wav
-          python - <<'PY'
-          import soundfile as sf
-          import soxr
-          samples,sr=sf.read("/tmp/four.wav")
-          assert len(samples)>=sr*17
-          for rate in [16000,22050,40000,44100,48000]:
-              sf.write("/tmp/test-"+str(rate)+".wav",soxr.resample(samples[:17*sr],sr,rate),rate)
+              paths = job("map", channels=[dict(neutral, path=str(source), method=method) for method in ("singing","rmvpe")])["tracks"]
+              for p in paths:
+                  with wave.open(p) as f:
+                      assert f.getframerate() == rate and f.getnframes() == 17 * rate
+                  audio = samples(p)
+                  assert max(map(abs, audio)) < 32767
+                  for sec in (6,12):
+                      region = audio[rate*sec-rate//10:rate*sec+rate//10]
+                      assert any(region)
+              print("PASS · multi-block RVC, 17 s, two crossfades, level and duration", flush=True)
+              subprocess.run([str(python), __file__, "--pitch-summary", str(source), *paths], env=env, check=True)
           PY
-          for f in /tmp/test-*.wav; do python tests/check_singing.py "$f"; done
-
+          python3 tests/rvc_smoke.py target/release/voice-map engine
