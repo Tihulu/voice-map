@@ -132,6 +132,53 @@ export async function readFrames(blob, m, start, count) {
     }
   return out;
 }
+// A short polyphase low-pass avoids folding sibilance into the speech band.
+// Evaluate positions from the absolute sample index, including on 44.1 kHz
+// files, so the dry and repaired signals never slip on a long recording.
+export function resampler(sourceRate, targetRate) {
+  const ratio = sourceRate / targetRate;
+  const radius = Math.ceil(16 * Math.max(1, ratio));
+  const cutoff = Math.min(1, 1 / ratio) * 0.94;
+  const phases = 256;
+  const kernels = Array.from({ length: phases + 1 }, (_, phase) => {
+    const coeffs = new Float32Array(radius * 2);
+    let sum = 0;
+    for (let k = 0; k < coeffs.length; k++) {
+      const delta = k - radius + 1 - phase / phases;
+      const angle = (Math.PI * delta) / radius;
+      const filter =
+        Math.abs(delta) < 1e-10
+          ? cutoff
+          : Math.sin(Math.PI * cutoff * delta) / (Math.PI * delta);
+      coeffs[k] =
+        filter * (0.42 + 0.5 * Math.cos(angle) + 0.08 * Math.cos(2 * angle));
+      sum += coeffs[k];
+    }
+    for (let k = 0; k < coeffs.length; k++) coeffs[k] /= sum;
+    return coeffs;
+  });
+  function convert(input, inputStart, outputStart, count) {
+    if (sourceRate === targetRate)
+      return input.slice(
+        outputStart - inputStart,
+        outputStart - inputStart + count,
+      );
+    const output = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const absolute = (outputStart + i) * ratio,
+        sample = Math.floor(absolute);
+      const coeffs = kernels[Math.round((absolute - sample) * phases)];
+      const left = sample - inputStart - radius + 1;
+      let sum = 0;
+      for (let k = 0; k < coeffs.length; k++)
+        sum += input[left + k] * coeffs[k];
+      output[i] = sum;
+    }
+    return output;
+  }
+  return { radius, convert };
+}
+
 // Absolute sample positions keep the interpolation phase continuous across blocks.
 export async function atRate(blob, m, outStart, count, rate) {
   if (rate === m.rate) return readFrames(blob, m, outStart, count);

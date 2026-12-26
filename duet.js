@@ -115,20 +115,60 @@ function restoreLevel(mixture, [a, b]) {
   }
 }
 
-// Blend the original signal under dominant solo speech. Ramp *inside* the
-// solo portion so a second voice entering abruptly cannot bleed into the first.
-function retainSolo(mixture, [a, b], amount) {
+// The second estimate sometimes contains a much quieter copy of a solo
+// voice. Move only its component parallel to the dominant waveform, keeping
+// the sum unchanged. Estimate on 100 ms of context before editing samples.
+export function reduceBleed([a, b]) {
+  const hop = rate / 50, radius = rate / 20;
+  const steps = Math.ceil(a.length / hop) + 1;
+  const toA = new Float32Array(steps), toB = new Float32Array(steps);
+  for (let k = 0; k < steps; k++) {
+    const start = Math.max(0, k * hop - radius);
+    const end = Math.min(a.length, k * hop + radius);
+    const x = a.subarray(start, end), y = b.subarray(start, end);
+    const aa = dot(x, x), bb = dot(y, y), strong = Math.max(aa, bb);
+    if (strong < x.length * 1e-10 || !aa || !bb) continue;
+    const ratio = Math.min(aa, bb) / strong;
+    if (ratio >= 0.09) continue;
+    const ab = dot(x, y);
+    const similarity = Math.abs(ab) / Math.sqrt(aa * bb);
+    const strength = clamp((similarity - 0.8) / 0.16, 0, 1)
+      * clamp((0.09 - ratio) / 0.05, 0, 1);
+    const transfer = aa > bb ? toA : toB;
+    transfer[k] = strength * ab / strong;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const k = Math.floor(i / hop), f = (i - k * hop) / hop;
+    const gainA = toA[k] + f * (toA[k + 1] - toA[k]);
+    const gainB = toB[k] + f * (toB[k + 1] - toB[k]);
+    const transfer = gainA * a[i] - gainB * b[i];
+    a[i] += transfer;
+    b[i] -= transfer;
+  }
+}
+
+// Restore only the missing residual. Blending the whole input into one
+// output would duplicate any quiet voice already present on the other.
+export function retainSolo(mixture, [a, b], amount) {
   const block = rate / 20,
     fade = rate / 100,
-    weights = new Float32Array(mixture.length / block);
+    weights = new Float32Array(Math.ceil(mixture.length / block));
   for (let k = 0; k < weights.length; k++) {
     const start = k * block,
-      end = start + block;
+      end = Math.min(mixture.length, start + block);
     const aa = dot(a.subarray(start, end), a.subarray(start, end));
     const bb = dot(b.subarray(start, end), b.subarray(start, end));
-    const ratio = Math.min(aa, bb) / (Math.max(aa, bb) + 1e-15);
+    if (aa + bb < (end - start) * 1e-10) continue;
+    const ratio = Math.min(aa, bb) / Math.max(aa, bb);
+    if (ratio >= 0.012) continue;
+    // A large discarded component may be background noise or another
+    // voice. Do not restore it solely because one speaker is dominant.
+    let error = 0;
+    for (let i = start; i < end; i++)
+      error += (mixture[i] - a[i] - b[i]) ** 2;
+    const confidence = clamp((0.25 - error / (aa + bb)) / 0.18, 0, 1);
     weights[k] =
-      (aa >= bb ? 1 : -1) * amount * clamp((0.012 - ratio) / 0.01, 0, 1);
+      (aa >= bb ? 1 : -1) * amount * confidence * clamp((0.012 - ratio) / 0.01, 0, 1);
   }
   for (let k = 0; k < weights.length; k++) {
     const value = weights[k];
@@ -137,16 +177,17 @@ function retainSolo(mixture, [a, b], amount) {
     const edge = (j) => clamp((weights[j] ?? value) / value, 0, 1);
     const left = edge(k - 1),
       right = edge(k + 1);
-    for (let i = 0; i < block; i++) {
+    const n = Math.min(block, mixture.length - k * block);
+    for (let i = 0; i < n; i++) {
       const t = k * block + i;
       const gain =
         Math.abs(value) *
         Math.min(
           1,
           left + ((1 - left) * i) / fade,
-          right + ((1 - right) * (block - i - 1)) / fade,
+          right + ((1 - right) * (n - i - 1)) / fade,
         );
-      out[t] += gain * (mixture[t] - out[t]);
+      out[t] += gain * (mixture[t] - a[t] - b[t]);
     }
   }
 }
@@ -192,6 +233,7 @@ async function withNetworks(gpu,progress,weights,work) {
         throw Error("The separator returned invalid samples.");
       const channels=[y.subarray(0,x.length),y.subarray(x.length)];
       restoreLevel(x,channels);
+      reduceBleed(channels);
       if(retention)retainSolo(x,channels,retention);
       return channels;
     };

@@ -4,6 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#111217" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Voice Map" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png" />
     <meta
       name="description"
       content="Record, edit and mix audio on your device. Separate speakers and stems, map voices, transcribe and export with Voice Map Studio."
@@ -478,7 +483,7 @@
           href="https://github.com/Tihulu/voice-map/releases/latest"
           target="_blank"
           rel="noreferrer"
-          >Download for macOS or Linux</a
+          >Full edition for Apple Silicon and x64 Debian or Ubuntu</a
         >
       </div>
     </dialog>
@@ -535,6 +540,14 @@
         ></button>
       </div>
       <div class="dialogContent">
+        <section id="installWebStudio" hidden>
+          <h3>Install Web Studio</h3>
+          <p>
+            On iPhone or iPad, open this page in Safari and choose Share → Add to Home Screen.
+            In Chrome or Edge, look for Install or Add to Home screen in the browser menu.
+            Save a .vmap project before switching apps. Download models while online.
+          </p>
+        </section>
         <h3>Record and arrange</h3>
         <p>
           Import one or more files, choose Move to drag a clip, or click the
@@ -582,8 +595,8 @@
           selection. V moves clips and R selects time.
         </p>
         <h3>Find a word</h3>
-        <p>Open Transcript and select a language. Use the installed Hex Helper
-          engine, local Whisper or a timed caption file. Search the transcript
+        <p>Open Transcript and select a language. Use local Whisper, a timed caption
+          file or Hex Helper with the full desktop engine. Search the transcript
           and click a word to seek. Save the project to keep the transcript.</p>
         <h3>Clean and tune</h3>
         <p>
@@ -603,7 +616,7 @@
           Choose Song cover to make a stereo cover directly from two recordings.
           For editable tracks choose Replace singer in Quick start or a track menu. Select a reference
           you have permission to use, record your voice with Record reference, or
-          pick an installed RVC weight. Preview 6 s compares the original, the new mix,
+          pick an installed RVC weight in the full edition. Preview 6 s compares the original, the new mix,
           the converted vocal and the backing at the same position. Save the song
           or just the new vocal as WAV, or add two editable tracks. For a vocal
           you have already isolated, use Voice map → Solo voice.
@@ -617,8 +630,8 @@
         </p>
         <p>
           Model files download on first use. Your recordings stay on your
-          computer. Connect the local engine for RVC weights, training, music
-          production, long conversations and advanced workflows.
+          device. The full desktop engine adds RVC weights, training, music
+          generation, long conversations and advanced workflows.
         </p>
         <h3>Shortcuts</h3>
         <p>

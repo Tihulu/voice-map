@@ -1,3 +1,5 @@
+import { recordedFile } from "./recorder.js";
+
 // A reference stays in this dialog until the user accepts it. Never add a take
 // to the arrangement or send audio to the voice engine from the recorder.
 export function referenceRecorder({ beforeStart, onTake, report }) {
@@ -98,9 +100,7 @@ export function referenceRecorder({ beforeStart, onTake, report }) {
         if (current !== take) return;
         release(take);
         if (!chunks.length) return fail(take, "No audio was captured. Try recording again.");
-        const type = chunks[0].type || rec.mimeType;
-        const ext = type.includes("mp4") ? ".m4a" : type.includes("ogg") ? ".ogg" : ".webm";
-        take.file = new File(chunks, "Reference" + ext, { type });
+        take.file = recordedFile("Reference", chunks, rec);
         player.src = take.url = URL.createObjectURL(take.file);
         stop.hidden = true;
         start.disabled = start.hidden = use.hidden = player.hidden = false;

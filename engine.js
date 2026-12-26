@@ -1,5 +1,5 @@
 import { connectToStudio } from "./bridge.js";
-import { cacheName, canChooseFolders, copyModels, folders } from "./storage.js";
+import { cacheName, canChooseFolders, copyModels, folders, portable } from "./storage.js";
 const $ = (id) => document.getElementById(id);
 const builtIn = window.voiceMapDesktop;
 export let desktop = builtIn;
@@ -34,7 +34,7 @@ function action(label, fn) {
   return b;
 }
 function showState() {
-  $("platform").textContent = builtIn ? "Desktop studio" : "Web studio";
+  $("platform").textContent = portable ? "Portable studio" : builtIn ? "Desktop studio" : "Web studio";
   $("localState").textContent = desktop
     ? "Local engine connected"
     : "On-device audio";
@@ -51,6 +51,10 @@ function guard() {
 async function pairing() {
   panel.replaceChildren();
   $("desktopLink").hidden = !!desktop;
+  if (portable) {
+    panel.append(text("Portable runs the mixer and Music production on this device. Use reference audio to change voices and Whisper Tiny for transcription. RVC weights, training, Hex Helper and ACE-Step need the full desktop edition."));
+    return;
+  }
   if (builtIn) {
     const status = await builtIn.connection();
     const label = status.connected
@@ -193,7 +197,7 @@ async function storagePanel() {
     controls.append(control(selected?"Change folder":"Choose folder",()=>update(k=>folders.pickStorage(k))));
     if (selected) {
       if (!selected.available) controls.append(control("Reconnect",()=>
-        builtIn ? folders.storageInfo() : folders.reconnectStorage(kind)));
+        builtIn || portable ? folders.storageInfo() : folders.reconnectStorage(kind)));
       controls.append(control(models?"Use internal storage":"Use downloads",()=>update(k=>folders.resetStorage(k))));
       if (models && selected.available) controls.append(control("Copy cached models",async()=>{
         const n=await copyModels(n=>message.textContent="Verified "+n+" files…");
@@ -221,6 +225,11 @@ async function cacheInfo() {
   }
 }
 export function initEngine(onConnection, busy) {
+  if (portable) {
+    document.title = "Voice Map Portable";
+    for (const control of document.querySelectorAll('#native, [data-view="training"], [data-view="models"]'))
+      control.hidden = true;
+  }
   locked = busy;
   connectedCallback = onConnection;
   $("device").value = device;

@@ -22,7 +22,7 @@ function setMaster(value, broadcast = true) {
   if (broadcast) bridge?.set(master);
 }
 if (bridge) {
-  if (window.voiceMapDesktop) bridge.set(master);
+  if (window.voiceMapDesktop || window.voiceMapStorage) bridge.set(master);
   bridge.listen(value => setMaster(value, false));
 }
 const amplitude = () => master.muted ? 0 : master.level / 100;

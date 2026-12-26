@@ -1,8 +1,9 @@
 import { captions, sections, subtitles, timecode } from "./words.js";
 import { recognize } from "./recognize.js";
 import { duration } from "./media.js";
+import { portable } from "./storage.js";
 
-let language="auto", engine="auto", autoPlay=true;
+let language="auto", engine=portable?"browser":"auto", autoPlay=true;
 // Market activation also applies when the user has yet to import audio.
 export function useBrowserWhisper() { engine="browser"; }
 let highlight;
@@ -42,7 +43,7 @@ export function transcriptPanel(panel,track,ui) {
       "Local Whisper Tiny · 44 MB on first use. Your audio stays on this device.";
   }
   describe();
-  const engineField=select("Recognition engine",[
+  const engineField=select("Recognition engine",portable ? [["browser","Whisper Tiny · WASM"]] : [
       ["auto","Automatic · prefer Hex Helper"],
       ["hex","Hex Helper · local install"],
       ["browser","Whisper Tiny · WASM"]

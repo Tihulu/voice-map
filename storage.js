@@ -2,7 +2,8 @@
 // sessions only have access to folders explicitly picked in that browser.
 import * as browser from "./browser-folders.js";
 
-const native = globalThis.voiceMapDesktop;
+const native = globalThis.voiceMapStorage || globalThis.voiceMapDesktop;
+export const portable = !!globalThis.voiceMapStorage;
 export const folders = native || browser;
 export const canChooseFolders = () => !!native || browser.supported();
 export const cacheName = "voice-map-verified-models-v1";
