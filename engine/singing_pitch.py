@@ -1,6 +1,7 @@
 """One 100 Hz pitch timeline for an existing isolated vocal, shared by RVC blocks."""
 
 import numpy as np
+from voice_audio import mono as downmix
 
 RATE = 16000
 HOP = 160
@@ -117,9 +118,9 @@ def stabilize(primary, check, confidence, audio):
         if end - begin < 5:
             continue
         log_hz = np.log2(hz[begin:end])
-        jumps = np.flatnonzero(np.abs(np.diff(log_hz)) > 0.82) + 1
+        jumps = np.flatnonzero(np.abs(np.diff(log_hz)) > 0.45) + 1
         for i, j in zip(jumps, jumps[1:]):
-            if j - i > 3 or i < 2 or j + 2 > len(log_hz):
+            if j - i > 10 or i < 2 or j + 2 > len(log_hz):
                 continue
             start, stop = begin + i, begin + j
             if np.any(supported_pitch[start:stop]):
@@ -129,12 +130,28 @@ def stabilize(primary, check, confidence, audio):
                 continue
             line = np.linspace(log_hz[i-1], log_hz[j], j-i+2)[1:-1]
             diff = log_hz[i:j] - line
-            if np.all(np.abs(np.abs(diff) - 1) < 0.075):
-                hz[start:stop] = np.exp2(line)
+            if not (np.all(diff > 0.4) or np.all(diff < -0.4)):
+                continue
+            # Drop a lone octave glitch. For longer islands, harmonic
+            # lock-on and other jumps require evidence in the original audio.
+            frames = np.arange(start, stop)
+            expected = np.exp2(line)
+            fit = _periodicity(audio, frames, expected)
+            current = _periodicity(audio, frames, hz[start:stop])
+            tiny_octave = j-i <= 3 and np.all(np.abs(np.abs(diff)-1) < 0.075)
+            if tiny_octave and np.max(current) < 0.82:
+                hz[start:stop] = expected
+                continue
+            shorter = np.all(diff < 0) and np.all(np.abs(np.exp2(-diff) - 2) < 0.12)
+            supported = (fit > 0.85) & (fit > current + 0.15)
+            if shorter:
+                supported |= (fit > 0.94) & (fit >= current - 0.02)
+            if supported.mean() >= 0.75:
+                hz[start:stop] = expected
     return hz
 
 
-def analyse(reader, predict, report, seconds=12):
+def analyse(reader, predict, report, seconds=12, *, acoustic=True, channel=None, floor=0.0):
     """Bound waveform memory, retain only the source-aligned F0 between windows."""
     import soxr
     from scipy.signal import butter, sosfiltfilt
@@ -152,9 +169,9 @@ def analyse(reader, predict, report, seconds=12):
         left = round(start * rate / FPS)
         right = min(total, round(stop * rate / FPS))
         reader.seek(left)
-        mono = reader.read(right-left, dtype="float32", always_2d=True).mean(axis=1)
+        mono = downmix(reader.read(right-left, dtype="float32", always_2d=True), channel)
         report(f"Following source pitch · {end / FPS:.1f} / {total / rate:.1f} s")
-        if not np.any(mono):
+        if not np.any(np.abs(mono) > floor):
             continue
         x = soxr.resample(mono, rate, RATE) if rate != RATE else mono
         before = (context - first + start) * HOP
@@ -168,7 +185,10 @@ def analyse(reader, predict, report, seconds=12):
         if abs(len(raw) - length) > 1:
             raise ValueError("The pitch tracker returned an unexpected frame count.")
         raw = np.pad(raw[:length], (0, max(0, length-len(raw))))
-        check, strength = _praat(x, length)
+        if acoustic:
+            check, strength = _praat(x, length)
+        else:
+            check = strength = np.zeros(length)
         contour = stabilize(raw, check, strength, x)
         result[first:end] = contour[context:context+end-first]
     return result
@@ -210,7 +230,9 @@ def correct_render(samples, rate, target):
     valid, before = measure(samples)
     # Brief disagreements often come from timing differences at onsets.
     # Require consistent direction for most of a 90 ms window.
-    off = valid & (np.abs(before) > 48) & (np.abs(before) < 1700)
+    # Large octave/harmonic disagreements are ambiguous. A second
+    # synthesis at those ratios can introduce a metallic, doubled sound.
+    off = valid & (np.abs(before) > 48) & (np.abs(before) < 350)
     direction = np.where(off, np.sign(before), 0.0)
     persistent = np.abs(uniform_filter1d(direction, 9, mode="constant")) > 0.72
     if not np.any(persistent & off):

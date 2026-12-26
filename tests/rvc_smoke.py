@@ -181,3 +181,19 @@ with tempfile.TemporaryDirectory() as home:
     assert len(dry) == len(wet) == len(mixed)
     assert max(abs((a + b) / 2 - c) for a, b, c in zip(dry, wet, mixed)) <= 1
     print("RVC_TRAIN_TUNING_AND_BLEND_PASSED")
+
+    # Exercise actual 6 s joins and track-wide register/pitch range with
+    # a pitch-guided weight. The final word ends in nonzero audio.
+    long_path = home / "across-blocks.wav"
+    voice(long_path, 7.0, 0.1)
+    aligned = job("map", channels=[
+        dict(neutral, path=str(long_path), registerHz=164, pitchRange=1.12),
+        dict(neutral, path=str(long_path), method="singing"),
+    ])["tracks"]
+    for path in aligned:
+        rendered = samples(path)
+        assert len(rendered) == rate * 7
+        assert max(map(abs, rendered)) <= round(0.981 * 32768)
+        for edge in (6, 7):
+            assert any(rendered[rate*edge-rate//20:rate*edge])
+    print("RVC_MULTI_BLOCK_ALIGNMENT_PASSED")

@@ -2,6 +2,8 @@ name: Validate Apple Silicon RVC
 on:
   workflow_call:
   workflow_dispatch:
+  push:
+    branches: ['qa/voice-quality-*']
 permissions:
   contents: read
 jobs:
