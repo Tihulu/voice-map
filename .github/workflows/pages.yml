@@ -23,6 +23,8 @@ jobs:
           python3 packaging/build-web.py
       - name: Exercise browser import, mixing, transposition and project round-trip
         run: |
+          python3 tests/pwa.py target/web
+          node tests/mobile-recording.mjs target/web
           python3 tests/web_studio.py target/web
           python3 tests/tune_smoke.py target/web
           node tests/jobs.mjs target/web

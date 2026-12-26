@@ -705,7 +705,8 @@ function drawProduction() {
         ),
       );
     if (mode === "replace" && d.target) {
-      d.method ??= "singing";
+      for (const [key, value] of Object.entries(rvcPresets.singing))
+        d[key] ??= value;
       fields.push(voiceTuner(d, d.target));
     }
     if (mode === "learn")

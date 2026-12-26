@@ -2,6 +2,9 @@ name: Validate Apple Silicon RVC
 on:
   workflow_call:
   workflow_dispatch:
+  push:
+    branches: ['qa/voice-quality-*']
+    paths: ['engine/rvc_engine.py', 'engine/voice_audio.py', 'engine/singing_pitch.py', 'tests/rvc_smoke.py', 'tests/voice_quality.py', 'tests/check_singing.py']
 permissions:
   contents: read
 jobs:

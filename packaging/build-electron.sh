@@ -3,10 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dest="${1:?Provide a staging destination}"
-version=45.8.2
+version="$(sed -n '1s/.*electron-v\([0-9.]*\)-.*/\1/p' packaging/electron.sha256)"
 case "$(uname -s):$(uname -m)" in
-  Linux:x86_64) platform=linux-x64; sum=fac4e412c83c71d4fe78c098aba46486db84e76e7511bce28dfe914ee2c737a3;;
-  Darwin:arm64) platform=darwin-arm64; sum=4b70082b29acbb746d1a0d4f20290ca7f988f2c07a29a2082b2b3b88bac79b1e;;
+  Linux:x86_64) platform=linux-x64;;
+  Darwin:arm64) platform=darwin-arm64;;
   *) echo "Unsupported desktop architecture" >&2; exit 1;;
 esac
 stage="$(mktemp -d)"
@@ -14,6 +14,8 @@ trap 'rm -rf "$stage"' EXIT
 cache="${VM_ELECTRON_CACHE:-target/electron-cache}"
 mkdir -p "$cache"
 zip="$cache/electron-v$version-$platform.zip"
+sum="$(awk -v file="electron-v$version-$platform.zip" '$2 == file { print $1 }' packaging/electron.sha256)"
+[ "${#sum}" = 64 ] || { echo "Missing or ambiguous Electron checksum" >&2; exit 1; }
 verify() { [ -f "$1" ] && [ "$(shasum -a 256 "$1" | cut -d' ' -f1)" = "$sum" ]; }
 if ! verify "$zip"; then
   curl -fsSL --retry 3 "https://github.com/electron/electron/releases/download/v$version/electron-v$version-$platform.zip" -o "$stage/runtime.zip"

@@ -91,7 +91,8 @@ for (const n of [1,2,3,4]) {
   const input=await track(writer.finish());
   const a=await separateGroup(input,{count:0,device:'wasm'},()=>{},weights);
   const detected=await read(a,x.length);
-  console.log("Blind count on a short excerpt · sources",n,"outputs",detected.length);
+  const score=detected.map(out=>sources.slice(0,n).map(ref=>+similarity(out,ref).toFixed(3)));
+  console.log("Blind count on a short excerpt · sources",n,"outputs",detected.length,JSON.stringify(score));
 }
 // A longer reference with all four alternating and a final overlapped passage.
 const timed=new WaveWriter(rate,1);

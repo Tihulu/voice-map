@@ -15,7 +15,7 @@ CACHE = ROOT / "target/web-downloads"
 OUT.mkdir(parents=True, exist_ok=True)
 CACHE.mkdir(parents=True, exist_ok=True)
 for path in (ROOT / "web").iterdir():
-    if path.suffix in (".html", ".css", ".js", ".md", ".svg"):
+    if path.suffix in (".html", ".css", ".js", ".md", ".svg", ".webmanifest", ".png"):
         shutil.copyfile(path, OUT / path.name)
 (OUT / ".nojekyll").touch()
 vendor = OUT / "vendor"

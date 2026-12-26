@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 const web = process.argv[2] || "web";
 const studio = file => import(pathToFileURL(join(web,file)));
-const {estimateCount,speakerName} = await studio("speakers.js");
-const {cascade,matchVoices,separateOverlap} = await studio("group.js");
-const {crossfade} = await studio("duet.js");
+const {estimateCount,speakerName,identifyTurns,recording} = await studio("speakers.js");
+const {cascade,matchVoices,separateOverlap,crowded,routeTurns} = await studio("group.js");
+const {crossfade,retainSolo,reduceBleed} = await studio("duet.js");
 const {WaveWriter,inspectWave,readFrames} = await studio("media.js");
 
 const identity = i => Float32Array.from({length:10},(_,k)=>+(k===i));
@@ -23,6 +23,47 @@ assert.equal(speakerName(2,5),"Speaker 3 of 5");
 assert.deepEqual(matchVoices([[0.89,0.87],[0.83,0.08]]),[1,0]);
 assert.deepEqual(matchVoices([[0,0,1,0],[1,0,0,0],[0,0,0,1]]),[2,0,3]);
 
+// A short reply by A after B's long turn must not automatically go to B.
+// The same local label in another window carries no such evidence.
+const turns = [
+  {start:0,end:16000,localVoice:"0:1",vector:identity(0),weight:.5},
+  {start:16000,end:32000,localVoice:"0:2",vector:identity(1),weight:.5},
+  {start:32000,end:34000,localVoice:"0:1",vector:null},
+  {start:128000,end:130000,localVoice:"128000:1",vector:null},
+];
+identifyTurns(turns,2);
+assert.deepEqual(turns.map(t=>t.channel),[0,1,0,1]);
+
+// Adjacent speakers hand off without an instantaneous switch or level
+// change, even when the analysis window starts halfway through the fade.
+const handoff=[{start:0,end:900,channel:0},{start:900,end:1800,channel:1}];
+for (const offset of [100,895]) {
+  const pair=[new Float32Array(900),new Float32Array(900)];
+  routeTurns(pair,new Float32Array(900).fill(.3),offset,handoff);
+  for (let i=0;i<Math.min(900,1700-offset);i++) {
+    assert(Math.abs(pair[0][i]+pair[1][i]-.3)<1e-7);
+    if (i>0) assert(Math.abs(pair[0][i]-pair[0][i-1])<.005);
+  }
+}
+
+// A 12 kHz component must not fold back into speech as a 4 kHz tone.
+// Absolute sample phase and filter context must agree at every block cut.
+for (const sourceRate of [44100,48000]) {
+  const tone=(hz,i)=>.35*Math.sin(2*Math.PI*hz*i/sourceRate);
+  const input=Float32Array.from({length:sourceRate},(_,i)=>tone(1000,i)+tone(12000,i));
+  const writer=new WaveWriter(sourceRate,1);
+  writer.write([input]);
+  const blob=writer.finish(), track={blob,meta:await inspectWave(blob)};
+  const all=await recording(track,0,16000);
+  assert.deepEqual(await recording(track,7143,8857),all.slice(7143));
+  assert.deepEqual(await recording(track,0,7143),all.slice(0,7143));
+  assert((await recording(track,16000,128)).every(x=>x===0));
+  let error=0;
+  for (let i=32;i<15968;i++)
+    error+=(all[i]-.35*Math.sin(2*Math.PI*1000*i/16000))**2;
+  assert(Math.sqrt(error/15936)<.001);
+}
+
 // Independent numeric channels. A deterministic test double emits two known
 // branches so the assertions cover recursion without evaluating model quality.
 let state=123;
@@ -36,6 +77,37 @@ const plus=(a,b)=>a.map((v,i)=>v+b[i]);
 const one=plus(a,b), two=plus(c,d), all=plus(one,two);
 let embedding=0;
 const encode=async ()=>identity((embedding++)%8);
+// Solo restoration cannot copy a second, quieter source or reintroduce
+// a rejected background. It still restores a genuine solo level deficit.
+const quiet=b.map(v=>v*.04);
+// Move a scaled copy back to its original speaker while conserving the
+// mixture, including for swapped channels or negative leakage polarity.
+for (const gain of [.15,-.06]) {
+  const weak=a.map(v=>v*gain), strong=a.map(v=>v*(1-gain));
+  reduceBleed(gain>0 ? [strong,weak] : [weak,strong]);
+  assert(weak.every(v=>Math.abs(v)<1e-7));
+  assert(strong.every((v,i)=>Math.abs(v-a[i])<1e-7));
+}
+for (const pair of [[a.slice(),quiet.slice()],[quiet.slice(),a.slice()]]) {
+  const original=pair.map(x=>x.slice());
+  reduceBleed(pair);
+  assert.deepEqual(pair,original);
+  retainSolo(plus(a,quiet),pair,.75);
+  pair.forEach((x,k)=>assert(x.every((v,i)=>Math.abs(v-original[k][i])<1e-7)));
+}
+const rejected=[zero.slice(),zero.slice()];
+retainSolo(a,rejected,.75);
+assert(rejected.every(x=>x.every(v=>v===0)));
+const attenuated=a.map(v=>v*.9);
+retainSolo(a,[attenuated,zero.slice()],1);
+assert(attenuated.every((v,i)=>Math.abs(v-a[i])<1e-7));
+
+// The overlap scanner only opens the gate for occupied time cells.
+const lead=Float32Array.from({length:48000},random);
+const reply=new Float32Array(48000);
+reply.set(Float32Array.from({length:11200},random),16000);
+assert.deepEqual(await crowded([lead,reply],encode,36000),[{start:52000,end:63200}]);
+assert.deepEqual(await crowded([lead,lead],encode,36000),[]);
 const split=async x=>x===all?[one,two]:x===one?[a,b]:[c,d];
 const four=await cascade(all,4,split,encode,0);
 assert.equal(four.length,4);

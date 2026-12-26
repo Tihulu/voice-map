@@ -1,8 +1,14 @@
 // Only static studio assets enter this cache. User recordings live in the open session.
-const key = "voice-map-shell-0.7.17";
+// CacheStorage is shared by every project hosted on the same origin.
+const prefix = "voice-map-shell:" + self.registration.scope + ":";
+const key = prefix + "0.7.19";
 const shell = [
   "./",
   "./index.html",
+  "./manifest.webmanifest",
+  "./icon-180.png",
+  "./icon-192.png",
+  "./icon-512.png",
   "./studio.css",
   "./mark.svg",
   "./studio.js",
@@ -65,7 +71,7 @@ self.addEventListener("install", (e) =>
   e.waitUntil(
     caches
       .open(key)
-      .then((c) => c.addAll(shell))
+      .then((c) => c.addAll(shell.map((path) => new Request(path, { cache: "reload" }))))
       .then(() => self.skipWaiting()),
   ),
 );
@@ -76,7 +82,7 @@ self.addEventListener("activate", (e) =>
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k.startsWith("voice-map-shell-") && k !== key)
+            .filter((k) => k.startsWith(prefix) && k !== key)
             .map((k) => caches.delete(k)),
         ),
       )
@@ -104,18 +110,23 @@ self.addEventListener("fetch", (e) => {
     return;
   const rel = "./" + url.pathname.slice(scope.pathname.length);
   if (!shell.includes(rel) && !rel.startsWith("./vendor/")) return;
+  // Home screen shortcuts and shared links can add query parameters.
+  // Cache only the canonical editor document, never a user's launch URL.
+  const asset = e.request.mode === "navigate" && (rel === "./" || rel === "./index.html")
+    ? new URL(rel, scope).href
+    : e.request;
   // A full cache or an unsupported partial response must not block a live render.
   const response = (async () => {
     let cache;
     try {
       cache = await caches.open(key);
-      const hit = await cache.match(e.request);
+      const hit = await cache.match(asset);
       if (hit) return { response: hit };
     } catch {}
     const fetched = await fetch(e.request);
     const save =
       cache && fetched.status === 200 && !e.request.headers.has("Range")
-        ? saveAsset(cache, e.request, fetched.clone()).catch(() => {})
+        ? saveAsset(cache, asset, fetched.clone()).catch(() => {})
         : undefined;
     return { response: fetched, save };
   })();

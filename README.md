@@ -2,11 +2,39 @@
 
 Voice Map is a local multitrack audio studio. **[Open Web Studio](https://tihulu.github.io/voice-map/)** to separate overlapping voices, clean up recordings and edit tracks directly in your browser.
 
-The Electron desktop app includes a Rust engine for long recordings, production and RVC. It runs on Debian, Ubuntu and Pop!_OS on x86-64 and on Apple Silicon Macs with macOS 14 or newer. Models download on demand. Imported recordings, voice references and renders stay on your device.
+Choose **Web Studio** for the browser and home screen, **Portable** for a desktop mixer, or the **full desktop edition** for the Rust production engine. Your recordings, voice references and renders stay on your device. Models download on demand.
 
-[Install](#install) · [Replace a singer](#change-the-voice-in-an-existing-song) · [Separate a channel](#separate-a-channel) · [External drives](#save-to-an-external-drive) · [Hex Helper](#transcript-and-hex-helper) · [Türkçe](#türkçe)
+[Install](#install) · [Compare features](#choose-an-edition) · [Replace a singer](#change-the-voice-in-an-existing-song) · [Separate a channel](#separate-a-channel) · [External drives](#save-to-an-external-drive) · [Hex Helper](#transcript-and-hex-helper) · [Türkçe](#türkçe)
 
 ## Install
+
+### Audio fixes in 0.7.19
+
+Open the **original recording** and run separation again. Old WAVs and saved project tracks keep their existing audio. The desktop engine creates new caches for speaker turns and converted voices.
+
+- **Short replies or overlapping voices**. Choose **Speakers → Group conversation** with **Scan for missed overlap** enabled. For continuous overlap on one mic choose **Overlapping voices** and the best known count. **Speaker turns** assigns a shared sample to one lane with a brief handoff. It cannot unravel simultaneous voices by itself.
+- **Vocal mixed with instruments**. Start with **Detailed · wide** and compare **Strong · two passes** on a difficult excerpt. When all model estimates are zero, the mixer keeps unclassified sound in **Other** or the backing. It links the left and right estimates when the source spectra closely match.
+- **Pitch jumps or metallic .pth output**. Choose the full edition and a pitch-guided model. Use **Speech** for speech and **Singing** for a song. The presets preserve the speaker ID. Every tracker now uses one pitch timeline for the take. RVC checks short jumps against the waveform, keeps voiced excitation within 50–1100 Hz and aligns periodic overlaps when the signals agree. Very large shifts may reach these limits. If the timbre still warbles, compare the same passage with **Feature index influence** set to zero. Use the matching index for the selected weight.
+
+### Web Studio and mobile
+
+Open [Web Studio](https://tihulu.github.io/voice-map/) over HTTPS. **Studio guide → Install Web Studio** explains installation. On iPhone and iPad, use Safari → Share → Add to Home Screen. On Android, use Chrome → Install app or Add to Home screen. On a computer, use the browser's install option when available.
+
+The editor can reopen offline after its first successful cache setup. Use AI tools online once to load their runtime files and models. Available memory and browser storage vary. Save a `.vmap` before closing the app or switching devices. Open that file on the second device to continue. Model files and external folder permissions stay on the original device.
+
+### Voice Map Portable
+
+Find **Voice-Map-Portable** in the [release assets](https://github.com/Tihulu/voice-map/releases). Test builds are separate from releases. Compare the file's SHA-256 with the published SHA256SUMS before extracting it.
+
+| System | Archive ending | After extracting the entire archive |
+| --- | --- | --- |
+| Windows x64 or ARM64 | `windows-x64.zip` or `windows-arm64.zip` | Open `Voice Map Portable.exe` in its folder. Keep its supporting files together. |
+| macOS 14+ Intel or Apple Silicon | `macos-x64.zip` or `macos-arm64.zip` | Open `Voice Map Portable.app`. The app is ad hoc signed and has no Apple notarization. |
+| Desktop Linux x64 or ARM64 | `linux-x64.tar.gz` or `linux-arm64.tar.gz` | Run `./voice-map-portable` from the extracted directory. The system needs Electron's desktop libraries and Chromium sandbox support. |
+
+Windows builds have no Voice Map publisher signature. Portable keeps local app settings in its own user profile. Select external drives under **Engine settings → Storage**. Its **Music production** arranger runs inside the mixer. For **Song cover**, choose or record a voice reference. **Transcript** uses local Whisper Tiny. Portable has no production server or pairing code. Advanced desktop instructions below refer to the full edition.
+
+### Full desktop edition
 
 Run this line on Debian, Ubuntu, Pop!_OS or Apple Silicon macOS. If the next version is still building, the installer selects the latest published package and prints its version.
 
@@ -38,13 +66,13 @@ Starting in **0.7.15**, use the checkboxes in **Arrangement** or **Mixer**. Ctrl
 
 ## Change the voice in an existing song
 
-**Using a .pth voice in 0.7.16**
+**Using a .pth voice in 0.7.19**
 
 1. For a full mix, open **Replace singer → Installed weight · RVC** and choose a pitch-guided voice. This isolates vocals before conversion. For a clean vocal, use **Voice map → Solo voice**. Use the desktop app or connect the web editor to the updated desktop engine.
 2. Click **Singing** to reset previous tuning, register and formant edits while keeping the chosen voice and speaker ID. To keep custom settings, change only **RVC settings → Pitch tracker → Singing · follow source**. This tracker is the default for new full-song RVC conversions and **Vocal studio → Replace singer**. Explicit tracker choices are retained.
 3. On a full song, select a passage with a pitch jump, click **Preview 6 s** and switch between **Original** and **New vocal**. Start with transpose and cents at 0, expression at 1×, register at 0, correction off and no median smoothing. Check difficult passages again in the complete take if you change register or expression. A preview measures only the selected excerpt.
 
-Singing cross-checks the RMVPE pitch estimate against Praat and the vocal waveform. It follows the original tuning, including slides and vibrato. Overlapping blocks read the same pitch timeline and use one register for the take. Singing also checks the converted voice. For sustained drift it tries a local pitch adjustment and keeps only passages where the measured pitch moves closer to the guide. It skips uncertain frames. If the weight has no F0 guidance, use a pitch-guided weight for melody control. Backing voices, bleed and the range covered in training can still affect the result.
+Singing cross-checks the RMVPE pitch estimate against Praat and the vocal waveform. The default RMVPE tracker also uses this input check when Praat is installed. Older offline runtimes without Praat can still use RMVPE. It follows the original tuning, including slides and vibrato. Overlapping blocks read the same pitch timeline and use one register for the take. Singing also checks the converted voice. For sustained drift it tries a local pitch adjustment and keeps only passages where the measured pitch moves closer to the guide. It skips uncertain frames. If the weight has no F0 guidance, use a pitch-guided weight for melody control. Backing voices, bleed and the range covered in training can still affect the result.
 
 For a quick cover, open **Song cover** in the sidebar. Choose the song and a clear sample of a voice you have permission to use, or select **Record a voice** and review the recording. Click **Make cover**. Switch between **Full song** and **New vocal**, then save either WAV. Changing the voice can reuse the backing. **Clear** discards the temporary files from this tool. Your open project stays as it was.
 
@@ -66,7 +94,7 @@ Open **AI Market** in the sidebar. Type a task, language or model to filter the 
 
 ## Music production
 
-Open **Music production** in the sidebar. On desktop it opens the Production Studio window. The unpaired web app has a local audio editor with **Copy editor tracks** to start from a copy of your current mix. In the desktop app you can open a saved mixer project in Production with **Open**.
+Open **Music production** in the sidebar. In the full desktop edition it opens the Production Studio window. Portable and the unpaired web app have a local audio editor with **Copy editor tracks** to start from a copy of your current mix. In the desktop app you can open a saved mixer project in Production with **Open**.
 
 1. Drop one or more files, use **Add audio**, or record a microphone take at the playhead. Each file has its own channel. Use **M** to mute and **S** to solo a channel. Double-click a volume or pan slider to reset it.
 2. Click the ruler to seek. Drag across the ruler and enable **Loop** to audition a passage. Press **Space** to play or pause and **Home** to return to the start.
@@ -125,7 +153,7 @@ Click a track name or **⋯** and choose **Separate stems** in the main editor, 
 - Choose **Four stems** in Music production or **Custom** in the main editor. Select any combination of **Vocals**, **Drums**, **Bass** and **Other**. Other includes the remaining instruments together. Then click **Create tracks** with the displayed track count.
 - For an entire track the original is muted for comparison. Stems retain its timing, volume, pan, mute and solo settings. **Undo** restores the original channel and removes the new tracks. In the main editor you can also limit processing to a selected range.
 
-**Choosing separation quality in 0.7.17**
+**Choosing separation quality in 0.7.19**
 
 Start with a short passage where a quiet vocal overlaps a drum hit or guitar. In **Separate stems → Vocals + instrumental**, compare both tracks on their own before processing the entire recording. **Replace singer** and **Song cover** have the same quality options.
 
@@ -201,7 +229,7 @@ In the mixer, open **Engine settings → Storage**. You can set either folder in
 
 Choose a track, then open **Transcript**, choose the spoken language and click **Transcribe track**. Drag on the waveform to transcribe a selection. The text is linked to the clip. Click any word or timestamp to seek, use **Find words** to search and turn off **Play when I click a word** to move the playhead silently while paused. **Follow** highlights the current word and advances through the pages. A portable project stores the transcript with the audio. Export plain text, clip-relative JSON or session-aligned SRT.
 
-**Automatic** prefers a compatible [Hex Helper](https://github.com/Tihulu/Hex-Helper) installation when using Electron or a paired browser. Voice Map reuses its local whisper.cpp executable and installed multilingual model. It does not read the Hex Helper history database or use remote transcription accounts. If no compatible runtime is found, the editor can run multilingual Whisper Tiny on this device using WASM. The first download is about 44 MB. Use the engine selector to choose either explicitly. Long recordings are read in short overlapping blocks. Save after stopping to keep completed passages.
+**Automatic** prefers a compatible [Hex Helper](https://github.com/Tihulu/Hex-Helper) installation when using the full desktop edition or a paired browser. Voice Map reuses its local whisper.cpp executable and installed multilingual model. It does not read the Hex Helper history database or use remote transcription accounts. If no compatible runtime is found, the editor can run multilingual Whisper Tiny on this device using WASM. The first download is about 44 MB. Use the engine selector to choose either explicitly. Long recordings are read in short overlapping blocks. Save after stopping to keep completed passages.
 
 To transfer captions without pairing, select a timestamped session in Hex Helper’s **History**. Choose **Export → JSON** or **SRT** when available, then **Save copy**. Use the transcript export with timestamps. The editable document JSON contains a different kind of data. In Voice Map select the matching audio track and choose **Transcript → Import Hex JSON, SRT or VTT**. Click a word to check that the audio and caption times agree. Word positions from recognition are estimates. When only sentence times are present the editor distributes words across each cue. Check the timing before making precise edits.
 
@@ -218,11 +246,11 @@ To transfer captions without pairing, select a timestamped session in Hex Helper
 
 **What to expect.** Overlapping voices runs Conv-TasNet at 16 kHz. With two voices it processes four-second windows. With three or four voices it uses three-second windows and applies the two-source model again to separate additional voices. This is experimental. Waveform matching, speaker embeddings and smooth transitions help keep each person on the same track. The model was trained on English speech. Similar voices, reverberation, very short interjections, long pauses and music can cause bleed or swaps. A short preview may assign speakers in a different order than a full render. Check the result before training a voice. Auto tune works on one pitched source at a time.
 
-## One studio, two ways to open it
+## Choose an edition
 
 Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same interface, mixer and project format. Use a current browser with WebAssembly. WebGPU is optional.
 
-| Task | Browser alone | Electron or a paired browser |
+| Task | Web Studio, installed web app or Portable | Full desktop or a paired browser |
 | --- | --- | --- |
 | Record a microphone, drag or split clips, loop, undo, mix, export WAV, open and save .vmap projects | Yes | Yes |
 | Separate a conversation | Auto count (1–8), up to four simultaneous voices experimentally, stereo mics or speaker turns | Also native long sessions, manual speaker references and optional PixIT |
@@ -233,7 +261,7 @@ Electron and [GitHub Pages](https://tihulu.github.io/voice-map/) run the same in
 | Repair, extract notes and narrate | Neural speech cleanup, spectral denoising, high-pass, compression, single-melody MIDI and CSV, six English, German and Turkish narrators | Also Basic Pitch and dialogue with multiple roles |
 | Music production | Multitrack arrangement, recording, mixing, project files and WAV export | Also local production tools in a separate window or tab |
 
-**Connect the browser to the desktop engine.** On the same computer, open **Engine settings → Create pairing code** in Electron. In the web studio open **Engine settings**, paste the code and select **Connect local engine**. Allow local network access and pop-ups for the studio if prompted. Codes work once within two minutes. Keep Electron running. Access is limited to this session for up to eight hours. Reloading the browser drops the in-memory key. Disconnect from Electron to revoke access. Only pair your own browser on the official site. Close any open production tabs when finished.
+**Connect the browser to the desktop engine.** On the same computer, open **Engine settings → Create pairing code** in the full desktop edition. In the web studio open **Engine settings**, paste the code and select **Connect local engine**. Allow local network access and pop-ups for the studio if prompted. Codes work once within two minutes. Keep Electron running. Access is limited to this session for up to eight hours. Reloading the browser drops the in-memory key. Disconnect from Electron to revoke access. Only pair your own browser on the official site. Close any open production tabs when finished.
 
 **Edit a session.** Use the red record button for a take, or drop files into Arrangement. Use Select (R) to drag a range, I and O to mark its edges, Esc to clear it and Move (V) to reposition a clip. Click the ruler to seek and choose **Split at playhead** to create two independent clips. Switch to **Mixer** for live meters, faders, pan, mute and solo. Space toggles playback, Home rewinds, Ctrl/Cmd+Z undoes and Ctrl/Cmd+Shift+Z redoes. Save a portable project before closing the session.
 
@@ -389,7 +417,22 @@ Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Applica
 
 ## Türkçe
 
-[Kurulum ve güncelleme](#install) · [Web Studio](https://tihulu.github.io/voice-map/) · [Mac ve Linux paketleri](https://github.com/Tihulu/voice-map/releases/latest)
+[Kurulum ve güncelleme](#install) · [Web Studio](https://tihulu.github.io/voice-map/) · [Masaüstü paketleri](https://github.com/Tihulu/voice-map/releases/latest)
+
+### 0.7.19 ile ses ayırma ve dönüştürme
+
+Güncel sonuç için **orijinal kaydı** açıp ayırma ve dönüştürme işlemlerini yeniden çalıştır. Önceden kaydettiğin kanalların ve WAV dosyalarının içeriği değişmez.
+
+- Kısa yanıtların karıştığı kayıtlarda **Speakers → Group conversation** seç ve **Scan for missed overlap** açık kalsın. Aynı mikrofonda sürekli üst üste konuşanlar için **Overlapping voices** seçip kişi sayısını gir. **Speaker turns** geçişleri yumuşatır ve aynı bölümü iki kanala birden kopyalamaz. Eşzamanlı sesleri tek başına ayıramaz.
+- Müzikten vokal ayırırken **Detailed · wide** ile başla. Sızıntı duyduğun bölümü **Strong · two passes** ile karşılaştır. Modelin hiçbir kanala atayamadığı ses artık **Other** kanalına veya eşliğe gidiyor.
+- Tam sürümde konuşma için **Speech**, şarkı için **Singing** seç. İki önayar da seçtiğin konuşmacı kimliğini korur. Tüm perde takipçileri kayıt boyunca tek bir perde eğrisi kullanır. Aşırı transpozisyonda ses modeline giden perde 50–1100 Hz aralığında tutulur. Ses metalik geliyorsa eşleşen bir `.index` kullandığını kontrol et ve **Feature index influence** değerini sıfıra indirerek aynı bölümü karşılaştır.
+
+### Platform seçimi
+
+- **Windows, Intel Mac, Apple Silicon ve Linux** için 0.7.19 ile gelen Portable paketlerinde işlemcine göre `x64` veya `arm64` seç. Arşivin tamamını çıkar. Windows’ta `Voice Map Portable.exe`, macOS 14 ve üzerinde `Voice Map Portable.app`, Linux’ta `./voice-map-portable` ile aç. [Paket tablosu](#voice-map-portable)
+- **iPhone ve iPad** için Safari’de Paylaş → Ana Ekrana Ekle yolunu izle. **Android** için Chrome menüsünden uygulamayı yükle veya ana ekrana ekle. İlk açılışı ve model indirmelerini internet bağlantısı varken yap. Çevrimdışı açılış için tarayıcının uygulama dosyalarını saklaması gerekir.
+- **Portable ve Web Studio** ile ses kaydı, kanal düzenleme, vokal ayırma, referans sesle dönüştürme, Whisper Tiny ve WAV dışa aktarma kullanılabilir. Cihaz değiştirmeden önce projeyi `.vmap` olarak kaydet. Diğer cihazda **Open** ile aç. Modeller ve klasör izinleri ayrı kalır.
+- **Tam sürüm** Apple Silicon Mac ile Debian, Ubuntu ve Pop!_OS x64 üzerinde çalışır. Kurulu `.pth` dosyaları, RVC eğitimi, ACE-Step ve Hex Helper bağlantısı için bu sürümü kullan. Portable ve tam sürümün ayarları ayrıdır.
 
 ### Toplu kanal düzenleme ve ana ses
 
@@ -425,7 +468,7 @@ Yeni parçada **Channels after rendering → Selected instrument tracks → Isol
 
 ### Şarkının vokalini değiştirme
 
-**.pth ile orijinal perdeyi takip etme (0.7.16)**
+**.pth ile orijinal perdeyi takip etme (0.7.19)**
 
 1. Müzik ve vokal birlikteyse **Replace singer → Installed weight · RVC** seç. Temiz bir vokal kaydı için **Voice map → Solo voice** kullan. Web editöründe bu işlem için güncel masaüstü motoruna bağlan.
 2. F0 destekli bir model seçip **Singing** düğmesine bas. Bu önayar önceki perde, ses bölgesi ve formant ayarlarını sıfırlar. Seçtiğin modeli ve konuşmacı kimliğini korur. Kendi ayarlarını korumak için yalnızca **RVC settings → Pitch tracker → Singing · follow source** seç.
@@ -454,6 +497,8 @@ Açık bir projede kanalın **⋯ → Replace singer** menüsünü veya **Voice 
 ## Build and verification
 
 Use Rust 1.91.1 or later. Run `rustup target add wasm32-unknown-unknown` and `python3 packaging/build-web.py` to produce the distributable site in `target/web`. Serve that directory with `python3 -m http.server -d target/web 8000`. Run `cargo run --release -- --headless` for the native production server. Build the native music helper with `packaging/build-music.sh metal`, `vulkan` or `cpu`; for a Mac source build also run `bash packaging/build-metal-check.sh`. Source runs can set `VM_MUSIC_BIN` to the resulting `target/native-music/ace-synth`. `packaging/build-linux.sh` creates a `.deb`, and `packaging/build-mac.sh` creates and verifies a native DMG. The helper is built from pinned ACE-Step C++ and GGML revisions; licenses are included in both packages.
+
+After building the site, run `python3 packaging/build-portable.py --smoke` on a desktop with Python 3.10+ and curl. Windows can use `py -3` instead of `python3`. macOS packaging also uses Swift, iconutil and codesign. The builder reads the pinned Electron SHA-256 values from `packaging/electron.sha256`. For cross-packaging Windows from Linux, use `--target win32-x64` or `--target win32-arm64` and omit `--smoke`. Output goes to `dist/`. The Portable workflow checks six OS and architecture pairs, launches the local arranger in Electron, and verifies storage and master volume before uploading each archive.
 
 The release workflow launches the packaged Electron app, verifies its Rust IPC and browser WASM, exercises the installed native app, local microphone capture in Chromium, source separation, partial speaker recovery, RVC training and conversion, then runs the published one-line installer on Debian and Apple Silicon. Production tests exercise two-language cast narration, noise reduction, pitch-to-MIDI, real source-conditioned audio edits and sample-exact A/B and continuation exports. Deterministic fixtures verify music request fields and replay. Manually dispatched builds also exercise the sung-lyrics generation path. Physical RTX 5080/M4 throughput and third-party voice-model quality vary with the hardware and material.
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-version=0.7.17
+version=0.7.19
 releases="https://github.com/Tihulu/voice-map/releases"
 fail() { echo "$*" >&2; exit 1; }
 remove_old=0
@@ -13,9 +13,9 @@ case "$(uname -s):$(uname -m)" in
   Linux:x86_64) kind=linux; prefix=voice-map_; suffix=_amd64.deb;;
   Darwin:arm64|Darwin:x86_64)
     # A Terminal running under Rosetta reports x86_64 on an Apple Silicon Mac.
-    [ "$(uname -m)" = arm64 ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || fail "Voice Map requires Apple Silicon."
+    [ "$(uname -m)" = arm64 ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || fail "The full Mac edition needs Apple Silicon. For Intel Macs use the macos-x64 Portable ZIP from https://github.com/Tihulu/voice-map/releases or open https://tihulu.github.io/voice-map/"
     kind=mac; prefix=Voice-Map-; suffix=-arm64.dmg;;
-  *) echo "Voice Map supports Debian/Ubuntu amd64 and Apple Silicon macOS." >&2; exit 1;;
+  *) echo "This installer supports Debian/Ubuntu amd64 and Apple Silicon macOS. Find Portable builds at https://github.com/Tihulu/voice-map/releases or open https://tihulu.github.io/voice-map/" >&2; exit 1;;
 esac
 
 # The macOS installer accepts exactly one optional flag. Do not silently
@@ -170,7 +170,7 @@ curl -fsSL --retry 2 -o "$stage/$asset" "$releases/download/v$version/$asset" ||
 if [ "$kind" = linux ]; then actual="$(sha256sum "$stage/$asset" | cut -d' ' -f1)"; else actual="$(shasum -a 256 "$stage/$asset" | cut -d' ' -f1)"; fi
 [ "$expected" = "$actual" ] || { echo "Package checksum mismatch." >&2; exit 1; }
 if [ "$kind" = linux ]; then
-  command -v apt-get >/dev/null || { echo "The Linux installer requires apt-get." >&2; exit 1; }
+  command -v apt-get >/dev/null || { echo "This installer requires apt-get. Use the linux-x64 Portable archive on other distributions." >&2; exit 1; }
   chmod 755 "$stage"; chmod 644 "$stage/$asset"
   as_root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
   if ! apt-get -s install "$stage/$asset" >/dev/null 2>&1; then as_root apt-get update; fi

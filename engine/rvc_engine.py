@@ -1,5 +1,6 @@
 """Pinned Applio adapter for RVC training and chunked, time-aligned conversion."""
 
+from importlib.util import find_spec
 import os
 import re
 import shutil
@@ -26,10 +27,18 @@ from common import (
     status,
     workspace,
 )
-from voice_controls import DEFAULTS, controls, neural_settings
+from voice_controls import controls, neural_settings
+from voice_audio import join_blocks, source_profile, mono
 from singing_pitch import FPS, analyse, block_pitch, correct_render, frame_at
 
 RATE = 40000
+RENDER_REV = 8
+
+
+def acoustic_check(method):
+    # Fresh runtimes include Praat. Preserve offline conversion on older
+    # installations where it has never been requested. Singing requires it.
+    return method == "singing" or (method == "rmvpe" and find_spec("parselmouth") is not None)
 
 
 def prepare(train=False):
@@ -229,10 +238,10 @@ def at(frame, sr):
     return (int(frame) * RATE + sr // 2) // sr
 
 
-def mask(audio, sr, converted):
+def mask(audio, sr, converted, floor=0.0):
     width = max(1, round(0.02 * sr))
     pad = np.pad(audio, (0, (-len(audio)) % width))
-    activity = np.max(np.abs(pad.reshape(-1, width)), axis=1) > 0
+    activity = np.max(np.abs(pad.reshape(-1, width)), axis=1) > floor
     active = (
         np.convolve(np.pad(activity.astype(float), 3), np.ones(7), mode="valid") > 0
     )
@@ -267,7 +276,9 @@ def tune_pitch(f0, radius, spread, correction, register, shift):
         shift += np.clip(np.round(target - center), -12, 12)
     if correction:
         notes += (np.rint(notes) - notes) * correction
-    hz[voiced] = 440 * np.exp2((notes + shift - 69) / 12)
+    # A clamped mel bin with an out-of-range continuous excitation can
+    # drive the synthesizer several octaves above the intended pitch.
+    hz[voiced] = np.clip(440 * np.exp2((notes + shift - 69) / 12), 50, 1100)
     return hz
 
 
@@ -346,58 +357,22 @@ def create_converter():
         retrieval = None
         source_pitch = None
 
-        def source_f0(self, x, length):
-            if "rmvpe" not in self.f0_models:
+        def source_f0(self, x, length, method):
+            if method not in self.f0_models:
                 self.f0_models.clear()
-            return super().get_f0(x, length, "rmvpe")[1]
+            if method == "pm":
+                return praat_pitch(
+                    x, self.sample_rate, length, self.window, self.f0_min, self.f0_max
+                )
+            # Always measure the unedited source. Register, expression and
+            # transposition are applied once after all windows are assembled.
+            return super().get_f0(x, length, method)[1]
 
-        def get_f0(
-            self,
-            x,
-            p_len,
-            f0_method,
-            pitch,
-            f0_autotune,
-            f0_autotune_strength,
-            proposed_pitch,
-            proposed_pitch_threshold,
-        ):
-            if f0_method == "singing":
-                if self.source_pitch is None:
-                    raise ValueError("The source pitch timeline is missing.")
-                guide, first = self.source_pitch
-                hz = block_pitch(guide, first, p_len, self.t_pad // self.window)
-                return self.pitch_bins(hz)
-            # Keep a single tracker resident even if different tracks use the
-            # same target voice with different F0 methods.
-            if f0_method not in self.f0_models:
-                self.f0_models.clear()
-            if f0_method == "pm":
-                raw = praat_pitch(
-                    x, self.sample_rate, p_len, self.window, self.f0_min, self.f0_max
-                )
-            elif not (self.radius or self.spread != 1 or f0_autotune):
-                return super().get_f0(
-                    x,
-                    p_len,
-                    f0_method,
-                    pitch,
-                    False,
-                    0,
-                    proposed_pitch,
-                    proposed_pitch_threshold,
-                )
-            else:
-                _, raw = super().get_f0(x, p_len, f0_method)
-            hz = tune_pitch(
-                raw,
-                self.radius,
-                self.spread,
-                f0_autotune_strength if f0_autotune else 0,
-                proposed_pitch_threshold if proposed_pitch else 0,
-                pitch,
-            )
-            return self.pitch_bins(hz)
+        def get_f0(self, x, p_len, *args, **kwargs):
+            if self.source_pitch is None:
+                raise ValueError("The source pitch timeline is missing.")
+            guide, first = self.source_pitch
+            return self.pitch_bins(block_pitch(guide, first, p_len, self.t_pad // self.window))
 
         def pitch_bins(self, hz):
             # RVC expects a continuous F0 and its 255-bin mel representation.
@@ -487,16 +462,24 @@ def create_converter():
             if not 0 <= sid < count:
                 raise ValueError(f"This weight contains speaker IDs 0–{count - 1}.")
 
-        def singing_guide(self, reader, model, settings):
+        def source_guide(self, reader, model, settings, channel, floor):
             self.get_vc(str(model / "voice.pth"), settings.get("sid", 0), "torch")
+            method = settings.get("f0_method", "rmvpe")
             if not self.use_f0:
-                raise ValueError(
-                    "Singing needs an F0-guided .pth. Choose a pitch-guided weight "
-                    "or use RMVPE with pitch adjustments off for this voice."
-                )
-            # Transposition, register and expression apply once to the entire
-            # take. Crossfading blocks then share the same pitch at every hop.
-            raw = analyse(reader, self.vc.source_f0, status)
+                if method == "singing":
+                    raise ValueError(
+                        "Singing needs an F0-guided .pth. Choose a pitch-guided weight "
+                        "or use RMVPE with pitch adjustments off for this voice."
+                    )
+                return None
+            singing = method == "singing"
+            def predict(audio, length):
+                return self.vc.source_f0(audio, length, "rmvpe" if singing else method)
+
+            raw = analyse(
+                reader, predict, status, acoustic=acoustic_check(method),
+                channel=channel, floor=floor,
+            )
             return tune_pitch(
                 raw, settings.get("filter_radius", 0), settings.get("pitch_range", 1.0),
                 settings.get("f0_autotune_strength", 0),
@@ -531,7 +514,7 @@ def create_converter():
     return ResidentConverter(config=configuration)
 
 
-def convert_part(reader, start, end, model, settings, engine, tmp, guide=None):
+def convert_part(reader, start, end, model, settings, engine, tmp, guide=None, channel=None, floor=0.0):
     import soxr
 
     sr = reader.samplerate
@@ -539,9 +522,9 @@ def convert_part(reader, start, end, model, settings, engine, tmp, guide=None):
     left = max(0, start - sr // 2)
     right = min(len(reader), keep + sr // 2)
     reader.seek(left)
-    audio = reader.read(right - left, dtype="float32", always_2d=True).mean(axis=1)
+    audio = mono(reader.read(right - left, dtype="float32", always_2d=True), channel)
     needed = at(keep, sr) - at(start, sr)
-    active = np.flatnonzero(audio)
+    active = np.flatnonzero(np.abs(audio) > floor)
     if active.size == 0:
         return np.zeros(needed, np.float32)
     # Trim digital silence at either end before neural inference. Keep consonant
@@ -549,13 +532,15 @@ def convert_part(reader, start, end, model, settings, engine, tmp, guide=None):
     margin = sr // 5
     lo = max(0, int(active[0]) - margin)
     hi = min(len(audio), int(active[-1]) + 1 + margin)
+    # Align the 20 ms content features as well as the 10 ms F0 frames.
+    first = (left + lo) * (FPS // 2) // sr
+    lo = max(0, round(first * sr / (FPS // 2)) - left)
     if guide is not None:
-        # A leading trim must not move this block off the shared 10 ms grid.
-        first = (left + lo) * FPS // sr
-        lo = max(0, round(first * sr / FPS) - left)
         settings = {**settings, "source_pitch": (guide, frame_at(left + lo, sr))}
     clip = audio[lo:hi]
-    padded = np.pad(clip, (0, max(0, sr - len(clip))))
+    # HuBERT drops up to two 10 ms hops at the right edge. Supply
+    # disposable context so that a note ending at EOF is never zero-filled.
+    padded = np.pad(clip, (0, max(round(sr * 0.06), sr - len(clip))))
     src = tmp / "in.wav"
     dest = tmp / "out.wav"
     sf.write(src, padded, sr, subtype="PCM_16")
@@ -574,12 +559,12 @@ def convert_part(reader, start, end, model, settings, engine, tmp, guide=None):
     if rate != RATE:
         new = soxr.resample(new, rate, RATE)
     expected = at(len(padded), sr)
-    if abs(len(new) - expected) > int(0.35 * RATE) or not np.isfinite(new).all():
+    if abs(len(new) - expected) > int(0.05 * RATE) or not np.isfinite(new).all():
         raise ValueError("The converted block has an invalid length or level.")
-    if guide is not None:
+    if guide is not None and settings.get("f0_method") == "singing":
         new = correct_render(new, RATE, guide[settings["source_pitch"][1]:])
     new = np.pad(new, (0, max(0, expected + 2 - len(new))))
-    new = mask(padded, sr, new)
+    new = mask(padded, sr, new, floor)
     restored = np.zeros(at(len(audio), sr) + 2, dtype=np.float32)
     insert = at(lo, sr)
     amount = min(at(hi, sr) - insert, len(new))
@@ -598,14 +583,15 @@ def write_track(src, model, settings, engine, cache, dest):
         step = f.samplerate * seconds
         total = len(f)
         peak = 0.0
-        guide = None
+        profile = None
         for start in range(0, total, step):
             end = min(start + step, total)
             part = cache / f"{start}.npy"
             if not part.is_file():
-                if settings.get("f0_method") == "singing" and guide is None:
-                    guide = engine.singing_guide(f, model, settings)
-                data = convert_part(f, start, end, model, settings, engine, tmp, guide)
+                if profile is None:
+                    profile = source_profile(f)
+                    guide = engine.source_guide(f, model, settings, *profile)
+                data = convert_part(f, start, end, model, settings, engine, tmp, guide, *profile)
                 pending = tmp / "part.npy"
                 np.save(pending, data, allow_pickle=False)
                 os.replace(pending, part)
@@ -625,9 +611,7 @@ def write_track(src, model, settings, engine, cache, dest):
                 )
                 x = np.load(cache / f"{start}.npy", allow_pickle=False)
                 if tail is not None:
-                    n = min(size, len(tail))
-                    ramp = np.linspace(0, 1, n)
-                    x[:n] = tail[:n] * (1 - ramp) + x[:n] * ramp
+                    join_blocks(tail, x[:size], RATE)
                 out.write(x[:size] * gain)
                 tail = x[size:].copy()
         os.replace(pending, dest)
@@ -690,14 +674,9 @@ def render(args):
         raise ValueError(
             "Tracks must be aligned WAVs of equal duration. Keep their leading and trailing silence."
         )
-    legacy = all(
-        all(v == DEFAULTS[k] for k, v in p.items() if k != "pitch") for _, p in mapping
-    )
-    route = (
-        [4, APPLIO_REV, hashes, [(m, p["pitch"]) for m, p in mapping]]
-        if legacy
-        else [6, APPLIO_REV, hashes, mapping]
-    )
+    # Never reuse audio rendered by the older block-local pitch pipeline.
+    checks = [acoustic_check(params["method"]) for _, params in mapping]
+    route = [RENDER_REV, APPLIO_REV, hashes, mapping, checks]
     root = project / ("render-" + key(route))
     root.mkdir(exist_ok=True)
     engine = None
@@ -729,12 +708,7 @@ def render(args):
                 continue
             has_index = (MODELS / identifier / "voice.index").is_file()
             settings = neural_settings(params, has_index)
-            standard = neural_settings(dict(DEFAULTS, pitch=params["pitch"]), has_index)
-            identity = (
-                [3, APPLIO_REV, h, identifier, params["pitch"]]
-                if settings == standard
-                else [5, APPLIO_REV, h, identifier, settings]
-            )
+            identity = [RENDER_REV, APPLIO_REV, h, identifier, settings, checks[i - 1]]
             local = project / ".voice-map" / ("vc-" + key(identity))
             local.mkdir(parents=True, exist_ok=True)
             baked = local / "complete.wav"

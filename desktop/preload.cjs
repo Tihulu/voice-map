@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require("electron");
 const invoke = (name, ...args) => ipcRenderer.invoke("studio:" + name, ...args);
-contextBridge.exposeInMainWorld("voiceMapDesktop", {
+const storage = {
   renderActivity: busy => invoke("render-activity", busy),
   storageInfo: () => invoke("storageInfo"),
   pickStorage: (kind) => invoke("pickStorage", kind),
@@ -12,42 +12,53 @@ contextBridge.exposeInMainWorld("voiceMapDesktop", {
   appendExport: (id, bytes) => invoke("appendExport", id, bytes),
   finishExport: (id) => invoke("finishExport", id),
   cancelExport: (id) => invoke("cancelExport", id),
-  speakerCount: () => invoke("speaker-count"),
-  speakerFiles: () => invoke("speaker-files"),
-  releaseSpeakerFiles: () => invoke("release-speakers"),
-  issueCode: () => invoke("issue-code"),
-  connection: () => invoke("connection"),
-  disconnect: () => invoke("disconnect"),
-  listVoices: () => invoke("voices"),
-  hexStatus: () => invoke("hex-status"),
-  hexTranscribe: (bytes, language = "auto") =>
-    invoke("hex-transcribe", bytes, language),
-  cancelHex: () => invoke("hex-cancel"),
-  openProduction: (view) => invoke("production", view),
-  beginMap: (options) => invoke("begin", options),
-  appendMap: (id, bytes) => invoke("append", id, bytes),
-  renderMap: (id) => invoke("render", id),
-  readMap: (id, position) => invoke("read", id, position),
-  closeMap: (id) => invoke("close", id),
-  cancelMap: () => invoke("cancel"),
-  onProgress: (listener) => {
-    const cb = (_e, message) => listener(message);
-    ipcRenderer.on("studio:progress", cb);
-    return () => ipcRenderer.removeListener("studio:progress", cb);
-  },
-});
+};
+if (process.argv.includes("--vm-portable")) {
+  contextBridge.exposeInMainWorld("voiceMapStorage", storage);
+} else {
+  exposeProduction();
+}
 
-ipcRenderer.on("studio:stems", event => {
-  if (event.ports.length === 1) window.postMessage("vm:stem-request", "*", event.ports);
-});
+function exposeProduction() {
+  contextBridge.exposeInMainWorld("voiceMapDesktop", {
+    ...storage,
+    speakerCount: () => invoke("speaker-count"),
+    speakerFiles: () => invoke("speaker-files"),
+    releaseSpeakerFiles: () => invoke("release-speakers"),
+    issueCode: () => invoke("issue-code"),
+    connection: () => invoke("connection"),
+    disconnect: () => invoke("disconnect"),
+    listVoices: () => invoke("voices"),
+    hexStatus: () => invoke("hex-status"),
+    hexTranscribe: (bytes, language = "auto") =>
+      invoke("hex-transcribe", bytes, language),
+    cancelHex: () => invoke("hex-cancel"),
+    openProduction: (view) => invoke("production", view),
+    beginMap: (options) => invoke("begin", options),
+    appendMap: (id, bytes) => invoke("append", id, bytes),
+    renderMap: (id) => invoke("render", id),
+    readMap: (id, position) => invoke("read", id, position),
+    closeMap: (id) => invoke("close", id),
+    cancelMap: () => invoke("cancel"),
+    onProgress: (listener) => {
+      const cb = (_e, message) => listener(message);
+      ipcRenderer.on("studio:progress", cb);
+      return () => ipcRenderer.removeListener("studio:progress", cb);
+    },
+  });
 
-window.addEventListener("message", e=>{
-  if (e.source===window && e.data==="vm:send-tracks" && e.ports.length===1)
-    ipcRenderer.postMessage("studio:transfer",null,e.ports);
-});
-ipcRenderer.on("studio:receive-tracks",event=>{
-  if (event.ports.length===1) window.postMessage("vm:receive-tracks","*",event.ports);
-});
+  ipcRenderer.on("studio:stems", event => {
+    if (event.ports.length === 1) window.postMessage("vm:stem-request", "*", event.ports);
+  });
+
+  window.addEventListener("message", e=>{
+    if (e.source===window && e.data==="vm:send-tracks" && e.ports.length===1)
+      ipcRenderer.postMessage("studio:transfer",null,e.ports);
+  });
+  ipcRenderer.on("studio:receive-tracks",event=>{
+    if (event.ports.length===1) window.postMessage("vm:receive-tracks","*",event.ports);
+  });
+}
 
 // Keep Electron events private. A slider move takes precedence over an
 // outstanding initial read, even when it came from this window.

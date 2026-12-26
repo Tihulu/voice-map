@@ -38,7 +38,7 @@ import {
 import { recorder } from "./recorder.js";
 import { repairPresets } from "./repair.js";
 import { studioProfiles, studioDefaults } from "./studio-voice.js";
-import { connectModelStore, folders, saveToFolder } from "./storage.js";
+import { connectModelStore, folders, portable, saveToFolder } from "./storage.js";
 import { narrators } from "./narration.js";
 import { delivery, excerpt } from "./narrator-tools.js";
 decorate();
@@ -72,6 +72,11 @@ const rvcDefaults = {
   registerHz: 0,
   formantTone: 1,
   formantQuefrency: 1,
+};
+// The production window runs a separate classic script in ui/voice-tools.js.
+const rvcPresets = {
+  speech: { indexRate: 0.55, protection: 0.65, dynamics: 0.85 },
+  singing: { method: "singing", indexRate: 0.45, protection: 0.4, dynamics: 1 },
 };
 let tracks = [],
   selected,
@@ -957,12 +962,8 @@ function speakers(p, t) {
     "primary",
   );
   renderButton.disabled = mode === "stereoMics" && t.meta.channels !== 2;
-  p.append(
-    renderButton,
-    tile("Long sessions and PixIT", "users-round", () =>
-      openProduction("studio"),
-    ),
-  );
+  p.append(renderButton);
+  if (!portable) p.append(tile("Long sessions and PixIT", "users-round", () => openProduction("studio")));
   if (desktop)
     p.append(tile("Load speaker tracks", "layers", loadSpeakerTracks));
 }
@@ -1118,9 +1119,7 @@ function repairPanel(p, t) {
         }, {targets:[t,paired],settings:cfg}),
       ),
     );
-  p.append(
-    tile("Advanced restoration", "wind", () => openProduction("restore")),
-  );
+  if (!portable) p.append(tile("Advanced restoration", "wind", () => openProduction("restore")));
 }
 function tunePanel(p, t) {
   const opts = {
@@ -1258,6 +1257,14 @@ function overview(p) {
   );
   if (desktop)
     p.append(tile("Load speaker tracks", "users-round", loadSpeakerTracks));
+  if (portable) {
+    p.append(
+      node("h3", "Processing", "inspectorBlock"),
+      textLine("Portable processes audio on this device. Choose models in AI Market or change the storage folder in Engine settings."),
+      tile("Engine settings", "cpu", engineSettings),
+    );
+    return;
+  }
   p.append(
     node("h3", "Processing", "inspectorBlock"),
     textLine(
@@ -1338,8 +1345,8 @@ function midiPanel(p, t) {
       "primary",
     ),
     exportFiles,
-    tile("Open Basic Pitch", "piano", () => openProduction("midi")),
   );
+  if (!portable) p.append(tile("Open Basic Pitch", "piano", () => openProduction("midi")));
 }
 const draft = {
   text: "",
@@ -1490,10 +1497,8 @@ function narrationPanel(p) {
       "primary",
     ),
     textLine("The first use downloads language files and a local voice model."),
-    tile("Multiple speaking roles", "users-round", () =>
-      openProduction("narrate"),
-    ),
   );
+  if (!portable) p.append(tile("Multiple speaking roles", "users-round", () => openProduction("narrate")));
 }
 
 function filename(s) {
@@ -1540,7 +1545,7 @@ const jobs = new JobQueue(receipt => {
   if (receipt && !jobs.busy) status(receipt.message, undefined, receipt.failed);
   if (lastCount !== jobs.pending.length) {
     if (!lastCount || !jobs.busy)
-      window.voiceMapDesktop?.renderActivity?.(jobs.busy).catch(()=>{});
+      folders.renderActivity?.(jobs.busy).catch(()=>{});
     lastCount = jobs.pending.length;
     lock();
   }
@@ -1744,7 +1749,8 @@ async function importFiles(files, forSinger = false) {
     changedTracks(job, incoming[0].id, true);
     if (showSinger) {
       openSinger(incoming[0]);
-      return "Song ready. Choose a reference voice or an installed RVC weight.";
+      return portable ? "Song ready. Choose or record a reference voice." :
+        "Song ready. Choose a reference voice or an installed RVC weight.";
     }
     return (
       incoming.length +
@@ -2604,7 +2610,8 @@ function singerActions(p, t, convert, { settings, resources }) {
     clear));
 }
 function voice(p, t) {
-  const mode = t.rvc.mode === "rvc" ? "rvc" : "ref";
+  // Keep the original model ID and settings when a project travels between editions.
+  const mode = !portable && t.rvc.mode === "rvc" ? "rvc" : "ref";
   const song = songTrackId === t.id;
   const actions = song ? singerActions : effectActions;
   p.append(
@@ -2617,7 +2624,9 @@ function voice(p, t) {
       ? "Use a voice you own or have permission to use. The full song keeps its backing. Backing vocals may also change."
       : "The source supplies the words, phrasing and melody. Voice character controls the influence of the target voice."),
   );
-  p.append(
+  if (portable && t.rvc.mode === "rvc")
+    p.append(textLine("This track uses RVC in the full studio. Portable uses a reference recording and keeps the original RVC settings in your project."));
+  if (!portable) p.append(
     select(
       "Voice engine",
       [
@@ -2714,7 +2723,7 @@ function nativeVoice(p, t, actions) {
   // The song workflow separates the vocal first. Leave an explicit tracker
   // alone and avoid changing a track just by opening the other workflow.
   const song = songTrackId === t.id;
-  const defaults = song ? { ...rvcDefaults, method: "singing" } : rvcDefaults;
+  const defaults = song ? { ...rvcDefaults, ...rvcPresets.singing } : rvcDefaults;
   const current = () => ({ ...defaults, ...t.rvc });
   const v = current();
   if (!desktop)
@@ -2747,7 +2756,9 @@ function nativeVoice(p, t, actions) {
     );
   const presetName = "vm-rvc-" + (v.model || "default");
   const applyPreset = (changes) => {
-    t.rvc = { ...rvcDefaults, ...changes, mode: "rvc", model: v.model };
+    // Read the live field. Editing speaker ID does not redraw the inspector.
+    t.rvc = { ...rvcDefaults, ...changes, mode: "rvc", model: v.model,
+      speakerId: changes.speakerId ?? t.rvc.speakerId ?? 0 };
     t.character = changes.character ?? 1;
     mark();
     inspector();
@@ -2762,13 +2773,8 @@ function nativeVoice(p, t, actions) {
   showTracker(v.method);
   p.append(
     group(
-      button("Speech", () =>
-        applyPreset({ dynamics: 0.9, filterRadius: 2, protection: 0.65 }),
-      ),
-      button("Singing", () =>
-        applyPreset({ method: "singing", speakerId: t.rvc.speakerId ?? 0,
-          dynamics: 1, indexRate: 0.45, protection: 0.4 }),
-      ),
+      button("Speech", () => applyPreset(rvcPresets.speech)),
+      button("Singing", () => applyPreset(rvcPresets.singing)),
       button("Reset", () => applyPreset({})),
     ),
     trackerHint,
@@ -3025,7 +3031,7 @@ function inspector() {
       textLine(hints[tab]),
       button("Import audio", () => $("audioFiles").click(), "primary"),
     );
-    if (tab === "speakers") {
+    if (tab === "speakers" && !portable) {
       p.append(
         tile("Advanced conversation tools", "users-round", () =>
           openProduction("studio"),
@@ -3034,11 +3040,10 @@ function inspector() {
       if (desktop)
         p.append(tile("Load speaker tracks", "layers", loadSpeakerTracks));
     }
-    if (tab === "voice")
-      p.append(
-        tile("Replace singer", "music-2", () => openSinger()),
-        tile("Voice library", "library", () => openProduction("models")),
-      );
+    if (tab === "voice") {
+      p.append(tile("Replace singer", "music-2", () => openSinger()));
+      if (!portable) p.append(tile("Voice library", "library", () => openProduction("models")));
+    }
     return;
   }
   ({
@@ -3284,7 +3289,7 @@ function exportChannel(t) {
       if (
         t.blob.size >= 128 * 1024 * 1024 &&
         window.showSaveFilePicker &&
-        !window.voiceMapDesktop &&
+        !window.voiceMapDesktop && !portable &&
         !(await folders.storageInfo()).exports
       ) {
         const file = await window.showSaveFilePicker({
@@ -3461,9 +3466,16 @@ window.addEventListener("focus", () => {
 if (
   !window.voiceMapDesktop &&
   "serviceWorker" in navigator &&
-  location.protocol === "https:"
-)
-  navigator.serviceWorker.register("./sw.js").catch(() => {});
+  window.isSecureContext &&
+  ["http:", "https:"].includes(location.protocol)
+) {
+  const installGuide = $("installWebStudio");
+  if (installGuide && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches) {
+    installGuide.hidden = false;
+    window.addEventListener("appinstalled", () => { installGuide.hidden = true; });
+  }
+  navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
+}
 function pauseForRecording() {
   comparison?.pause();
   transport.pause();
@@ -3507,7 +3519,7 @@ initMarket({desktop:()=>desktop, openProduction, engineSettings,
     if (id==="whisper") useBrowserWhisper();
     const source=track();
     if (tool==="stems" && quality) setStemQuality(source,quality);
-    if (id==="openvoice" && source?.rvc.mode==="rvc") {
+    if (!portable && id==="openvoice" && source?.rvc.mode==="rvc") {
       rememberSelection();
       settings(source,"mode","ref");
     }

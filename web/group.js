@@ -2,7 +2,7 @@ import { clamp, WaveWriter } from "./media.js";
 import {
   dot, normalized, recording, speechPlan, speakerName, exportSpeakers,
 } from "./speakers.js";
-import { crossfade, separateDuet, withSeparator } from "./duet.js";
+import { crossfade, retainSolo, separateDuet, withSeparator } from "./duet.js";
 
 const rate = 16000, size = 3 * rate, hop = 2.25 * rate;
 
@@ -171,21 +171,46 @@ function sections(intervals) {
   };
 }
 
+// At a direct handoff, fade between the two lanes with complementary
+// gains. Evaluate from absolute turn edges, even across analysis windows.
+const fade = rate / 200;
+export function routeTurns(channels, x, start, turns) {
+  function shared(left, right) {
+    if (!left || !right || left.end !== right.start) return 0;
+    return Math.floor(Math.min(fade, left.end-left.start, right.end-right.start)/2);
+  }
+  for (let k=0; k<turns.length; k++) {
+    const turn=turns[k];
+    if (turn.channel==null) continue;
+    const left=shared(turns[k-1],turn), right=shared(turn,turns[k+1]);
+    const a=turn.start-start-left, b=turn.end-start+right;
+    const attack=left*2||fade, release=right*2||fade;
+    const out=channels[turn.channel];
+    for (let i=Math.max(0,a); i<Math.min(x.length,b); i++)
+      out[i]=x[i]*Math.min(1,(i-a+0.5)/attack,(b-i-0.5)/release);
+  }
+}
+
 // Reverb predicts at most a pair. It may miss dense crosstalk entirely.
 // Confirm with a separate waveform estimate. Opposite sides of a quick
 // speaker handoff do not qualify unless they also have concurrent energy.
-async function crowded(pair,encode) {
-  if(evidence(pair)<0.075) return false;
+export async function crowded(pair,encode,start) {
+  if(evidence(pair)<0.075) return [];
   let active=0, both=0;
+  const runs=[];
   for(let i=0;i<pair[0].length;i+=1600) {
     const cell=pair.map(x=>x.subarray(i,i+1600));
     if(dot(cell[0],cell[0])+dot(cell[1],cell[1])<1e-5)continue;
     active++;
-    if(evidence(cell)>.08)both++;
+    if(evidence(cell)<=.08)continue;
+    both++;
+    const previous=runs.at(-1), end=start+i+cell[0].length;
+    if(previous?.end===start+i) previous.end=end;
+    else runs.push({start:start+i,end});
   }
-  if(both<3 || both<.2*active)return false;
+  if(both<3 || both<.2*active)return [];
   const left=await describe(pair[0],encode),right=await describe(pair[1],encode);
-  return !!(left.voice && right.voice && dot(left.voice,right.voice)<0.5);
+  return left.voice && right.voice && dot(left.voice,right.voice)<0.5 ? runs : [];
 }
 async function render(track, plan, retention, progress, checkpoint, split, encode, gpu) {
   const { length, requested, continuous=false }=plan;
@@ -210,30 +235,31 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
     const job=continuous ? "separating up to "+requested+" voices" : "matching voices";
     progress((gpu?"WebGPU / WASM":"WASM")+" · "+job+" · "+(w+1)+" / "+count+eta,fraction);
     const x=await recording(track,start,size);
-    const turns=speech(start,start+size), mixed=overlap(start,start+size);
+    const turns=speech(start-fade,start+size+fade), mixed=overlap(start,start+size);
     const channels=Array.from({length:limit},()=>new Float32Array(size));
-    for (const turn of turns) {
-      const a=Math.max(0,turn.start-start), b=Math.min(size,turn.end-start);
-      if (turn.channel!=null) channels[turn.channel].set(x.subarray(a,b),a);
-    }
+    routeTurns(channels,x,start,turns);
     const audible=dot(x,x)>1e-8;
     let firstPass;
-    let extra=false;
     if(audible && !mixed.length && !missing && plan.scan) {
       firstPass=await split(x);
-      extra=await crowded(firstPass,encode);
+      // Keep the original solo turns outside the detected crosstalk.
+      mixed.push(...await crowded(firstPass,encode,start));
     }
     if (continuous && audible) {
       const sources=await cascade(x,simultaneous,split,encode,0,true);
       const lanes=route(sources,profiles,pending,[],ceiling);
       for (let j=0;j<sources.length;j++) channels[lanes[j]].set(sources[j].samples);
-    } else if ((mixed.length || missing || extra) && audible) {
-      const reuse=(input,amount)=>firstPass&&input===x?firstPass:split(input,amount);
+    } else if ((mixed.length || missing) && audible) {
+      const reuse=(input,amount)=>{
+        if (!firstPass || input!==x) return split(input,amount);
+        if (amount) retainSolo(input,firstPass,amount);
+        return firstPass;
+      };
       const sources=await cascade(x,simultaneous,reuse,encode,retention);
       // Preserve clean solo turns. Feather the transition into the acoustic
       // separation, with a small margin around uncertain speech boundaries.
       const gate=new Float32Array(size);
-      if (missing || extra) gate.fill(1);
+      if (missing) gate.fill(1);
       else for(const run of mixed) {
         const a=run.start-start, b=run.end-start, fade=0.10*rate;
         for(let i=Math.max(0,a-fade);i<Math.min(size,b+fade);i++)

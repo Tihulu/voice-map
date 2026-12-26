@@ -30,14 +30,14 @@ def pitch_summary(source, singing, baseline):
     common = (dry > 0) & (guarded > 0) & (regular > 0)
     count = int(common.sum())
     print(f"RVC pitch check · {count} shared frames of {np.count_nonzero(dry)} voiced")
-    if count < 10:
-        print("Too few reliable voiced frames for a pitch estimate.")
-        return
-    # One training epoch exercises the engine. Its accuracy is diagnostic.
+    # This specific synthetic fixture is rich in upper harmonics. Failing
+    # to track a large part of it must not make the comparison look better.
+    assert count >= max(40, 0.60 * np.count_nonzero(dry)), "Lost voiced frames"
     for label, wet in (("Singing", guarded), ("RMVPE", regular)):
         error = 1200 * np.abs(np.log2(wet[common] / dry[common]))
         median, p90 = np.percentile(error, [50, 90])
         print(f"{label} · absolute pitch error in cents · median {median:.1f} · p90 {p90:.1f}")
+        assert median < 80 and p90 < 600, f"{label} lost the synthetic speaker's pitch"
 
 
 if sys.argv[1:2] == ["--pitch-summary"]:
@@ -155,6 +155,7 @@ with tempfile.TemporaryDirectory() as home:
                 assert audio != original
     # The isolated RVC runtime already includes Praat and NumPy.
     python = next((home / "data" / "runtime").glob("v2-rvc-*/bin/python"))
+    subprocess.run([str(python), str(Path(__file__).with_name("voice_quality.py"))], env=env, check=True)
     subprocess.run(
         [str(python), str(Path(__file__).with_name("check_singing.py")), str(source)],
         env=env,
@@ -181,3 +182,19 @@ with tempfile.TemporaryDirectory() as home:
     assert len(dry) == len(wet) == len(mixed)
     assert max(abs((a + b) / 2 - c) for a, b, c in zip(dry, wet, mixed)) <= 1
     print("RVC_TRAIN_TUNING_AND_BLEND_PASSED")
+
+    # Exercise actual 6 s joins and track-wide register/pitch range with
+    # a pitch-guided weight. The final word ends in nonzero audio.
+    long_path = home / "across-blocks.wav"
+    voice(long_path, 7.0, 0.1)
+    aligned = job("map", channels=[
+        dict(neutral, path=str(long_path), registerHz=164, pitchRange=1.12),
+        dict(neutral, path=str(long_path), method="singing"),
+    ])["tracks"]
+    for path in aligned:
+        rendered = samples(path)
+        assert len(rendered) == rate * 7
+        assert max(map(abs, rendered)) <= round(0.981 * 32768)
+        for edge in (6, 7):
+            assert any(rendered[rate*edge-rate//20:rate*edge])
+    print("RVC_MULTI_BLOCK_ALIGNMENT_PASSED")
