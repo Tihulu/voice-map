@@ -8,15 +8,23 @@ Choose **Web Studio** for the browser and home screen, **Portable** for a deskto
 
 ## Install
 
+### Audio fixes in 0.7.19
+
+Open the **original recording** and run separation again. Old WAVs and saved project tracks keep their existing audio. The desktop engine creates new caches for speaker turns and converted voices.
+
+- **Short replies or overlapping voices**. Choose **Speakers → Group conversation** with **Scan for missed overlap** enabled. For continuous overlap on one mic choose **Overlapping voices** and the best known count. **Speaker turns** assigns a shared sample to one lane with a brief handoff. It cannot unravel simultaneous voices by itself.
+- **Vocal mixed with instruments**. Start with **Detailed · wide** and compare **Strong · two passes** on a difficult excerpt. When all model estimates are zero, the mixer keeps unclassified sound in **Other** or the backing. It links the left and right estimates when the source spectra closely match.
+- **Pitch jumps or metallic .pth output**. Choose the full edition and a pitch-guided model. Use **Speech** for speech and **Singing** for a song. The presets preserve the speaker ID. Every tracker now uses one pitch timeline for the take. RVC checks short jumps against the waveform, keeps voiced excitation within 50–1100 Hz and aligns periodic overlaps when the signals agree. Very large shifts may reach these limits. If the timbre still warbles, compare the same passage with **Feature index influence** set to zero. Use the matching index for the selected weight.
+
 ### Web Studio and mobile
 
-Open [Web Studio](https://tihulu.github.io/voice-map/) over HTTPS. In the 0.7.19 web build, **Studio guide → Install Web Studio** explains installation. On iPhone and iPad, use Safari → Share → Add to Home Screen. On Android, use Chrome → Install app or Add to Home screen. On a computer, use the browser's install option when available.
+Open [Web Studio](https://tihulu.github.io/voice-map/) over HTTPS. **Studio guide → Install Web Studio** explains installation. On iPhone and iPad, use Safari → Share → Add to Home Screen. On Android, use Chrome → Install app or Add to Home screen. On a computer, use the browser's install option when available.
 
 The editor can reopen offline after its first successful cache setup. Use AI tools online once to load their runtime files and models. Available memory and browser storage vary. Save a `.vmap` before closing the app or switching devices. Open that file on the second device to continue. Model files and external folder permissions stay on the original device.
 
 ### Voice Map Portable
 
-The 0.7.19 build adds these archives. Look for **Voice-Map-Portable** in the [release assets](https://github.com/Tihulu/voice-map/releases) once published. Test builds are separate from releases. Compare the file's SHA-256 with the published SHA256SUMS before extracting it.
+Find **Voice-Map-Portable** in the [release assets](https://github.com/Tihulu/voice-map/releases). Test builds are separate from releases. Compare the file's SHA-256 with the published SHA256SUMS before extracting it.
 
 | System | Archive ending | After extracting the entire archive |
 | --- | --- | --- |
@@ -64,7 +72,7 @@ Starting in **0.7.15**, use the checkboxes in **Arrangement** or **Mixer**. Ctrl
 2. Click **Singing** to reset previous tuning, register and formant edits while keeping the chosen voice and speaker ID. To keep custom settings, change only **RVC settings → Pitch tracker → Singing · follow source**. This tracker is the default for new full-song RVC conversions and **Vocal studio → Replace singer**. Explicit tracker choices are retained.
 3. On a full song, select a passage with a pitch jump, click **Preview 6 s** and switch between **Original** and **New vocal**. Start with transpose and cents at 0, expression at 1×, register at 0, correction off and no median smoothing. Check difficult passages again in the complete take if you change register or expression. A preview measures only the selected excerpt.
 
-Singing cross-checks the RMVPE pitch estimate against Praat and the vocal waveform. It follows the original tuning, including slides and vibrato. Overlapping blocks read the same pitch timeline and use one register for the take. Singing also checks the converted voice. For sustained drift it tries a local pitch adjustment and keeps only passages where the measured pitch moves closer to the guide. It skips uncertain frames. If the weight has no F0 guidance, use a pitch-guided weight for melody control. Backing voices, bleed and the range covered in training can still affect the result.
+Singing cross-checks the RMVPE pitch estimate against Praat and the vocal waveform. The default RMVPE tracker also uses this input check when Praat is installed. Older offline runtimes without Praat can still use RMVPE. It follows the original tuning, including slides and vibrato. Overlapping blocks read the same pitch timeline and use one register for the take. Singing also checks the converted voice. For sustained drift it tries a local pitch adjustment and keeps only passages where the measured pitch moves closer to the guide. It skips uncertain frames. If the weight has no F0 guidance, use a pitch-guided weight for melody control. Backing voices, bleed and the range covered in training can still affect the result.
 
 For a quick cover, open **Song cover** in the sidebar. Choose the song and a clear sample of a voice you have permission to use, or select **Record a voice** and review the recording. Click **Make cover**. Switch between **Full song** and **New vocal**, then save either WAV. Changing the voice can reuse the backing. **Clear** discards the temporary files from this tool. Your open project stays as it was.
 
@@ -411,6 +419,14 @@ Linux data defaults to `~/.local/share/voice-map`. macOS uses `~/Library/Applica
 
 [Kurulum ve güncelleme](#install) · [Web Studio](https://tihulu.github.io/voice-map/) · [Masaüstü paketleri](https://github.com/Tihulu/voice-map/releases/latest)
 
+### 0.7.19 ile ses ayırma ve dönüştürme
+
+Güncel sonuç için **orijinal kaydı** açıp ayırma ve dönüştürme işlemlerini yeniden çalıştır. Önceden kaydettiğin kanalların ve WAV dosyalarının içeriği değişmez.
+
+- Kısa yanıtların karıştığı kayıtlarda **Speakers → Group conversation** seç ve **Scan for missed overlap** açık kalsın. Aynı mikrofonda sürekli üst üste konuşanlar için **Overlapping voices** seçip kişi sayısını gir. **Speaker turns** geçişleri yumuşatır ve aynı bölümü iki kanala birden kopyalamaz. Eşzamanlı sesleri tek başına ayıramaz.
+- Müzikten vokal ayırırken **Detailed · wide** ile başla. Sızıntı duyduğun bölümü **Strong · two passes** ile karşılaştır. Modelin hiçbir kanala atayamadığı ses artık **Other** kanalına veya eşliğe gidiyor.
+- Tam sürümde konuşma için **Speech**, şarkı için **Singing** seç. İki önayar da seçtiğin konuşmacı kimliğini korur. Tüm perde takipçileri kayıt boyunca tek bir perde eğrisi kullanır. Aşırı transpozisyonda ses modeline giden perde 50–1100 Hz aralığında tutulur. Ses metalik geliyorsa eşleşen bir `.index` kullandığını kontrol et ve **Feature index influence** değerini sıfıra indirerek aynı bölümü karşılaştır.
+
 ### Platform seçimi
 
 - **Windows, Intel Mac, Apple Silicon ve Linux** için 0.7.19 ile gelen Portable paketlerinde işlemcine göre `x64` veya `arm64` seç. Arşivin tamamını çıkar. Windows’ta `Voice Map Portable.exe`, macOS 14 ve üzerinde `Voice Map Portable.app`, Linux’ta `./voice-map-portable` ile aç. [Paket tablosu](#voice-map-portable)
@@ -452,7 +468,7 @@ Yeni parçada **Channels after rendering → Selected instrument tracks → Isol
 
 ### Şarkının vokalini değiştirme
 
-**.pth ile orijinal perdeyi takip etme (0.7.16)**
+**.pth ile orijinal perdeyi takip etme (0.7.19)**
 
 1. Müzik ve vokal birlikteyse **Replace singer → Installed weight · RVC** seç. Temiz bir vokal kaydı için **Voice map → Solo voice** kullan. Web editöründe bu işlem için güncel masaüstü motoruna bağlan.
 2. F0 destekli bir model seçip **Singing** düğmesine bas. Bu önayar önceki perde, ses bölgesi ve formant ayarlarını sıfırlar. Seçtiğin modeli ve konuşmacı kimliğini korur. Kendi ayarlarını korumak için yalnızca **RVC settings → Pitch tracker → Singing · follow source** seç.

@@ -31,7 +31,7 @@ async function describe(samples, encode) {
 // A second pass on either branch can resolve a quieter pair. Evaluate both
 // branches before choosing which one to keep when there are only three seats.
 // Never create an output from a copy of its sibling or a residual noise floor.
-export async function cascade(x, limit, split, encode, retention, refine=false) {
+export async function cascade(x, limit, split, encode, retention, refine=false, blind=false) {
   if (limit === 1) return [await describe(x,encode)];
   const pair = await split(x, limit===2 ? retention : 0);
   if (evidence(pair) < 0.009) return [await describe(x,encode)];
@@ -47,26 +47,29 @@ export async function cascade(x, limit, split, encode, retention, refine=false) 
     const right = await describe(children[1],encode);
     if (!left.voice || !right.voice) return null;
     const similarity = dot(left.voice,right.voice);
-    if (similarity > 0.69) return null;
+    if (similarity > (blind ? 0.55 : 0.69)) return null;
     return {root, children:[left,right], score:balance*(1-similarity)};
   }
   const choices = [];
   for (const root of roots) {
-    const choice = await candidate(root,0.035);
+    const choice = await candidate(root,blind ? 0.12 : 0.035);
     if (choice) choices.push(choice);
   }
   choices.sort((a,b)=>b.score-a.score);
   const result = roots.slice();
   for (const {root,children} of choices) {
     if (result.length >= limit) break;
+    if (blind && children.some(child=>result.some(other=>other!==root &&
+        (Math.abs(correlation(child.samples,other.samples)) > 0.65 ||
+          (other.voice && dot(child.voice,other.voice)>0.60))))) continue;
     result.splice(result.indexOf(root),1,...children);
   }
   // A 1 + 3 first split needs one more level on the crowded side. Require
   // stronger evidence here to avoid treating fragments as a fourth person.
-  if (refine && limit===4 && choices.length===1) {
+  if (refine && limit===4 && choices.length===1 && result.length===3) {
     let best;
     for (const source of choices[0].children) {
-      const choice = await candidate(source,0.08);
+      const choice = await candidate(source,blind ? 0.15 : 0.08);
       if (!choice || choice.score <= (best?.score ?? 0)) continue;
       const others = result.filter(s=>s!==source);
       const repeated = choice.children.some(child=>others.some(other=>
@@ -75,6 +78,33 @@ export async function cascade(x, limit, split, encode, retention, refine=false) 
       if (!repeated) best=choice;
     }
     if (best) result.splice(result.indexOf(best.root),1,...best.children);
+  }
+  return result;
+}
+
+// When a binary split placed some of a speaker in the opposite branch,
+// give the two-source model a different pairing. A well-matched, distinct
+// pair can refine its estimates. Ignore collapsed or ambiguous re-splits.
+export async function refinePairs(sources, split, encode) {
+  if (sources.length < 3) return sources;
+  const result = sources.slice();
+  const pairs = result.length === 4 ? [[0,2],[1,3]] : [[0,2],[1,2],[0,1]];
+  for (const [i,j] of pairs) {
+    const a=result[i].samples, b=result[j].samples;
+    if (evidence([a,b]) < 0.03) continue;
+    const pair=await split(a.map((v,k)=>v+b[k]));
+    if (evidence(pair) < 0.03) continue;
+    const score=(x,y)=>correlation(x,a)+correlation(y,b);
+    if (score(pair[1],pair[0])>score(pair[0],pair[1])) pair.reverse();
+    const [x,y]=pair;
+    if (score(x,y)-score(y,x)<0.48 || Math.min(correlation(x,a),correlation(y,b))<0.38)
+      continue;
+    const blend=(before,after)=>before.map((v,k)=>v+0.62*(after[k]-v));
+    const nextA=await describe(blend(a,x),encode), nextB=await describe(blend(b,y),encode);
+    if (nextA.voice && nextB.voice && dot(nextA.voice,nextB.voice)<0.62) {
+      result[i]=nextA;
+      result[j]=nextB;
+    }
   }
   return result;
 }
@@ -246,7 +276,8 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
       mixed.push(...await crowded(firstPass,encode,start));
     }
     if (continuous && audible) {
-      const sources=await cascade(x,simultaneous,split,encode,0,true);
+      let sources=await cascade(x,simultaneous,split,encode,0,true);
+      if (plan.refine) sources=await refinePairs(sources,split,encode);
       const lanes=route(sources,profiles,pending,[],ceiling);
       for (let j=0;j<sources.length;j++) channels[lanes[j]].set(sources[j].samples);
     } else if ((mixed.length || missing) && audible) {
@@ -255,7 +286,14 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
         if (amount) retainSolo(input,firstPass,amount);
         return firstPass;
       };
-      const sources=await cascade(x,simultaneous,reuse,encode,retention);
+      // When no clear solo turns exist the diarizer cannot count people.
+      // Probe both branches of a dense mixture, with stricter energy and
+      // identity checks than when the user supplies a count.
+      const occupied=mixed.reduce((n,r)=>n+Math.max(0,
+        Math.min(start+size,r.end)-Math.max(start,r.start)),0);
+      const blind=!requested && plan.scan && simultaneous===2 &&
+        (missing || occupied>=0.35*Math.min(size,length-start));
+      const sources=await cascade(x,blind?4:simultaneous,reuse,encode,retention,blind,blind);
       // Preserve clean solo turns. Feather the transition into the acoustic
       // separation, with a small margin around uncertain speech boundaries.
       const gate=new Float32Array(size);
@@ -290,7 +328,7 @@ export async function separateOverlap(track,settings,progress,weights,checkpoint
   if (requested===2) return separateDuet(track,settings,progress,weights,checkpoint);
   const length=Math.round(track.meta.frames*rate/track.meta.rate);
   if (length<0.4*rate) throw Error("Choose at least 0.4 seconds of speech.");
-  const plan={length,requested,continuous:true,profiles:[],turns:[],overlaps:[]};
+  const plan={length,requested,continuous:true,refine:settings?.refine!==false,profiles:[],turns:[],overlaps:[]};
   return separator(settings,progress,weights,(split,encode,gpu)=>
     render(track,plan,0,progress,checkpoint,split,encode,gpu));
 }
