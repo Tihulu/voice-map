@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 const web = process.argv[2] || "web";
 const studio = file => import(pathToFileURL(join(web,file)));
 const {estimateCount,speakerName,identifyTurns,recording} = await studio("speakers.js");
-const {cascade,matchVoices,separateOverlap,refinePairs,crowded,routeTurns} = await studio("group.js");
+const {cascade,matchVoices,separateOverlap,crowded,routeTurns} = await studio("group.js");
 const {crossfade,retainSolo,reduceBleed} = await studio("duet.js");
 const {WaveWriter,inspectWave,readFrames} = await studio("media.js");
 
@@ -112,13 +112,6 @@ const split=async x=>x===all?[one,two]:x===one?[a,b]:[c,d];
 const four=await cascade(all,4,split,encode,0);
 assert.equal(four.length,4);
 assert(four.every((t,i)=>t.samples===channels[i]));
-// In a dense window, try cross-branch pairs. A channel permutation
-// must follow the source, and a collapsed split must be ignored.
-let remixCall=0;
-const remix=async ()=>[ [c,a], [b,d] ][remixCall++].slice();
-const realigned=await refinePairs(four,remix,encode);
-assert(realigned.every((t,i)=>t.samples.every((v,j)=>v===channels[i][j])));
-assert.deepEqual(await refinePairs(four,async x=>[zero,x],encode),four);
 const inferred=await cascade(all,4,split,encode,0,true,true);
 assert.equal(inferred.length,4);
 const three=await cascade(all,3,split,encode,0);
@@ -175,7 +168,7 @@ for (const [count,present,uneven] of [[3,3],[4,4],[4,3],[4,4,true]]) {
   };
   const voice=async x=>identity(refs.findIndex(r=>r.buffer===x.buffer));
   const separator=async (settings,progress,weights,work)=>work(separate,voice,false);
-  const outputs=await separateOverlap(track,{count,refine:false},()=>{},null,null,separator);
+  const outputs=await separateOverlap(track,{count},()=>{},null,null,separator);
   assert(windows>1);
   assert.equal(outputs.length,present);
   const seen=new Set();

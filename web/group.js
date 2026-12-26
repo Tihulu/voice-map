@@ -82,33 +82,6 @@ export async function cascade(x, limit, split, encode, retention, refine=false, 
   return result;
 }
 
-// When a binary split placed some of a speaker in the opposite branch,
-// give the two-source model a different pairing. A well-matched, distinct
-// pair can refine its estimates. Ignore collapsed or ambiguous re-splits.
-export async function refinePairs(sources, split, encode) {
-  if (sources.length < 3) return sources;
-  const result = sources.slice();
-  const pairs = result.length === 4 ? [[0,2],[1,3]] : [[0,2],[1,2],[0,1]];
-  for (const [i,j] of pairs) {
-    const a=result[i].samples, b=result[j].samples;
-    if (evidence([a,b]) < 0.03) continue;
-    const pair=await split(a.map((v,k)=>v+b[k]));
-    if (evidence(pair) < 0.03) continue;
-    const score=(x,y)=>correlation(x,a)+correlation(y,b);
-    if (score(pair[1],pair[0])>score(pair[0],pair[1])) pair.reverse();
-    const [x,y]=pair;
-    if (score(x,y)-score(y,x)<0.48 || Math.min(correlation(x,a),correlation(y,b))<0.38)
-      continue;
-    const blend=(before,after)=>before.map((v,k)=>v+0.62*(after[k]-v));
-    const nextA=await describe(blend(a,x),encode), nextB=await describe(blend(b,y),encode);
-    if (nextA.voice && nextB.voice && dot(nextA.voice,nextB.voice)<0.62) {
-      result[i]=nextA;
-      result[j]=nextB;
-    }
-  }
-  return result;
-}
-
 // A one-to-one assignment prevents competing voices from being routed to the
 // same lane. Four simultaneous sources and eight profiles need at most 1680
 // permutations. A greedy assignment can use up the best match too early.
@@ -276,8 +249,7 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
       mixed.push(...await crowded(firstPass,encode,start));
     }
     if (continuous && audible) {
-      let sources=await cascade(x,simultaneous,split,encode,0,true);
-      if (plan.refine) sources=await refinePairs(sources,split,encode);
+      const sources=await cascade(x,simultaneous,split,encode,0,true);
       const lanes=route(sources,profiles,pending,[],ceiling);
       for (let j=0;j<sources.length;j++) channels[lanes[j]].set(sources[j].samples);
     } else if ((mixed.length || missing) && audible) {
@@ -328,7 +300,7 @@ export async function separateOverlap(track,settings,progress,weights,checkpoint
   if (requested===2) return separateDuet(track,settings,progress,weights,checkpoint);
   const length=Math.round(track.meta.frames*rate/track.meta.rate);
   if (length<0.4*rate) throw Error("Choose at least 0.4 seconds of speech.");
-  const plan={length,requested,continuous:true,refine:settings?.refine!==false,profiles:[],turns:[],overlaps:[]};
+  const plan={length,requested,continuous:true,profiles:[],turns:[],overlaps:[]};
   return separator(settings,progress,weights,(split,encode,gpu)=>
     render(track,plan,0,progress,checkpoint,split,encode,gpu));
 }
