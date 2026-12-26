@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['qa/voice-quality-*']
-    paths: ['web/**', 'ui/**', 'engine/separate.py', 'tests/**', '.github/workflows/voice-quality.yml']
+    paths: ['web/**', 'ui/**', 'engine/separate.py', 'tests/*group.mjs', 'tests/stems.mjs', 'tests/speaker_routing.py', 'tests/engine_smoke.py', 'tests/ui_smoke.cjs', 'tests/web_studio.py']
 permissions:
   contents: read
 jobs:

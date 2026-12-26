@@ -49,6 +49,12 @@ def tone(rate, length, freq=200):
 
 
 def check_harmonics():
+    with patch.object(rvc, "find_spec", return_value=None):
+        assert not rvc.acoustic_check("rmvpe")
+        assert rvc.acoustic_check("singing")
+    with patch.object(rvc, "find_spec", return_value=object()):
+        assert rvc.acoustic_check("rmvpe")
+        assert all(not rvc.acoustic_check(method) for method in ("pm", "crepe", "fcpe"))
     raw = np.full(100, 200.)
     x = tone(16000, 16000)
     for scale, length in [(2, 8), (0.5, 7), (3, 6), (5, 8), (1.5, 2)]:

@@ -1,5 +1,6 @@
 """Pinned Applio adapter for RVC training and chunked, time-aligned conversion."""
 
+from importlib.util import find_spec
 import os
 import re
 import shutil
@@ -31,6 +32,13 @@ from voice_audio import join_blocks, source_profile, mono
 from singing_pitch import FPS, analyse, block_pitch, correct_render, frame_at
 
 RATE = 40000
+RENDER_REV = 8
+
+
+def acoustic_check(method):
+    # Fresh runtimes include Praat. Preserve offline conversion on older
+    # installations where it has never been requested. Singing requires it.
+    return method == "singing" or (method == "rmvpe" and find_spec("parselmouth") is not None)
 
 
 def prepare(train=False):
@@ -468,7 +476,10 @@ def create_converter():
             def predict(audio, length):
                 return self.vc.source_f0(audio, length, "rmvpe" if singing else method)
 
-            raw = analyse(reader, predict, status, acoustic=singing, channel=channel, floor=floor)
+            raw = analyse(
+                reader, predict, status, acoustic=acoustic_check(method),
+                channel=channel, floor=floor,
+            )
             return tune_pitch(
                 raw, settings.get("filter_radius", 0), settings.get("pitch_range", 1.0),
                 settings.get("f0_autotune_strength", 0),
@@ -664,7 +675,8 @@ def render(args):
             "Tracks must be aligned WAVs of equal duration. Keep their leading and trailing silence."
         )
     # Never reuse audio rendered by the older block-local pitch pipeline.
-    route = [7, APPLIO_REV, hashes, mapping]
+    checks = [acoustic_check(params["method"]) for _, params in mapping]
+    route = [RENDER_REV, APPLIO_REV, hashes, mapping, checks]
     root = project / ("render-" + key(route))
     root.mkdir(exist_ok=True)
     engine = None
@@ -696,7 +708,7 @@ def render(args):
                 continue
             has_index = (MODELS / identifier / "voice.index").is_file()
             settings = neural_settings(params, has_index)
-            identity = [7, APPLIO_REV, h, identifier, settings]
+            identity = [RENDER_REV, APPLIO_REV, h, identifier, settings, checks[i - 1]]
             local = project / ".voice-map" / ("vc-" + key(identity))
             local.mkdir(parents=True, exist_ok=True)
             baked = local / "complete.wav"

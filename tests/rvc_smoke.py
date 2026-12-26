@@ -30,14 +30,14 @@ def pitch_summary(source, singing, baseline):
     common = (dry > 0) & (guarded > 0) & (regular > 0)
     count = int(common.sum())
     print(f"RVC pitch check · {count} shared frames of {np.count_nonzero(dry)} voiced")
-    if count < 10:
-        print("Too few reliable voiced frames for a pitch estimate.")
-        return
-    # One training epoch exercises the engine. Its accuracy is diagnostic.
+    # This specific synthetic fixture is rich in upper harmonics. Failing
+    # to track a large part of it must not make the comparison look better.
+    assert count >= max(40, 0.60 * np.count_nonzero(dry)), "Lost voiced frames"
     for label, wet in (("Singing", guarded), ("RMVPE", regular)):
         error = 1200 * np.abs(np.log2(wet[common] / dry[common]))
         median, p90 = np.percentile(error, [50, 90])
         print(f"{label} · absolute pitch error in cents · median {median:.1f} · p90 {p90:.1f}")
+        assert median < 80 and p90 < 600, f"{label} lost the synthetic speaker's pitch"
 
 
 if sys.argv[1:2] == ["--pitch-summary"]:
