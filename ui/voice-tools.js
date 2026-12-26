@@ -1,4 +1,9 @@
 "use strict";
+// Keep the production presets aligned with the mixer in web/studio.js.
+const rvcPresets = {
+  speech: { indexRate: 0.55, protection: 0.65, dynamics: 0.85 },
+  singing: { method: "singing", indexRate: 0.45, protection: 0.4, dynamics: 1 },
+};
 const voiceParameters = [
   {
     key: "character",
@@ -116,22 +121,16 @@ function voiceTuner(state, modelId, onEdit = saveSoon) {
   saved.disabled = !modelDefaults[modelId];
   function apply(values) {
     if (!values) return;
-    Object.assign(state, voiceSettings(values));
+    // A saved model preset may specify a speaker. Built-ins keep the current one.
+    Object.assign(state, voiceSettings({
+      ...values, speakerId: values.speakerId ?? state.speakerId,
+    }));
     draw();
     onEdit();
   }
   buttons.append(
-    btn(
-      "Speech preset",
-      () => apply({ protection: 0.65, dynamics: 0.85, indexRate: 0.55 }),
-      "compact",
-    ),
-    btn(
-      "Singing preset",
-      () => apply({ method: "singing", speakerId: state.speakerId ?? 0,
-        protection: 0.4, dynamics: 1, indexRate: 0.45 }),
-      "compact",
-    ),
+    btn("Speech preset", () => apply(rvcPresets.speech), "compact"),
+    btn("Singing preset", () => apply(rvcPresets.singing), "compact"),
     btn("Reset controls", () => apply({}), "compact"),
     saved,
     btn(

@@ -257,25 +257,30 @@ tool('voice');adjust('Voice engine','change','rvc');
 {
   const tracker=()=>control('Pitch tracker').value;
   const choose=async name=>{press(name);await sleep(0);};
+  const tuning=()=>['Feature index influence','Consonant and breath protection','Follow source loudness','Median filter radius']
+    .map(label=>Number(control(label).value)).join();
   ok(tracker()==='rmvpe','Solo default');
   await choose('Full song');
-  ok(tracker()==='singing','Fresh full song default');
+  ok(tracker()==='singing'&&tuning()==='0.45,0.4,1,0','Fresh full song default');
   await choose('Save preset');await choose('Solo voice');
-  ok(tracker()==='rmvpe','Opening Full song changed solo');
+  ok(tracker()==='rmvpe'&&tuning()==='0.65,0.34,0.75,0','Opening Full song changed solo');
   await choose('Recall preset');
   ok(tracker()==='singing','Saved implicit singing tracker');
+  adjust('Speaker ID in weight','change',3);
   await choose('Speech');await choose('Full song');
-  ok(tracker()==='rmvpe','Song replaced speech preset');
-  adjust('Speaker ID in weight','change',3);adjust('Pitch transpose','input',2);
+  ok(tracker()==='rmvpe'&&tuning()==='0.55,0.65,0.85,0'&&control('Speaker ID in weight').value==='3','Song replaced speech preset');
+  adjust('Pitch transpose','input',2);
   await choose('Singing');
-  ok(tracker()==='singing'&&control('Speaker ID in weight').value==='3'&&control('Pitch transpose').value==='0','Singing preset');
+  ok(tracker()==='singing'&&tuning()==='0.45,0.4,1,0'&&control('Speaker ID in weight').value==='3'&&control('Pitch transpose').value==='0','Singing preset');
   adjust('Pitch tracker','change','pm');adjust('Fine tuning','input',23);
+  adjust('Feature index influence','input',0);
   await choose('Solo voice');await choose('Full song');
-  ok(tracker()==='pm'&&control('Fine tuning').value==='23','Song replaced manual tracker');
+  ok(tracker()==='pm'&&control('Fine tuning').value==='23'&&tuning()==='0,0.4,1,0','Song replaced manual settings');
   await choose('Save preset');await choose('Reset');
-  ok(tracker()==='rmvpe','Reset tracker');
+  ok(tracker()==='rmvpe'&&control('Speaker ID in weight').value==='3','Reset tracker');
+  adjust('Speaker ID in weight','change',1);
   await choose('Recall preset');await choose('Solo voice');
-  ok(control('Fine tuning').value==='23'&&tracker()==='pm','RVC recall');
+  ok(control('Fine tuning').value==='23'&&tracker()==='pm'&&control('Speaker ID in weight').value==='3','RVC recall');
 }
 adjust('Voice engine','change','ref');
 tool('channel');

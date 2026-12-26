@@ -78,6 +78,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert f.getnframes() * rate == count * f.getframerate()
             assert any(f.readframes(f.getnframes()))
     worker = next((data / "runtime").glob("v2-audio-*/bin/python"))
+    subprocess.run([str(worker), str(base / "tests/speaker_routing.py")], env=env, check=True)
     subprocess.run(
         [
             str(worker),

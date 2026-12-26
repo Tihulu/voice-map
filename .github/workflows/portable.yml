@@ -1,0 +1,91 @@
+name: Build and test Voice Map Portable
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: ['qa/cross-platform*']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build once for every desktop
+        env:
+          RUSTUP_TOOLCHAIN: 1.91.1
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown
+          python3 packaging/build-web.py
+      - name: Verify recording, transfers, package layout and offline installation
+        run: |
+          node tests/mobile-recording.mjs target/web
+          node tests/reference-recorder.mjs target/web
+          node tests/portable.cjs
+          node tests/pwa.mjs target/web
+          python3 tests/portable.py
+          node tests/model_store.mjs target/web
+          node tests/browser-folders.mjs target/web
+          node tests/arrangement.mjs target/web
+          node tests/web-market.mjs target/web
+          python3 tests/pwa.py target/web
+          python3 tests/web_studio.py target/web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-web
+          path: target/web/
+          if-no-files-found: error
+          retention-days: 3
+  portable:
+    needs: web
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: win32-x64
+          - os: windows-11-arm
+            target: win32-arm64
+          - os: macos-15-intel
+            target: darwin-x64
+          - os: macos-15
+            target: darwin-arm64
+          - os: ubuntu-22.04
+            target: linux-x64
+          - os: ubuntu-22.04-arm
+            target: linux-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable-web
+          path: target/web
+      - name: Prepare Linux desktop libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth libgtk-3-0 libasound2 libnss3 libgbm1
+      - name: Test model verification, drive reconnect and exclusive exports
+        run: |
+          node tests/storage-portable.cjs
+          node tests/model_store.mjs target/web --portable
+      - name: Launch the packaged mixer and check the local arranger, WASM and IPC
+        run: python packaging/build-portable.py --target ${{ matrix.target }} --smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-portable-${{ matrix.target }}
+          path: dist/Voice-Map-Portable-*
+          if-no-files-found: error
+          compression-level: 0

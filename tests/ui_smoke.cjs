@@ -636,21 +636,36 @@ async function run() {
   await evaluate("window.navigateProduction('vocals')");
   await setField("p_mode", "replace");
   await setField("p_target", "0000000000000001");
-  assert.equal(await evaluate("currentRecipe().method"), "singing");
+  const tuning = () => evaluate(
+    "['method','indexRate','protection','dynamics','filterRadius','speakerId'].map(key=>currentRecipe()[key])",
+  );
+  assert.deepEqual(await tuning(), ["singing", 0.45, 0.4, 1, 0, 0]);
   const preset = label => evaluate(
     `[...document.querySelectorAll('#prodControls button')].find(b=>b.textContent===${JSON.stringify(label)}).click()`,
   );
+  const setSpeaker = async id => setField(await evaluate(
+    "[...document.querySelectorAll('#prodControls label')].find(l=>l.textContent==='Weight speaker ID').htmlFor",
+  ), id);
+  await setSpeaker(3);
   await preset("Speech preset");
+  assert.deepEqual(await tuning(), ["rmvpe", 0.55, 0.65, 0.85, 0, 3]);
+  await preset("Save model preset");
+  await preset("Reset controls");
+  assert.deepEqual(await tuning(), ["rmvpe", 0.65, 0.34, 0.75, 0, 3]);
+  await setSpeaker(1);
+  await preset("Use model preset");
+  assert.deepEqual(await tuning(), ["rmvpe", 0.55, 0.65, 0.85, 0, 3]);
   await setField("p_target", "0000000000000002");
   assert.equal(await evaluate("currentRecipe().method"), "rmvpe");
-  await setField(await evaluate("[...document.querySelectorAll('#prodControls label')].find(l=>l.textContent==='Weight speaker ID').htmlFor"), "3");
+  await setSpeaker(3);
   await preset("Singing preset");
-  assert.deepEqual(await evaluate("[currentRecipe().method,currentRecipe().target,currentRecipe().speakerId]"),
-    ["singing", "0000000000000002", 3]);
+  assert.deepEqual(await tuning(), ["singing", 0.45, 0.4, 1, 0, 3]);
+  assert.equal(await evaluate("currentRecipe().target"), "0000000000000002");
+  await setField(await evaluate("document.querySelector('#prodControls [data-setting=dynamics]').id"), "0");
   await setField(await evaluate("document.querySelector('#prodControls .voiceTune select').id"), "fcpe");
   await setField("p_mode","stems");
   await setField("p_mode","replace");
-  assert.equal(await evaluate("currentRecipe().method"), "fcpe");
+  assert.deepEqual(await tuning(), ["fcpe", 0.45, 0.4, 0, 0, 3]);
   console.log("PASS · Singing tracker follows the workflow, keeps speaker identity and respects manual overrides.");
   await evaluate("document.querySelector('nav [data-goal=music]').click()");
   await setField("p_mode", "extend");

@@ -25,18 +25,27 @@ function exportName(name, index) {
     throw Error("Choose a valid Voice Map export filename.");
   const ext = path.extname(name);
   let base = path.basename(name, ext);
+  // Device names are reserved even when they have several suffixes.
+  if (process.platform === "win32" &&
+      /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(base))
+    base = "_" + base;
   // Leave room for a suffix, even on a byte-limited filesystem.
   if (Buffer.byteLength(base) > 230)
     base = Array.from(base).slice(0, 57).join("");
   return base + (index > 1 ? " (" + index + ")" : "") + ext;
 }
 async function readFile(file, limit) {
+  // Windows lacks O_NOFOLLOW. Only read an ordinary file whose identity
+  // still matches the directory entry after opening it.
+  const named = await fs.lstat(file, { bigint: true });
+  if (!named.isFile()) throw Error("Unexpected storage file.");
   const fd = await fs.open(file, flags.O_RDONLY | flags.O_NOFOLLOW | flags.O_NONBLOCK);
   try {
-    const stat = await fd.stat();
-    if (!stat.isFile() || stat.size > limit) throw Error("Unexpected storage file.");
+    const stat = await fd.stat({ bigint: true });
+    if (!stat.isFile() || stat.size > limit || named.dev !== stat.dev || named.ino !== stat.ino)
+      throw Error("Unexpected storage file.");
     const bytes = await fd.readFile();
-    if (bytes.length !== stat.size) throw Error("Incomplete storage file.");
+    if (BigInt(bytes.length) !== stat.size) throw Error("Incomplete storage file.");
     return bytes;
   } finally {
     await fd.close();
@@ -44,6 +53,7 @@ async function readFile(file, limit) {
 }
 async function checkFolder(folder) {
   if (!path.isAbsolute(folder) || folder === path.parse(folder).root ||
+      (process.platform === "win32" && !/^[a-z]:\\/i.test(folder)) ||
       !(await fs.lstat(folder)).isDirectory() || await fs.realpath(folder) !== folder)
     throw Error("Choose a regular folder without symbolic links.");
 }

@@ -155,6 +155,7 @@ with tempfile.TemporaryDirectory() as home:
                 assert audio != original
     # The isolated RVC runtime already includes Praat and NumPy.
     python = next((home / "data" / "runtime").glob("v2-rvc-*/bin/python"))
+    subprocess.run([str(python), str(Path(__file__).with_name("voice_quality.py"))], env=env, check=True)
     subprocess.run(
         [str(python), str(Path(__file__).with_name("check_singing.py")), str(source)],
         env=env,

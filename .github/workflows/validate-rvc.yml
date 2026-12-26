@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['qa/voice-quality-*']
+    paths: ['engine/rvc_engine.py', 'engine/voice_audio.py', 'engine/singing_pitch.py']
 permissions:
   contents: read
 jobs:

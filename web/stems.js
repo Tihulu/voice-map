@@ -25,6 +25,7 @@ const rate = 44100;
 const hop = 1024;
 const windowLength = 512 * hop + 3072;
 const margin = 32 * hop;
+const spectrumStride = 2 * (4096 / 2 + 1); // Interleaved real and imaginary bins, including Nyquist.
 
 // Compare waveform energy in quarter-second intervals. The absolute floor
 // rejects near-silence. Relative thresholds reject low-level model leakage.
@@ -94,15 +95,48 @@ function silent(input, count) {
   return true;
 }
 
+// A central voice can acquire a wandering stereo image when the two
+// channel estimates disagree. Share the allocation only where both
+// complex spectra show the same signal (including inverted polarity).
+// Require agreement across adjacent frames as well as the current one
+// so a chance phase match or an isolated attack cannot steer its peers.
+function stereoLinks(left, right, width, links) {
+  for (let frame = 0; frame < 512; frame++) {
+    const first = Math.max(0, frame - 1) * spectrumStride;
+    const last = Math.min(511, frame + 1) * spectrumStride;
+    for (let k = 0; k < width; k++) {
+      const i = frame * width + k;
+      links[i] = 0;
+      const j = frame * spectrumStride + 2*k;
+      const x = left[j], y = left[j+1], u = right[j], v = right[j+1];
+      const power = x*x + y*y + u*u + v*v;
+      const dot = 2 * (x*u + y*v);
+      if (!power || Math.abs(dot) <= 0.9 * power) continue;
+      let energy = power, correlation = dot;
+      for (let p = first + 2*k; p <= last + 2*k; p += spectrumStride) {
+        if (p === j) continue;
+        const a = left[p], b = left[p+1], c = right[p], d = right[p+1];
+        correlation += 2 * (a*c + b*d);
+        energy += a*a + b*b + c*c + d*d;
+      }
+      const similarity = Math.min(Math.abs(dot) / power, Math.abs(correlation) / energy);
+      const t = Math.max(0, Math.min(1, (similarity - 0.9) / 0.095));
+      links[i] = t*t*(3 - 2*t);
+    }
+  }
+}
+
 function analysis(dsp, channels, routes, quality) {
   const wide = quality !== "fast";
   const width = wide ? 1536 : 1024, bins = 512 * width;
   const forward = wide ? "analyse_wide" : "analyse";
   const inverse = wide ? "reconstruct_wide" : "reconstruct";
-  const spectra = Array.from({ length: channels }, () => dsp.alloc(512 * 4098));
+  const spectrumSize = 512 * spectrumStride;
+  const spectra = Array.from({ length: channels }, () => dsp.alloc(spectrumSize));
   const wave = dsp.alloc(windowLength), bp = dsp.alloc(bins);
   const magnitude = new Float32Array(2 * bins);
   const denominator = new Float32Array(2 * bins);
+  const links = channels === 2 ? new Float32Array(bins) : null;
   const masks = routes.map(() => new Float32Array(2 * bins));
 
   function prepare(input) {
@@ -113,9 +147,9 @@ function analysis(dsp, channels, routes, quality) {
     }
     // The pinned stereo model requires two inputs even for one microphone.
     if (channels === 1) magnitude.copyWithin(bins, 0, bins);
-    denominator.fill(1e-10);
-    for (let k = 0; k < routes.length; k++)
-      masks[k].fill(routes[k].parts.length * 2.5e-11);
+    else stereoLinks(dsp.array(spectra[0], spectrumSize), dsp.array(spectra[1], spectrumSize), width, links);
+    denominator.fill(0);
+    for (const mask of masks) mask.fill(0);
     return magnitude;
   }
 
@@ -128,24 +162,33 @@ function analysis(dsp, channels, routes, quality) {
       // source. Apply it to all four estimates *before* grouping, so a
       // pair and the four individual outputs use the same allocation.
       const m = Math.abs(prediction[j]);
-      if (!Number.isFinite(m)) throw Error("Invalid " + name + " estimate.");
       const power = m * m * (quality === "strong" ? m : wide ? Math.sqrt(m) : 1);
       denominator[j] += power;
+      if (!Number.isFinite(denominator[j])) throw Error("Invalid " + name + " estimate.");
       if (destination) destination[j] += power;
     }
   }
 
   function synthesize(index, count, offset) {
     const numerator = masks[index], planes = [];
-    for (let c = 0; c < channels; c++) {
-      const mask = dsp.array(bp, bins);
-      for (let i = 0; i < bins; i++) {
-        const j = c * bins + i;
-        mask[i] = numerator[j] / denominator[j];
-        // Average the normalized masks before the single mono inverse FFT.
-        if (channels === 1)
-          mask[i] = (mask[i] + numerator[i + bins] / denominator[i + bins]) * 0.5;
+    // A fixed additive epsilon used to copy 25% of unclassified sound
+    // into every track. Keep it in Other, including the backing in a pair.
+    const residual = routes[index].parts.includes("Other") ? 1 : 0;
+    for (let i = 0; i < bins; i++) {
+      const r = i + bins;
+      const a = denominator[i], b = denominator[r];
+      const shared = a + b > 0 ? (numerator[i] + numerator[r]) / (a + b) : residual;
+      if (channels === 1) {
+        numerator[i] = shared;
+        continue;
       }
+      const left = a > 0 ? numerator[i] / a : residual;
+      const right = b > 0 ? numerator[r] / b : residual;
+      numerator[i] = left + links[i] * (shared - left);
+      numerator[r] = right + links[i] * (shared - right);
+    }
+    for (let c = 0; c < channels; c++) {
+      dsp.array(bp, bins).set(numerator.subarray(c * bins, (c + 1) * bins));
       dsp.d[inverse](spectra[c], bp, 512, wave);
       planes.push(dsp.array(wave, windowLength).slice(offset, offset + count));
     }
@@ -246,7 +289,7 @@ export async function separateStems(track, settings = {}, context) {
         }
         dsp = analysis(await wasmDsp(), channels, routes, quality);
       }
-      const extra = wide ? Math.min(16 * hop, total - pos - count) : 0;
+      const extra = Math.min(16 * hop, total - pos - count);
       const outputs = [];
       for (const [pass, offset] of offsets.entries()) {
         const base = (pos + count * pass / offsets.length) / total;
@@ -278,10 +321,8 @@ export async function separateStems(track, settings = {}, context) {
           }
         }
       }
-      if (wide) {
-        for (let i = 0; i < routes.length; i++) tails[i] = crossfade(outputs[i], tails[i], count);
-        if (complete) quantizeMix(outputs, input, count);
-      }
+      for (let i = 0; i < routes.length; i++) tails[i] = crossfade(outputs[i], tails[i], count);
+      if (complete) quantizeMix(outputs, input, count);
       for (let i = 0; i < routes.length; i++) writers[i].append(input, count, outputs[i]);
     }
     const result = [];

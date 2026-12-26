@@ -54,7 +54,10 @@ protocol.registerSchemesAsPrivileged([
     },
   },
 ]);
-app.setName("Voice Map");
+// Packaging sets the edition. An environment variable must never enable a
+// production subprocess or a pairing server in a mixer-only installation.
+const portable = require("./package.json").edition === "portable";
+app.setName(portable ? "Voice Map Portable" : "Voice Map");
 function nativeExe() {
   if (process.env.VM_NATIVE_EXE) return path.resolve(process.env.VM_NATIVE_EXE);
   return process.platform === "darwin"
@@ -74,6 +77,7 @@ async function prepareModelChange() {
   if (child) throw Error("The production engine is busy. Try again in a moment.");
 }
 async function getBackend() {
+  if (portable) throw Error("The native production engine is not bundled with Voice Map Portable.");
   if (backend) return backend;
   if (changingModels) throw Error("Finish choosing the model folder first.");
   if (pending) return pending;
@@ -274,6 +278,8 @@ ipcMain.on("studio:master-set", (event, value) => {
 const handlers = new Map();
 let progressMessage = "";
 function register(name, fn, desktopOnly = false) {
+  // Only the local folder APIs and the scheduler are shared with Portable.
+  if (portable && !desktopOnly) return;
   if (!desktopOnly) handlers.set(name, fn);
   ipcMain.handle("studio:" + name, (e, ...args) => {
     if (
@@ -331,7 +337,7 @@ const fields = [
   "pitchRange",
 ];
 // The session owner is never accepted from an IPC payload.
-const hex = require("./hex.cjs").createHexHelper();
+const hex = portable ? null : require("./hex.cjs").createHexHelper();
 const storage = require("./storage.cjs").createStorage({
   userData: app.getPath("userData"),
   async chooseFolder(kind) {
@@ -351,7 +357,7 @@ for (const name of ["pickStorage", "resetStorage"]) {
     if (changingModels) throw Error("Another folder selection is in progress.");
     changingModels = true;
     try {
-      await prepareModelChange();
+      if (!portable) await prepareModelChange();
       return await storage[name](kind);
     } finally { changingModels = false; }
   }, true);
@@ -374,7 +380,7 @@ register("hex-transcribe", (bytes, language) =>
 register("hex-cancel", () => hex.cancel(studioOwner));
 
 const speakerImports = new Map();
-const pairing = require("./bridge.cjs").bridge({
+const pairing = portable ? null : require("./bridge.cjs").bridge({
   hex,
   handlers,
   views,
@@ -390,8 +396,8 @@ register("disconnect", () => {
   pairing.stop();
 });
 app.on("will-quit", () => {
-  pairing.stop();
-  void hex.close();
+  pairing?.stop();
+  void hex?.close();
 });
 async function speakerRows() {
   const [sessionInfo, job] = await Promise.all([api("session"), api("status")]);
@@ -579,6 +585,8 @@ function setupProtocol() {
     ".mjs": "text/javascript",
     ".wasm": "application/wasm",
     ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".webmanifest": "application/manifest+json",
     ".txt": "text/plain",
     ".woff2": "font/woff2",
   };
@@ -650,9 +658,11 @@ function createMixer() {
     minHeight: 460,
     show: !smoke,
     backgroundColor: "#111217",
-    title: "Voice Map Studio",
+    title: portable ? "Voice Map Portable" : "Voice Map Studio",
+    icon: path.join(pageRoot, "icon-512.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
+      additionalArguments: portable ? ["--vm-portable"] : [],
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -664,7 +674,7 @@ function createMixer() {
     if (quitting || discardChanges()) event.preventDefault();
   });
   mixer.on("closed", () => {
-    void hex.cancel(studioOwner);
+    void hex?.cancel(studioOwner);
     if (storage.busy()) void storage.close();
     mixer = null;
   });
@@ -673,9 +683,25 @@ function createMixer() {
     .then(async () => {
       if (!smoke) return;
       try {
-        const ok = await mixer.webContents.executeJavaScript(
-          "(async()=>{if(!window.studioReady||!document.querySelector('#timeline')||!window.voiceMapDesktop||typeof (await window.voiceMapDesktop.hexStatus()).available!=='boolean')return false;const {instance}=await WebAssembly.instantiateStreaming(fetch('./vendor/studio-dsp.wasm'));if(typeof instance.exports.spectrum!=='function')return false;const info=await window.voiceMapDesktop.storageInfo();return 'models' in info && 'exports' in info && Array.isArray(await window.voiceMapDesktop.listVoices())})()",
-        );
+        const ok = await mixer.webContents.executeJavaScript(`
+          (async () => {
+            if (!window.studioReady || !document.querySelector('#timeline')) return false;
+            const {instance} = await WebAssembly.instantiateStreaming(fetch('./vendor/studio-dsp.wasm'));
+            if (typeof instance.exports.spectrum !== 'function') return false;
+            const api = window.voiceMapStorage || window.voiceMapDesktop;
+            const info = await api.storageInfo();
+            if (!('models' in info && 'exports' in info)) return false;
+            if (${portable}) {
+              if (!window.voiceMapStorage || window.voiceMapDesktop || api.issueCode || api.openProduction) return false;
+              if (!document.querySelector('#native').hidden) return false;
+              document.querySelector('[data-view="music"]').click();
+              for (let i=0; i<100 && !document.querySelector('#musicDesk[open] [data-copy]'); i++)
+                await new Promise(resolve => setTimeout(resolve, 50));
+              return !!document.querySelector('#musicDesk[open] [data-copy]');
+            }
+            return typeof (await api.hexStatus()).available === 'boolean' && Array.isArray(await api.listVoices());
+          })()
+        `);
         if (!ok) throw Error("Studio failed to initialize.");
         const volume = await mixer.webContents.executeJavaScript(`
           new Promise(resolve => {
@@ -690,7 +716,8 @@ function createMixer() {
         if (!volume || volume.level !== masterVolume?.level || volume.muted !== masterVolume.muted)
           throw Error("Master volume IPC failed to initialize.");
         console.log("Electron master volume snapshot passed.");
-        console.log("Electron mixer, local WASM and native IPC passed.");
+        console.log(portable ? "Portable mixer, arranger, WASM and storage IPC passed." :
+          "Electron mixer, local WASM and native IPC passed.");
         if (child) await api("quit", {});
         app.exit(0);
       } catch (e) {
@@ -733,7 +760,7 @@ if (!smoke && !app.requestSingleInstanceLock()) {
   });
   app.on("window-all-closed", () => app.quit());
   app.on("before-quit", (e) => {
-    if (quitting || (!production && !child && !active && !hex.busy() && !storage.busy())) return;
+    if (quitting || (!production && !child && !active && !hex?.busy() && !storage.busy())) return;
     e.preventDefault();
     (async () => {
       if (
@@ -751,7 +778,7 @@ if (!smoke && !app.requestSingleInstanceLock()) {
       if (
         pendingProduction || (job && ["running", "stopping"].includes(job.phase)) ||
         active ||
-        hex.busy() || (mixer && storage.busy())
+        hex?.busy() || (mixer && storage.busy())
       ) {
         const { response } = await dialog.showMessageBox({
           type: "question",
@@ -768,7 +795,7 @@ if (!smoke && !app.requestSingleInstanceLock()) {
         if (job?.phase === "running") await api("stop", {id:job.id}).catch(() => {});
         for (
           let n = 0;
-          n < 40 &&
+          backend && n < 40 &&
           ["running", "stopping"].includes(
             (await api("status").catch(() => ({}))).phase,
           );
@@ -776,7 +803,7 @@ if (!smoke && !app.requestSingleInstanceLock()) {
         )
           await wait(150);
       }
-      await hex.close();
+      await hex?.close();
       await storage.close();
       if (child && backend) await api("quit", {}).catch(() => {});
       if (active) await release(active).catch(() => {});

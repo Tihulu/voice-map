@@ -2,7 +2,7 @@ import { models, wideStems, noiseModel, whisperBase, whisperFiles, weights, weig
 import { narrators, narratorAsset } from "./narration.js";
 import { duetModels } from "./duet.js";
 import { stemNames } from "./stems.js";
-import { cacheName, folders } from "./storage.js";
+import { cacheName, folders, portable } from "./storage.js";
 import { icon } from "./visuals.js";
 
 // Each pack uses exactly the assets its tool loads. Search results can match
@@ -182,7 +182,8 @@ export function initMarket({desktop,openProduction,use,engineSettings}) {
   });
   more.append(icon("laptop"),element("span","","Music, RVC and other desktop models"),native);
   body.append(results,list);
-  dialog.append(head,search,notice,tabs,task,body,more);
+  dialog.append(head,search,notice,tabs,task,body);
+  if (!portable) dialog.append(more);
 
   let group = "All", store, remote, request, scan = 0, checking = false, fault = "";
   const count = pack => pack.files.filter(([,sha])=>store?.stored.has(sha)).length;

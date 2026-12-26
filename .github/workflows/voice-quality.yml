@@ -1,0 +1,40 @@
+name: Verify speaker separation and studio controls
+on:
+  workflow_dispatch:
+  push:
+    branches: ['qa/voice-quality-*']
+    paths: ['web/**', 'ui/**', 'engine/separate.py', 'tests/**', '.github/workflows/voice-quality.yml']
+permissions:
+  contents: read
+jobs:
+  recording:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the native and browser studios
+        env:
+          RUSTUP_TOOLCHAIN: 1.91.1
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown
+          cargo build --locked
+          python3 packaging/build-web.py
+      - name: Exercise the full studio and the offline web app
+        run: |
+          node tests/group.mjs target/web
+          node tests/stems.mjs target/web
+          python3 tests/pwa.py target/web
+          python3 tests/web_studio.py target/web
+          node tests/ui_smoke.cjs target/debug/voice-map
+      - name: Measure the public four-speaker fixture and mixtures in WASM
+        if: success() || failure()
+        run: |
+          curl -fsSL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav -o "$RUNNER_TEMP/speech.wav" ||
+            curl -fsSL --retry 3 -H 'Accept: application/octet-stream' https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/assets/198099367 -o "$RUNNER_TEMP/speech.wav"
+          node tests/real-group.mjs target/web "$RUNNER_TEMP/speech.wav"
+      - name: Verify the native four-speaker recording, cache and export
+        if: success() || failure()
+        run: python3 tests/engine_smoke.py target/debug/voice-map

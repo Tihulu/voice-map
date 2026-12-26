@@ -52,6 +52,12 @@ async function check(dir) {
   try {
     await storage.pickStorage("models");
     await storage.pickStorage("exports");
+    for (const name of ["NUL.wav", "aux.channel.mid", "COM1.srt", "LpT² .txt", "CONOUT$.vmap"]) {
+      const transfer = await storage.startExport(name, 0);
+      const safe = process.platform === "win32" ? "_" + name : name;
+      assert.equal(await storage.finishExport(transfer), safe);
+      assert.equal((await fs.stat(path.join(dir, safe))).size, 0);
+    }
     const bytes = Buffer.alloc(65437, 0x5a);
     const sha = createHash("sha256").update(bytes).digest("hex");
     assert.equal(await storage.modelExists(sha), false);
@@ -90,7 +96,8 @@ async function check(dir) {
       else {
         try { await fs.symlink(original, file); }
         catch (error) {
-          if (!external || !["EPERM","ENOTSUP","EOPNOTSUPP","ENOSYS","EINVAL"].includes(error.code))
+          const denied = process.platform === "win32" && error.code === "EPERM";
+          if (!denied && (!external || !["EPERM","ENOTSUP","EOPNOTSUPP","ENOSYS","EINVAL"].includes(error.code)))
             throw error;
           await storage.cancelExport(transfer);
           console.log("Skipping symlink check on a volume without symlinks.");

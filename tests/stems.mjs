@@ -30,7 +30,10 @@ assert.equal(hasSignal([mix], [mix.map((x) => x * 0.5)]), true);
 
 const stride = (512 - 64) * 1024;
 const levels = { Vocals: 2, Drums: 1, Bass: 1, Other: 0 };
-async function render(settings, { start = 0, channels = 1, silent = false, seam = false, failure = "" } = {}) {
+async function render(settings, {
+  start = 0, channels = 1, silent = false, seam = false, failure = "",
+  right = -0.25, predict, stereo,
+} = {}) {
   const wide = ["strong","detail"].includes(settings.quality);
   const passes = settings.quality === "strong" ? 2 : 1;
   const frames = start + 3101;
@@ -67,8 +70,8 @@ async function render(settings, { start = 0, channels = 1, silent = false, seam 
       return Array.from({ length: channels }, (_, c) => {
         const input = new Float32Array(n);
         const pos = start + 256 - first;
-        if (seam && pos - 512 >= 0 && pos - 512 < n) input[pos - 512] = c ? -0.25 : 0.5;
-        if (!silent && pos >= 0 && pos < n) input[pos] = c ? -0.25 : 0.5;
+        if (seam && pos - 512 >= 0 && pos - 512 < n) input[pos - 512] = c ? right : 0.5;
+        if (!silent && pos >= 0 && pos < n) input[pos] = c ? right : 0.5;
         return input;
       });
     },
@@ -90,7 +93,9 @@ async function render(settings, { start = 0, channels = 1, silent = false, seam 
           assert(x.data.some((v) => v > 0));
           const data = new Float32Array(x.data.length).fill(levels[name]);
           if (seam && runs > 4 * passes && name === "Vocals") data.fill(0);
+          predict?.(data, name, x.data);
           if (failure === "invalid") data[0] = NaN;
+          if (failure === "oversized") data[0] = 1e25;
           return { y: { data, dispose() { disposed++; } } };
         },
         release() { released++; },
@@ -113,7 +118,7 @@ async function render(settings, { start = 0, channels = 1, silent = false, seam 
   assert(checkpoints > 0);
   const peaks = {};
   const plan = stemPlan(settings);
-  const full = wide && tracks.length === plan.length && plan.flatMap(r=>r.parts).length === 4;
+  const full = tracks.length === plan.length && plan.flatMap(r=>r.parts).length === 4;
   const sum = full && Array.from({length: channels}, () => new Float64Array(frames));
   for (const { name, blob } of tracks) {
     const meta = await inspectWave(blob);
@@ -127,13 +132,16 @@ async function render(settings, { start = 0, channels = 1, silent = false, seam 
       for (let c = 0; c < channels; c++)
         for (let i = 0; i < frames; i++) sum[c][i] += pcm[c][i];
     }
-    if (channels === 2) assert(Math.abs(planes[1][0] + peaks[name] / 2) < 0.0001);
+    if (channels === 2) {
+      if (stereo) stereo(name, planes[0][0], planes[1][0]);
+      else assert(Math.abs(planes[1][0] - peaks[name] * right / 0.5) < 0.0001);
+    }
     if (start) assert.equal((await readFrames(blob, meta, 256, 1))[0][0], 0);
   }
   if (full) for (let c = 0; c < channels; c++) {
     const expected = new Float64Array(frames);
-    if (!silent) expected[start + 256] = c ? -0.25 : 0.5;
-    if (seam) expected[start - 256] = c ? -0.25 : 0.5;
+    if (!silent) expected[start + 256] = c ? right : 0.5;
+    if (seam) expected[start - 256] = c ? right : 0.5;
     assert.equal(sum[c].findIndex((value, i) => value !== expected[i]), -1, "PCM24 sum");
   }
   return peaks;
@@ -171,10 +179,10 @@ for (const [quality, exponent] of [["fast",2],["detail",2.5],["strong",3]]) {
   const individual = await render({mode:"custom",quality});
   assert(Math.abs(individual.Vocals - group.Vocals) < 0.0001);
   assert(Math.abs(Object.values(individual).reduce((a,b)=>a+b) - 0.5) < 0.0001);
-  if (quality === "fast") continue;
+
   const isolated = await render({mode:"voice",quality});
   assert(Math.abs(isolated.Vocals - group.Vocals) < 0.0001);
-  const start = (quality === "detail" ? 448 : 384) * 1024;
+  const start = (quality === "strong" ? 384 : 448) * 1024;
   // Make adjacent windows disagree completely. The last partial window
   // is shorter than the fade and still has to align on both channels.
   const blend = await render({mode:"pair",quality}, {channels:2,start,seam:true});
@@ -185,8 +193,46 @@ for (const [quality, exponent] of [["fast",2],["detail",2.5],["strong",3]]) {
   assert(Math.abs(tail.Vocals - group.Vocals) < 0.0001);
   assert.deepEqual(await render({mode:"pair",quality}, {silent:true,start}), {Vocals:0,Instrumental:0});
 }
+// Unknown energy belongs to the residual, rather than four identical quiet
+// copies which exceed the automatic per-stem activity threshold.
+const noEstimate = await render({mode:"auto",quality:"detail"}, {
+  predict: data => data.fill(0),
+});
+assert.deepEqual(noEstimate, {Other:0.5});
+// A weak but unambiguous estimate must not be drowned out by an absolute
+// regularizer, especially with the higher power used in the two-pass mode.
+const weak = await render({mode:"pair",quality:"strong"}, {
+  predict: (data, name) => data.fill(name === "Vocals" ? 1e-5 : 0),
+});
+assert.deepEqual(weak,{Vocals:0.5,Instrumental:0});
+// Channel 2 drops out of the predictions while both physical channels
+// still carry the exact same source. Preserve polarity and stereo position.
+function dropout(data, name, magnitudes) {
+  data.fill(0);
+  if (name === "Vocals") data.set(magnitudes.subarray(0, data.length / 2));
+}
+for (const right of [0.5, -0.5]) {
+  const result = await render({mode:"pair",quality:"detail"}, {
+    channels:2, right, predict:dropout,
+  });
+  assert.deepEqual(result, {Vocals:0.5,Instrumental:0});
+}
+// Preserve distinct predictions for an unbalanced stereo source.
+await render({mode:"pair",quality:"detail"}, {
+  channels:2, right:0.125,
+  predict(data, name) {
+    data.fill(0);
+    if (name==="Vocals") data.fill(1, 0, data.length/2);
+    if (name==="Drums") data.fill(1, data.length/2);
+  },
+  stereo(name, left, right) {
+    assert.equal(left, name==="Vocals" ? 0.5 : 0);
+    assert.equal(right, name==="Instrumental" ? 0.125 : 0);
+  },
+});
 await assert.rejects(render({mode:"pair",quality:"strong"}, {failure:"cancel"}), /Cancelled/);
 await assert.rejects(render({mode:"pair",quality:"detail"}, {failure:"invalid"}), /Invalid Vocals/);
+await assert.rejects(render({mode:"pair",quality:"strong"}, {failure:"oversized"}), /Invalid Vocals/);
 await assert.rejects(render({mode:"pair",quality:"unknown"}), /quality/);
 const original = new Blob(["source"]);
 const [unchanged] = await separateStems({ blob: original }, { mode: "custom", combine: true });

@@ -57,7 +57,8 @@ if (!isMainThread) {
   });
   let disk = make();
   // Keep the mock preload stable across a restart of the underlying storage.
-  globalThis.voiceMapDesktop = {
+  const portable = process.argv.includes("--portable");
+  globalThis[portable ? "voiceMapStorage" : "voiceMapDesktop"] = {
     storageInfo: () => disk.storageInfo(),
     readModel: key => disk.readModel(key),
     writeModel: (...args) => disk.writeModel(...args),
@@ -67,7 +68,9 @@ if (!isMainThread) {
     cancelExport: (...args) => disk.cancelExport(...args),
   };
   try {
-    const { connectModelStore, copyModels, saveToFolder, modelFolder, cacheName } = await load("storage.js");
+    const storage = await load("storage.js");
+    assert.equal(storage.portable, portable);
+    const { connectModelStore, copyModels, saveToFolder, modelFolder, cacheName } = storage;
     async function run(downloads, failure) {
       const worker = new Worker(new URL(import.meta.url), { workerData: { root } });
       const result = once(worker, "message", { signal: AbortSignal.timeout(10000) });

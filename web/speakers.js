@@ -1,4 +1,4 @@
-import { atRate, pcmHeader, WaveWriter } from "./media.js";
+import { readFrames, resampler, pcmHeader, WaveWriter } from "./media.js";
 
 // Reverb locates turns inside each window. WeSpeaker identifies voices across windows.
 export const speakerModels = {
@@ -15,12 +15,31 @@ export const speakerModels = {
 const rate = 16000,
   windowSize = rate * 10,
   stride = rate * 8;
-export async function recording(track, start, size) {
-  const channels = await atRate(track.blob, track.meta, start, size, rate);
+const filters = new WeakMap();
+export async function recording({blob, meta}, start, size) {
+  // Use the same band-limited conversion for diarization, embeddings and
+  // separation. Include the filter context on both sides of every block.
+  if (meta.rate !== rate && !filters.has(meta))
+    filters.set(meta, resampler(meta.rate, rate));
+  const filter = filters.get(meta);
+  const margin = filter?.radius ?? 0;
+  const first = Math.floor((start * meta.rate) / rate) - margin;
+  const last = Math.ceil(((start + size) * meta.rate) / rate) + margin;
+  const from = Math.max(0, first);
+  const channels = await readFrames(blob, meta, from, last - from);
   const x = channels[0];
   if (channels.length > 1)
     for (let i = 0; i < x.length; i++) x[i] = (x[i] + channels[1][i]) * 0.5;
-  return x;
+  if (!filter) return x;
+  let input = x;
+  if (first < 0) {
+    input = new Float32Array(last - first);
+    input.set(x, -first);
+  }
+  const output = filter.convert(input, first, start, size);
+  const valid = Math.round((meta.frames * rate) / meta.rate) - start;
+  if (valid < size) output.fill(0, Math.max(0, valid));
+  return output;
 }
 
 // Kaldi-compatible 25 ms frames, a 10 ms hop and 80 triangular log-mel filters.
@@ -291,6 +310,7 @@ async function detectTurns(track, length, ort, segment, encode, progress, checkp
       turns.push({
         start: a,
         end: b,
+        localVoice: pos + ":" + region.voice,
         vector,
         weight: Math.min(1, duration / (2 * rate)),
       });
@@ -404,7 +424,7 @@ export function estimateCount(usable) {
 }
 
 class SpeakerCountError extends Error {}
-function identifyTurns(turns, count) {
+export function identifyTurns(turns, count) {
   const usable = turns.filter((t) => t.vector);
   if (usable.length < count)
     throw Error(
@@ -442,6 +462,23 @@ function identifyTurns(turns, count) {
   const order = [...new Set(usable.map((t) => t.cluster))];
   if (order.length < count)
     throw new SpeakerCountError("Choose fewer speakers or use a longer conversation.");
+  // Short interjections lack enough clean speech for an embedding. Reverb's
+  // speaker labels remain meaningful inside one window, but can change at
+  // its boundary. Trust a label only when longer solo turns agree on it.
+  const votes = new Map();
+  for (const t of usable) {
+    if (t.localVoice == null || dot(t.vector, fit.centers[t.cluster]) < 0.35)
+      continue;
+    if (!votes.has(t.localVoice)) votes.set(t.localVoice, new Float32Array(count));
+    votes.get(t.localVoice)[t.cluster] += t.weight;
+  }
+  const local = new Map();
+  for (const [key, scores] of votes) {
+    const top = Math.max(...scores), cluster = scores.indexOf(top);
+    scores[cluster] = 0;
+    if (top >= 0.24 && top - Math.max(...scores) >= 0.15)
+      local.set(key, cluster);
+  }
   let next = 0;
   for (const t of turns) {
     while (next < usable.length && usable[next].end <= t.start) next++;
@@ -452,7 +489,7 @@ function identifyTurns(turns, count) {
         before && (!after || t.start - before.end < after.start - t.end)
           ? before
           : after;
-      t.cluster = closest.cluster;
+      t.cluster = local.get(t.localVoice) ?? closest.cluster;
     }
     t.channel = order.indexOf(t.cluster);
   }

@@ -11,7 +11,6 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import numpy as np
-import sherpa_onnx as sh
 from common import (
     atomic_json,
     decode,
@@ -31,6 +30,7 @@ FADE = RATE // 8
 
 
 def diarizer(n):
+    import sherpa_onnx as sh
     from assets import sherpa_paths
 
     seg, emb = sherpa_paths()
@@ -286,6 +286,7 @@ def assignment(turns, labels, spans):
 
 
 def reference_matcher(prefix, spans):
+    import sherpa_onnx as sh
     from assets import sherpa_paths
 
     _, path = sherpa_paths()
@@ -329,7 +330,14 @@ def reference_matcher(prefix, spans):
 
 
 def fill_turns(block, joined, offset, turns, speaker, identify):
+    from scipy.ndimage import uniform_filter1d
+
     size = len(block)
+    # Diarization supplies times, not isolated waveforms. Route the shared
+    # sample once, favouring the turn furthest from its uncertain edges.
+    owner = np.full(size, -1, dtype=np.int16)
+    depth = np.zeros(size, dtype=np.int32)
+    conflicts = set()
     for a, b, label in turns:
         lo, hi = round(a * RATE) - offset, round(b * RATE) - offset
         left, right = max(0, lo), min(size, hi)
@@ -342,11 +350,35 @@ def fill_turns(block, joined, offset, turns, speaker, identify):
             r = min(l + step, right)
             clip = joined[offset + l : offset + r]
             dest = identify(clip, speaker[label]) if identify else speaker[label]
-            positions = np.arange(l, r)
-            gate = np.minimum(
-                1, np.minimum(positions - lo + 1, hi - positions) / (RATE * 0.005)
-            )
-            block[l:r, dest] = clip * gate
+            lanes = owner[l:r]
+            overlap = (lanes >= 0) & (lanes != dest)
+            if np.any(overlap):
+                conflicts.add(int(dest) + 1)
+                conflicts.update((np.unique(lanes[overlap]) + 1).tolist())
+            positions = np.arange(l, r, dtype=np.int32)
+            distance = np.minimum(positions - lo + 1, hi - positions)
+            lanes[distance > depth[l:r]] = dest
+            np.maximum(depth[l:r], distance, out=depth[l:r])
+
+    # Fade only where speech borders silence. Adjacent or overlapping
+    # speakers get a complementary crossfade with no hole in the mixture.
+    fade = RATE // 200
+    signal = joined[offset : offset + size].copy()
+    edges = np.flatnonzero(np.diff(np.r_[False, owner >= 0, False]))
+    ramp = np.arange(1, fade + 1, dtype=np.float32) / fade
+    for left, right in edges.reshape(-1, 2):
+        n = min(fade, right - left)
+        if depth[left] == 1:
+            signal[left : left + n] *= ramp[:n]
+        if depth[right - 1] == 1:
+            signal[right - n : right] *= ramp[:n][::-1]
+    signal[owner < 0] = 0
+    for lane in range(block.shape[1]):
+        weights = uniform_filter1d(
+            (owner == lane).astype(np.float32), size=fade + 1, mode="nearest"
+        )
+        block[:, lane] = signal * weights
+    return conflicts
 
 
 def pixit(token):
@@ -393,7 +425,8 @@ def run(args):
     status("Reading the recording and preparing the project…")
     project = workspace(args)
     source_id = digest(source)
-    root = project / ("split-" + key([3, source_id, n, raw, mode]))
+    revision = 4 if mode == "turns" else 3
+    root = project / ("split-" + key([revision, source_id, n, raw, mode]))
     root.mkdir(exist_ok=True)
     final = root / "speaker-tracks"
 
@@ -484,17 +517,18 @@ def run(args):
                     else:
                         labels = sorted({t[2] for t in turns})
                         speaker, unclear = assignment(turns, labels, spans)
-                        partial = bool(labels) and len(labels) != n
-                        if partial and identify is None:
+                        verify = bool(labels and unclear)
+                        if verify and identify is None:
                             identify = reference_matcher(prefix, spans)
-                        fill_turns(
+                        conflicts = fill_turns(
                             block,
                             joined,
                             offset,
                             turns,
                             speaker,
-                            identify if partial else None,
+                            identify if verify else None,
                         )
+                        unclear = sorted(set(unclear) | conflicts)
             tmp = cache.with_suffix(".tmp.npz")
             writer = (
                 np.savez_compressed
