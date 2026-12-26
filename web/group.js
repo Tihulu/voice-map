@@ -31,7 +31,7 @@ async function describe(samples, encode) {
 // A second pass on either branch can resolve a quieter pair. Evaluate both
 // branches before choosing which one to keep when there are only three seats.
 // Never create an output from a copy of its sibling or a residual noise floor.
-export async function cascade(x, limit, split, encode, retention, refine=false, blind=false) {
+export async function cascade(x, limit, split, encode, retention, refine=false) {
   if (limit === 1) return [await describe(x,encode)];
   const pair = await split(x, limit===2 ? retention : 0);
   if (evidence(pair) < 0.009) return [await describe(x,encode)];
@@ -47,29 +47,26 @@ export async function cascade(x, limit, split, encode, retention, refine=false, 
     const right = await describe(children[1],encode);
     if (!left.voice || !right.voice) return null;
     const similarity = dot(left.voice,right.voice);
-    if (similarity > (blind ? 0.55 : 0.69)) return null;
+    if (similarity > 0.69) return null;
     return {root, children:[left,right], score:balance*(1-similarity)};
   }
   const choices = [];
   for (const root of roots) {
-    const choice = await candidate(root,blind ? 0.12 : 0.035);
+    const choice = await candidate(root,0.035);
     if (choice) choices.push(choice);
   }
   choices.sort((a,b)=>b.score-a.score);
   const result = roots.slice();
   for (const {root,children} of choices) {
     if (result.length >= limit) break;
-    if (blind && children.some(child=>result.some(other=>other!==root &&
-        (Math.abs(correlation(child.samples,other.samples)) > 0.65 ||
-          (other.voice && dot(child.voice,other.voice)>0.60))))) continue;
     result.splice(result.indexOf(root),1,...children);
   }
   // A 1 + 3 first split needs one more level on the crowded side. Require
   // stronger evidence here to avoid treating fragments as a fourth person.
-  if (refine && limit===4 && choices.length===1 && result.length===3) {
+  if (refine && limit===4 && choices.length===1) {
     let best;
     for (const source of choices[0].children) {
-      const choice = await candidate(source,blind ? 0.15 : 0.08);
+      const choice = await candidate(source,0.08);
       if (!choice || choice.score <= (best?.score ?? 0)) continue;
       const others = result.filter(s=>s!==source);
       const repeated = choice.children.some(child=>others.some(other=>
@@ -258,14 +255,7 @@ async function render(track, plan, retention, progress, checkpoint, split, encod
         if (amount) retainSolo(input,firstPass,amount);
         return firstPass;
       };
-      // When no clear solo turns exist the diarizer cannot count people.
-      // Probe both branches of a dense mixture, with stricter energy and
-      // identity checks than when the user supplies a count.
-      const occupied=mixed.reduce((n,r)=>n+Math.max(0,
-        Math.min(start+size,r.end)-Math.max(start,r.start)),0);
-      const blind=!requested && plan.scan && simultaneous===2 &&
-        (missing || occupied>=0.35*Math.min(size,length-start));
-      const sources=await cascade(x,blind?4:simultaneous,reuse,encode,retention,blind,blind);
+      const sources=await cascade(x,simultaneous,reuse,encode,retention);
       // Preserve clean solo turns. Feather the transition into the acoustic
       // separation, with a small margin around uncertain speech boundaries.
       const gate=new Float32Array(size);

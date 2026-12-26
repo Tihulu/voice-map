@@ -112,8 +112,6 @@ const split=async x=>x===all?[one,two]:x===one?[a,b]:[c,d];
 const four=await cascade(all,4,split,encode,0);
 assert.equal(four.length,4);
 assert(four.every((t,i)=>t.samples===channels[i]));
-const inferred=await cascade(all,4,split,encode,0,true,true);
-assert.equal(inferred.length,4);
 const three=await cascade(all,3,split,encode,0);
 assert.equal(three.length,3);
 const restored=three.map(t=>t.samples).reduce(plus);
